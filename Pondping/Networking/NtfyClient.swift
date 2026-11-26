@@ -1,0 +1,209 @@
+//
+//  NtfyClient.swift
+//  Pondping
+//
+
+import Foundation
+
+/// Where a poll or a stream starts (`since=`). Mirrors `parseSince` in the
+/// server's `server.go`.
+nonisolated enum NtfySince: Sendable, Hashable {
+    /// Everything the server still has cached.
+    case all
+    /// Only the most recent cached message.
+    case latest
+    /// Nothing old: only what's published from now on. The default for a
+    /// stream, and the server's default too.
+    case none
+    /// Everything after this message ID.
+    case id(String)
+    /// Everything published at or after this time (whole seconds).
+    case time(Date)
+
+    var queryValue: String {
+        switch self {
+        case .all: "all"
+        case .latest: "latest"
+        case .none: "none"
+        case .id(let id): id
+        case .time(let date): String(Int64(date.timeIntervalSince1970))
+        }
+    }
+}
+
+/// Talks to one ntfy server: polls, single-message fetches, server info, and
+/// one streaming connection (#3). `NtfySubscription` adds reconnects on top.
+///
+/// Dependency-free by decision (#20): `URLSession` and `Codable` only. The
+/// request shapes follow ntfy-ios's `ApiService` (MIT, see
+/// ACKNOWLEDGEMENTS.md), rewritten for async/await.
+///
+/// The session is injected so tests can route it through a stub
+/// `URLProtocol`, and so the extension (#12) can pass one with a shorter
+/// timeout.
+nonisolated struct NtfyClient: Sendable {
+
+    let server: NtfyServerURL
+    let credentials: NtfyCredentials?
+    let session: URLSession
+
+    /// A poll answers in one response. Thirty seconds is ntfy-ios's figure.
+    static let pollTimeout: TimeInterval = 30
+
+    /// For a stream, `timeoutInterval` is an **idle** timeout: the longest
+    /// `URLSession` waits for the next bytes, not the length of the whole
+    /// request. ntfy sends a keepalive every 45 s by default
+    /// (`keepalive-interval`), so twice that means a connection that has gone
+    /// silent (a NAT that dropped it, or Wi-Fi that changed under it) fails
+    /// with `URLError.timedOut` and is reconnected. No watchdog task needed.
+    static let streamIdleTimeout: TimeInterval = 90
+
+    /// A stream line longer than this isn't a message, it's a misbehaving
+    /// server or something that isn't ntfy. ntfy's own message limit is 4 KB
+    /// by default and attachments travel separately, so 1 MB leaves plenty of
+    /// room for a server configured generously, while keeping memory bounded.
+    static let maxLineBytes = 1 << 20
+
+    init(server: NtfyServerURL, credentials: NtfyCredentials? = nil, session: URLSession = .shared) {
+        self.server = server
+        self.credentials = credentials
+        self.session = session
+    }
+
+    // MARK: Requests
+
+    /// The cached messages for one or more topics since a marker
+    /// (`GET <base>/<topics>/json?poll=1&since=…`). Used for catch-up on launch
+    /// and on background refresh (#6, #13).
+    func poll(topics: [String], since: NtfySince = .all) async throws -> [NtfyMessage] {
+        let url = try server.url(topics: topics, suffix: "json")
+        let data = try await fetch(url, query: [("poll", "1"), ("since", since.queryValue)])
+        return Self.decodeLines(data).filter { !$0.event.isControl }
+    }
+
+    /// One message by ID (`GET <base>/<topic>/json?poll=1&id=…`), or nil if
+    /// the server no longer has it. This is the call the Notification Service
+    /// Extension makes when a push only carries a poll ID (#12).
+    func message(id: String, topic: String) async throws -> NtfyMessage? {
+        let url = try server.url(topics: [topic], suffix: "json")
+        let data = try await fetch(url, query: [("poll", "1"), ("id", id)])
+        return Self.decodeLines(data).first { $0.id == id && !$0.event.isControl }
+    }
+
+    /// `GET /v1/config`, or nil when the server doesn't have the endpoint (an
+    /// older release, or something in front of ntfy that serves its own
+    /// page). Failing to read it never blocks adding a server.
+    func config() async throws -> NtfyServerConfig? {
+        let url = server.url.appending(path: "v1/config")
+        let data: Data
+        do {
+            data = try await fetch(url, query: [])
+        } catch NtfyError.httpFailure(let status) where status == 404 {
+            return nil
+        }
+        return try? JSONDecoder().decode(NtfyServerConfig.self, from: data)
+    }
+
+    /// One streaming connection (`GET <base>/<topics>/json`), yielding every
+    /// line, `open` and `keepalive` included, so the caller can see the
+    /// connection is alive.
+    ///
+    /// The stream finishes with `NtfyError.streamEnded` when the server closes
+    /// the connection cleanly, and throws whatever `URLSession` throws when
+    /// it drops. It never reconnects. Cancelling the consuming task closes
+    /// the connection.
+    func stream(topics: [String], since: NtfySince = .none) -> AsyncThrowingStream<NtfyMessage, any Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    let url = try server.url(topics: topics, suffix: "json")
+                    var query: [(String, String)] = []
+                    if since != .none { query.append(("since", since.queryValue)) }
+                    let request = makeRequest(url, query: query, timeout: Self.streamIdleTimeout)
+                    let (bytes, response) = try await session.bytes(for: request)
+                    try Self.check(response)
+
+                    var line: [UInt8] = []
+                    for try await byte in bytes {
+                        if byte == 0x0A {
+                            if let message = Self.decodeLine(line) {
+                                continuation.yield(message)
+                            }
+                            line.removeAll(keepingCapacity: true)
+                        } else {
+                            line.append(byte)
+                            guard line.count <= Self.maxLineBytes else {
+                                throw NtfyError.malformedResponse("a stream line exceeded \(Self.maxLineBytes) bytes")
+                            }
+                        }
+                    }
+                    if let message = Self.decodeLine(line) {
+                        continuation.yield(message)
+                    }
+                    continuation.finish(throwing: NtfyError.streamEnded)
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    // MARK: Plumbing
+
+    private func fetch(_ url: URL, query: [(String, String)]) async throws -> Data {
+        let request = makeRequest(url, query: query, timeout: Self.pollTimeout)
+        let (data, response) = try await session.data(for: request)
+        try Self.check(response)
+        return data
+    }
+
+    func makeRequest(_ url: URL, query: [(String, String)], timeout: TimeInterval) -> URLRequest {
+        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+        if !query.isEmpty {
+            components.queryItems = query.map { URLQueryItem(name: $0.0, value: $0.1) }
+        }
+        var request = URLRequest(url: components.url!, timeoutInterval: timeout)
+        request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("application/x-ndjson, application/json", forHTTPHeaderField: "Accept")
+        if let credentials {
+            request.setValue(credentials.authorizationHeader, forHTTPHeaderField: "Authorization")
+        }
+        return request
+    }
+
+    /// Sent to the user's own server only. It names the app and its version
+    /// and nothing about the device, and helps an admin read their logs.
+    static let userAgent: String = {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+        return "Pondping/\(version)"
+    }()
+
+    private static func check(_ response: URLResponse) throws {
+        guard let http = response as? HTTPURLResponse else {
+            throw NtfyError.malformedResponse("not an HTTP response")
+        }
+        switch http.statusCode {
+        case 200..<300: return
+        case 401, 403: throw NtfyError.unauthorized(status: http.statusCode)
+        default: throw NtfyError.httpFailure(status: http.statusCode)
+        }
+    }
+
+    /// Decodes newline-delimited JSON, **skipping** lines that don't decode.
+    ///
+    /// Skipping is deliberate. A caller resumes from the last ID it saw, so a
+    /// line that fails the whole response would fail every retry too, and
+    /// one bad message would stop the topic syncing for good. `NtfyMessage`
+    /// already tolerates unknown fields and events, so a line that still fails
+    /// is genuinely broken.
+    static func decodeLines(_ data: Data) -> [NtfyMessage] {
+        data.split(separator: 0x0A).compactMap { decodeLine($0) }
+    }
+
+    private static func decodeLine<Bytes: Collection<UInt8>>(_ line: Bytes) -> NtfyMessage? {
+        let data = Data(line)
+        guard data.contains(where: { $0 != 0x20 && $0 != 0x0D && $0 != 0x09 }) else { return nil }
+        return try? JSONDecoder().decode(NtfyMessage.self, from: data)
+    }
+}

@@ -1,0 +1,151 @@
+//
+//  StubURLProtocol.swift
+//  PondpingTests
+//
+
+import Foundation
+
+/// A canned HTTP exchange returned by the stub.
+///
+/// Adapted from Pondscroll (#3). Pondping adds `chunks` and `failure`, so a
+/// test can play a stream line by line and then drop the connection partway
+/// through, which is what `NtfySubscription` has to survive.
+nonisolated struct StubExchange: Sendable {
+    var status: Int = 200
+    var headers: [String: String] = [:]
+    /// Delivered one `didLoad` at a time, in order.
+    var chunks: [Data] = []
+    /// After the chunks, fail the load with this instead of finishing it.
+    var failure: URLError.Code?
+
+    static func ok(_ body: Data) -> StubExchange { StubExchange(chunks: [body]) }
+    static func ok(_ text: String) -> StubExchange { .ok(Data(text.utf8)) }
+    static func status(_ code: Int, _ text: String = "") -> StubExchange {
+        StubExchange(status: code, chunks: [Data(text.utf8)])
+    }
+    static func stream(_ lines: [Data], then failure: URLError.Code? = nil) -> StubExchange {
+        StubExchange(headers: ["Content-Type": "application/x-ndjson; charset=utf-8"], chunks: lines, failure: failure)
+    }
+}
+
+/// A request as the stub saw it.
+nonisolated struct RecordedRequest: Sendable {
+    let url: URL
+    let method: String
+    let headers: [String: String]
+
+    var path: String { url.path }
+    var authorization: String? { headers["Authorization"] }
+
+    func queryValue(_ name: String) -> String? {
+        URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.first { $0.name == name }?.value
+    }
+}
+
+/// Intercepts every request made through a session configured with it, so the
+/// client can be driven end to end without a server.
+///
+/// The state is static because `URLSession` creates `URLProtocol` instances,
+/// leaving no way to inject anything. That's why `PondpingTests` is serial in
+/// the test plan, and suites using the stub are `.serialized` as well.
+nonisolated final class StubURLProtocol: URLProtocol, @unchecked Sendable {
+
+    typealias Handler = @Sendable (RecordedRequest) -> StubExchange
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var handler: Handler?
+    nonisolated(unsafe) private static var recorded: [RecordedRequest] = []
+
+    /// A session that routes everything through this stub.
+    static func makeSession() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubURLProtocol.self]
+        return URLSession(configuration: configuration)
+    }
+
+    static func install(_ handler: @escaping Handler) {
+        lock.withLock {
+            self.handler = handler
+            recorded = []
+        }
+    }
+
+    /// Serves the given exchanges in order, repeating the last one once exhausted.
+    static func installSequence(_ exchanges: [StubExchange]) {
+        let counter = LockedCounter()
+        install { _ in exchanges[min(counter.next(), exchanges.count - 1)] }
+    }
+
+    static func reset() {
+        lock.withLock {
+            handler = nil
+            recorded = []
+        }
+    }
+
+    static var requests: [RecordedRequest] {
+        lock.withLock { recorded }
+    }
+
+    // MARK: URLProtocol
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let recordedRequest = RecordedRequest(
+            url: request.url!,
+            method: request.httpMethod ?? "GET",
+            headers: request.allHTTPHeaderFields ?? [:]
+        )
+
+        let exchange = Self.lock.withLock { () -> StubExchange in
+            Self.recorded.append(recordedRequest)
+            return Self.handler?(recordedRequest) ?? .status(500, "no handler installed")
+        }
+
+        let response = HTTPURLResponse(
+            url: recordedRequest.url,
+            statusCode: exchange.status,
+            httpVersion: "HTTP/1.1",
+            headerFields: exchange.headers
+        )!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        for chunk in exchange.chunks {
+            client?.urlProtocol(self, didLoad: chunk)
+        }
+        if let failure = exchange.failure {
+            // Wait before dropping. If the failure follows `didLoad` at once,
+            // `URLSession.bytes` can throw before the consumer has read what
+            // was already delivered, and the lines vanish. On a real socket
+            // the drop comes well after the bytes, so without the pause the
+            // stub tests a race the network never presents.
+            Thread.sleep(forTimeInterval: 0.1)
+            client?.urlProtocol(self, didFailWithError: URLError(failure))
+        } else {
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+
+    override func stopLoading() {}
+}
+
+/// A call counter a `@Sendable` stub handler can close over. The handler runs
+/// on a `URLSession` loader thread and the test asserts on another, so it
+/// needs a lock.
+nonisolated final class LockedCounter: @unchecked Sendable {
+
+    private let lock = NSLock()
+    private var value = 0
+
+    /// The current count, then one more. Zero-based.
+    func next() -> Int {
+        lock.withLock {
+            defer { value += 1 }
+            return value
+        }
+    }
+
+    var count: Int { lock.withLock { value } }
+}

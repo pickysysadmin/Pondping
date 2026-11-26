@@ -1,0 +1,431 @@
+//
+//  NtfyMessage.swift
+//  Pondping
+//
+
+import Foundation
+
+/// One line of an ntfy subscribe response: a message, or one of the control
+/// events the stream interleaves with messages (#3).
+///
+/// Mirrors `model.Message` in the ntfy server (`model/message.go`) rather than
+/// the docs page alone, because the server has grown fields the docs table
+/// lags on: `sequence_id`, `poll_id`, the `copy` action and the
+/// `message_delete` and `message_clear` events. Field parsing follows ntfy-ios
+/// (`ntfy/Utils/ApiService.swift`, MIT, see ACKNOWLEDGEMENTS.md).
+///
+/// Decoding is deliberately forgiving. Unknown keys are ignored, unknown
+/// events and action types decode to `.unknown`, and one malformed action is
+/// dropped instead of failing the message. A message that can't be decoded
+/// is lost, and a newer server must never make an older Pondping lose
+/// messages.
+///
+/// The coding is hand-written so `time` and `expires` stay Unix seconds on the
+/// wire both ways. That lets an encoded message double as a fixture, and lets
+/// #4 keep the raw JSON if it wants to.
+nonisolated struct NtfyMessage: Codable, Sendable, Hashable, Identifiable {
+
+    var id: String
+    /// Groups the updates of one logical notification. The server leaves it
+    /// out when it equals `id`, so read `effectiveSequenceID` instead.
+    var sequenceID: String?
+    var time: Date
+    /// When the server drops the message from its cache. Absent on
+    /// `open` and `keepalive`, and irrelevant to how long Pondping keeps it
+    /// (that's local retention, #11).
+    var expires: Date?
+    var event: NtfyEvent
+    /// One topic, or for `open` and `keepalive` on a multi-topic stream, the
+    /// comma-separated list.
+    var topic: String
+    var title: String?
+    var message: String?
+    /// 1 (min) to 5 (max). The server omits the default, 3.
+    var priority: Int?
+    var tags: [String]
+    /// Kept as text rather than `URL`: a publisher can put anything here, and
+    /// a string `URL(string:)` rejects must not fail the whole message.
+    var click: String?
+    var icon: String?
+    var actions: [NtfyAction]
+    var attachment: NtfyAttachment?
+    var pollID: String?
+    /// Empty for plain text, or `text/markdown`.
+    var contentType: String?
+    /// Empty for UTF-8, or `base64` when the body was binary.
+    var encoding: String?
+
+    init(
+        id: String,
+        sequenceID: String? = nil,
+        time: Date,
+        expires: Date? = nil,
+        event: NtfyEvent = .message,
+        topic: String,
+        title: String? = nil,
+        message: String? = nil,
+        priority: Int? = nil,
+        tags: [String] = [],
+        click: String? = nil,
+        icon: String? = nil,
+        actions: [NtfyAction] = [],
+        attachment: NtfyAttachment? = nil,
+        pollID: String? = nil,
+        contentType: String? = nil,
+        encoding: String? = nil
+    ) {
+        self.id = id
+        self.sequenceID = sequenceID
+        self.time = time
+        self.expires = expires
+        self.event = event
+        self.topic = topic
+        self.title = title
+        self.message = message
+        self.priority = priority
+        self.tags = tags
+        self.click = click
+        self.icon = icon
+        self.actions = actions
+        self.attachment = attachment
+        self.pollID = pollID
+        self.contentType = contentType
+        self.encoding = encoding
+    }
+
+    // MARK: Derived
+
+    var effectiveSequenceID: String { sequenceID ?? id }
+
+    /// The priority with the server's default filled in, clamped so an
+    /// out-of-range value can't index past a five-entry table.
+    var effectivePriority: Int { min(max(priority ?? 3, 1), 5) }
+
+    /// `content_type` may carry parameters (`text/markdown; charset=utf-8`).
+    var isMarkdown: Bool {
+        contentType?
+            .split(separator: ";").first?
+            .trimmingCharacters(in: .whitespaces)
+            .lowercased() == "text/markdown"
+    }
+
+    var isBase64Encoded: Bool { encoding?.lowercased() == "base64" }
+
+    var clickURL: URL? { click.flatMap { URL(string: $0) } }
+    var iconURL: URL? { icon.flatMap { URL(string: $0) } }
+
+    // MARK: Codable
+
+    private enum CodingKeys: String, CodingKey {
+        case id, time, expires, event, topic, title, message, priority, tags
+        case click, icon, actions, attachment, encoding
+        case sequenceID = "sequence_id"
+        case pollID = "poll_id"
+        case contentType = "content_type"
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        sequenceID = try c.decodeIfPresent(String.self, forKey: .sequenceID).nonEmpty
+        time = Date(timeIntervalSince1970: TimeInterval(try c.decode(Int64.self, forKey: .time)))
+        expires = try c.decodeIfPresent(Int64.self, forKey: .expires)
+            .map { Date(timeIntervalSince1970: TimeInterval($0)) }
+        event = try c.decode(NtfyEvent.self, forKey: .event)
+        topic = try c.decodeIfPresent(String.self, forKey: .topic) ?? ""
+        title = try c.decodeIfPresent(String.self, forKey: .title).nonEmpty
+        message = try c.decodeIfPresent(String.self, forKey: .message)
+        priority = try c.decodeIfPresent(Int.self, forKey: .priority)
+        tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
+        click = try c.decodeIfPresent(String.self, forKey: .click).nonEmpty
+        icon = try c.decodeIfPresent(String.self, forKey: .icon).nonEmpty
+        actions = try c.decodeIfPresent(LossyArray<NtfyAction>.self, forKey: .actions)?.elements ?? []
+        attachment = try? c.decodeIfPresent(NtfyAttachment.self, forKey: .attachment)
+        pollID = try c.decodeIfPresent(String.self, forKey: .pollID).nonEmpty
+        contentType = try c.decodeIfPresent(String.self, forKey: .contentType).nonEmpty
+        encoding = try c.decodeIfPresent(String.self, forKey: .encoding).nonEmpty
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encodeIfPresent(sequenceID, forKey: .sequenceID)
+        try c.encode(Int64(time.timeIntervalSince1970), forKey: .time)
+        try c.encodeIfPresent(expires.map { Int64($0.timeIntervalSince1970) }, forKey: .expires)
+        try c.encode(event, forKey: .event)
+        try c.encode(topic, forKey: .topic)
+        try c.encodeIfPresent(title, forKey: .title)
+        try c.encodeIfPresent(message, forKey: .message)
+        try c.encodeIfPresent(priority, forKey: .priority)
+        if !tags.isEmpty { try c.encode(tags, forKey: .tags) }
+        try c.encodeIfPresent(click, forKey: .click)
+        try c.encodeIfPresent(icon, forKey: .icon)
+        if !actions.isEmpty { try c.encode(actions, forKey: .actions) }
+        try c.encodeIfPresent(attachment, forKey: .attachment)
+        try c.encodeIfPresent(pollID, forKey: .pollID)
+        try c.encodeIfPresent(contentType, forKey: .contentType)
+        try c.encodeIfPresent(encoding, forKey: .encoding)
+    }
+}
+
+/// The `event` field.
+///
+/// Open-ended on purpose: the server added `message_delete` and
+/// `message_clear` after the docs were written, and the next event it adds
+/// must arrive as `.unknown` rather than as a decoding failure.
+nonisolated enum NtfyEvent: Sendable, Hashable, Codable {
+    case open
+    case keepalive
+    case message
+    /// The publisher deleted the message with this `sequence_id` (#6 decides
+    /// what Pondping does with it).
+    case messageDelete
+    /// The publisher cleared (dismissed) the message with this `sequence_id`.
+    case messageClear
+    /// Only sent to an upstream server. A client sees one if it subscribes to
+    /// the upstream itself, so it's modelled rather than treated as unknown.
+    case pollRequest
+    case unknown(String)
+
+    init(rawValue: String) {
+        switch rawValue {
+        case "open": self = .open
+        case "keepalive": self = .keepalive
+        case "message": self = .message
+        case "message_delete": self = .messageDelete
+        case "message_clear": self = .messageClear
+        case "poll_request": self = .pollRequest
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    var rawValue: String {
+        switch self {
+        case .open: "open"
+        case .keepalive: "keepalive"
+        case .message: "message"
+        case .messageDelete: "message_delete"
+        case .messageClear: "message_clear"
+        case .pollRequest: "poll_request"
+        case .unknown(let raw): raw
+        }
+    }
+
+    /// `open` and `keepalive` only prove the connection is alive. They aren't
+    /// content, and their IDs must never become a `since` marker.
+    var isControl: Bool { self == .open || self == .keepalive }
+
+    init(from decoder: any Decoder) throws {
+        self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+/// An action button (`actions[]`).
+///
+/// One flat struct rather than an enum with a payload per kind, because the
+/// server's `Action` is flat, and some fields (`url`, `clear`) are shared.
+nonisolated struct NtfyAction: Codable, Sendable, Hashable {
+
+    nonisolated enum Kind: Sendable, Hashable, Codable {
+        case view, http, broadcast, copy
+        case unknown(String)
+
+        init(rawValue: String) {
+            switch rawValue.lowercased() {
+            case "view": self = .view
+            case "http": self = .http
+            case "broadcast": self = .broadcast
+            case "copy": self = .copy
+            default: self = .unknown(rawValue)
+            }
+        }
+
+        var rawValue: String {
+            switch self {
+            case .view: "view"
+            case .http: "http"
+            case .broadcast: "broadcast"
+            case .copy: "copy"
+            case .unknown(let raw): raw
+            }
+        }
+
+        init(from decoder: any Decoder) throws {
+            self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
+        }
+
+        func encode(to encoder: any Encoder) throws {
+            var c = encoder.singleValueContainer()
+            try c.encode(rawValue)
+        }
+    }
+
+    var id: String?
+    var kind: Kind
+    var label: String
+    /// Dismiss the notification once the action succeeds.
+    var clear: Bool
+    /// `view` and `http`.
+    var url: String?
+    /// `http`. The server's default is **POST**, not GET.
+    var method: String?
+    var headers: [String: String]
+    var body: String?
+    /// `broadcast` is Android-only. Decoded so it round-trips, never acted on.
+    var intent: String?
+    var extras: [String: String]
+    /// `copy`: the text to put on the clipboard.
+    var value: String?
+
+    init(
+        id: String? = nil,
+        kind: Kind,
+        label: String,
+        clear: Bool = false,
+        url: String? = nil,
+        method: String? = nil,
+        headers: [String: String] = [:],
+        body: String? = nil,
+        intent: String? = nil,
+        extras: [String: String] = [:],
+        value: String? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.label = label
+        self.clear = clear
+        self.url = url
+        self.method = method
+        self.headers = headers
+        self.body = body
+        self.intent = intent
+        self.extras = extras
+        self.value = value
+    }
+
+    var effectiveMethod: String { method?.uppercased() ?? "POST" }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, label, clear, url, method, headers, body, intent, extras, value
+        case kind = "action"
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id).nonEmpty
+        kind = try c.decode(Kind.self, forKey: .kind)
+        label = try c.decode(String.self, forKey: .label)
+        clear = try c.decodeIfPresent(Bool.self, forKey: .clear) ?? false
+        url = try c.decodeIfPresent(String.self, forKey: .url).nonEmpty
+        method = try c.decodeIfPresent(String.self, forKey: .method).nonEmpty
+        headers = try c.decodeIfPresent([String: String].self, forKey: .headers) ?? [:]
+        body = try c.decodeIfPresent(String.self, forKey: .body).nonEmpty
+        intent = try c.decodeIfPresent(String.self, forKey: .intent).nonEmpty
+        extras = try c.decodeIfPresent([String: String].self, forKey: .extras) ?? [:]
+        value = try c.decodeIfPresent(String.self, forKey: .value).nonEmpty
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(id, forKey: .id)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(label, forKey: .label)
+        try c.encode(clear, forKey: .clear)
+        try c.encodeIfPresent(url, forKey: .url)
+        try c.encodeIfPresent(method, forKey: .method)
+        if !headers.isEmpty { try c.encode(headers, forKey: .headers) }
+        try c.encodeIfPresent(body, forKey: .body)
+        try c.encodeIfPresent(intent, forKey: .intent)
+        if !extras.isEmpty { try c.encode(extras, forKey: .extras) }
+        try c.encodeIfPresent(value, forKey: .value)
+    }
+}
+
+/// `attachment`. The URL usually stops working when `expires` passes, which is
+/// why #10 downloads the file instead of keeping only the link.
+nonisolated struct NtfyAttachment: Codable, Sendable, Hashable {
+    var name: String
+    /// MIME type, when the server could tell.
+    var type: String?
+    /// Bytes. Absent for an external URL attachment.
+    var size: Int64?
+    /// Absent for an external URL attachment, which the server doesn't host.
+    var expires: Date?
+    var url: String
+
+    init(name: String, type: String? = nil, size: Int64? = nil, expires: Date? = nil, url: String) {
+        self.name = name
+        self.type = type
+        self.size = size
+        self.expires = expires
+        self.url = url
+    }
+
+    var fileURL: URL? { URL(string: url) }
+
+    private enum CodingKeys: String, CodingKey {
+        case name, type, size, expires, url
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        url = try c.decode(String.self, forKey: .url)
+        name = try c.decodeIfPresent(String.self, forKey: .name).nonEmpty
+            ?? URL(string: url)?.lastPathComponent
+            ?? "attachment"
+        type = try c.decodeIfPresent(String.self, forKey: .type).nonEmpty
+        size = try c.decodeIfPresent(Int64.self, forKey: .size)
+        expires = try c.decodeIfPresent(Int64.self, forKey: .expires)
+            .map { Date(timeIntervalSince1970: TimeInterval($0)) }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(name, forKey: .name)
+        try c.encodeIfPresent(type, forKey: .type)
+        try c.encodeIfPresent(size, forKey: .size)
+        try c.encodeIfPresent(expires.map { Int64($0.timeIntervalSince1970) }, forKey: .expires)
+        try c.encode(url, forKey: .url)
+    }
+}
+
+/// Decodes the elements it can and skips the ones it can't, so one bad action
+/// button can't cost the user the message it's attached to.
+nonisolated private struct LossyArray<Element: Decodable>: Decodable {
+    var elements: [Element]
+
+    init(from decoder: any Decoder) throws {
+        var c = try decoder.unkeyedContainer()
+        var elements: [Element] = []
+        while !c.isAtEnd {
+            if let element = try? c.decode(Element.self) {
+                elements.append(element)
+            } else {
+                // Step past the bad element, or the loop never ends.
+                _ = try? c.decode(Skip.self)
+            }
+        }
+        self.elements = elements
+    }
+
+    /// Accepts any JSON value, so skipping always advances the container.
+    /// A plain `struct Skip: Decodable {}` throws on a non-object element,
+    /// and then the loop spins forever.
+    private struct Skip: Decodable {
+        init(from decoder: any Decoder) throws {}
+    }
+}
+
+nonisolated private extension Optional where Wrapped == String {
+    /// The server omits empty strings (`omitempty`), but other servers and
+    /// hand-written JSON don't always. Treat "" and absent alike.
+    var nonEmpty: String? {
+        guard let self, !self.isEmpty else { return nil }
+        return self
+    }
+}

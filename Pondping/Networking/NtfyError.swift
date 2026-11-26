@@ -1,0 +1,67 @@
+//
+//  NtfyError.swift
+//  Pondping
+//
+
+import Foundation
+
+/// Every failure the ntfy layer produces (#3).
+///
+/// Flat, like Pondscroll's `GReaderError`. The UI only needs to tell "fix your
+/// address or credentials" apart from "the network is having a bad day", and
+/// `NtfySubscription` only needs `isRetryable`.
+nonisolated enum NtfyError: Error, Equatable, Sendable {
+
+    /// The address couldn't be parsed, had no host, or had a path, query or
+    /// fragment. ntfy can't be hosted on a sub-path.
+    case invalidServerURL(String)
+
+    /// Not a valid ntfy topic name (`^[-_A-Za-z0-9]{1,64}$`). Checked before a
+    /// request is built, because a `/` or `?` in a topic would change which
+    /// URL is requested.
+    case invalidTopic(String)
+
+    /// 401 or 403: the credentials are wrong, or this user can't read the topic.
+    case unauthorized(status: Int)
+
+    /// Any other non-2xx response.
+    case httpFailure(status: Int)
+
+    /// The response wasn't HTTP, or a stream line was too long to be a message.
+    case malformedResponse(String)
+
+    /// The stream ended without an error. A server restart does this.
+    case streamEnded
+
+    /// Retrying the same request can succeed. A refused credential or a 4xx
+    /// can't, and retrying one would just hammer the server.
+    var isRetryable: Bool {
+        switch self {
+        case .invalidServerURL, .invalidTopic, .unauthorized:
+            false
+        case .httpFailure(let status):
+            status >= 500 || status == 408 || status == 429
+        case .malformedResponse, .streamEnded:
+            true
+        }
+    }
+}
+
+extension NtfyError: LocalizedError {
+    var errorDescription: String? {
+        switch self {
+        case .invalidServerURL(let string):
+            "\"\(string)\" isn't a valid ntfy server address."
+        case .invalidTopic(let topic):
+            "\"\(topic)\" isn't a valid topic name. Use up to 64 letters, digits, - and _."
+        case .unauthorized:
+            "The server refused these credentials for this topic."
+        case .httpFailure(let status):
+            "The server returned an error (HTTP \(status))."
+        case .malformedResponse(let detail):
+            "The server sent a response Pondping couldn't read: \(detail)"
+        case .streamEnded:
+            "The server closed the connection."
+        }
+    }
+}

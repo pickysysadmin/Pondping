@@ -20,6 +20,7 @@ outline is eric/Pondping#1.
 | File | Contents |
 |------|----------|
 | `00-architecture.md` | **Start here.** Principles, stack, identifiers, code layout, data flow, the push relay design, and the project setup decisions |
+| `01-ntfy-client.md` | The ntfy API client (#3): message model, URL normalisation, the topic hash, credentials, streaming and reconnects, and what #4, #6 and #12 inherit |
 
 ## Conventions
 

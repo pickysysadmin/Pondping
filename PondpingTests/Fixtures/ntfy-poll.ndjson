@@ -1,0 +1,4 @@
+{"id":"m0000000001","time":1700001000,"expires":1700044200,"event":"message","topic":"alerts","message":"first"}
+{"id":"m0000000002","time":1700001001,"expires":1700044201,"event":"message","topic":"backups","message":"second","title":"Backups"}
+this line is not JSON
+{"id":"m0000000003","time":1700001002,"expires":1700044202,"event":"message","topic":"alerts","message":"third"}
