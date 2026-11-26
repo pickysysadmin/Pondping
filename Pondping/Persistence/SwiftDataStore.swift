@@ -1,0 +1,402 @@
+//
+//  SwiftDataStore.swift
+//  Pondping
+//
+
+import Foundation
+import SwiftData
+
+/// The SwiftData implementation of both store protocols (#4).
+///
+/// An actor, so every fetch and write happens off the main actor on a context
+/// it owns. Callers get snapshots back, and no `ModelContext` or `@Model`
+/// instance crosses this boundary.
+///
+/// Deliberately not `@ModelActor`, for the reason Pondscroll found (its #94):
+/// that macro's `DefaultSerialModelExecutor` runs every job on the main thread,
+/// wherever the actor is built. A plain actor runs on the cooperative pool.
+/// `StoreThreadingTests` pins this.
+///
+/// The app and the Notification Service Extension (#12) each build one of these
+/// over their own `ModelContainer` on the same App Group file. Every method
+/// saves before it returns, so the other process sees a write as soon as the
+/// call completes. Nothing here assumes this process is the only writer:
+/// upserts dedupe against what's on disk, not against an in-memory cache.
+actor SwiftDataStore: SubscriptionStore, MessageStore {
+
+    nonisolated let modelContainer: ModelContainer
+    let modelContext: ModelContext
+
+    init(modelContainer: ModelContainer) {
+        self.modelContainer = modelContainer
+        self.modelContext = ModelContext(modelContainer)
+        // Saves are explicit, so a write is visible to the other process at a
+        // known point rather than whenever autosave runs.
+        self.modelContext.autosaveEnabled = false
+    }
+
+    /// The ceiling on ids in one `contains` predicate. One very wide predicate
+    /// is slower than several narrow ones, and some SQLite builds refuse it.
+    private static let fetchBatchSize = 500
+
+    // MARK: - Servers
+
+    func servers() throws -> [ServerSnapshot] {
+        try modelContext.fetch(FetchDescriptor<Server>(sortBy: [SortDescriptor(\.createdAt)]))
+            .map(\.snapshot)
+    }
+
+    func server(id: UUID) throws -> ServerSnapshot? {
+        try fetchServer(id)?.snapshot
+    }
+
+    func addServer(
+        _ baseURL: NtfyServerURL,
+        authKind: ServerAuthKind,
+        usesRelay: Bool
+    ) throws -> ServerSnapshot {
+        let address = baseURL.string
+        var descriptor = FetchDescriptor<Server>(predicate: #Predicate { $0.baseURL == address })
+        descriptor.fetchLimit = 1
+        if let existing = try modelContext.fetch(descriptor).first {
+            return existing.snapshot
+        }
+        let server = Server(baseURL: address, authKind: authKind, usesRelay: usesRelay)
+        modelContext.insert(server)
+        try modelContext.save()
+        return server.snapshot
+    }
+
+    func setReportedBaseURL(_ reportedBaseURL: String?, serverID: UUID) throws {
+        guard let server = try fetchServer(serverID) else { throw PersistenceError.serverNotFound(serverID) }
+        server.reportedBaseURL = reportedBaseURL
+        try modelContext.save()
+    }
+
+    func setAuthKind(_ authKind: ServerAuthKind, serverID: UUID) throws {
+        guard let server = try fetchServer(serverID) else { throw PersistenceError.serverNotFound(serverID) }
+        server.authKindRawValue = authKind.rawValue
+        try modelContext.save()
+    }
+
+    @discardableResult
+    func deleteServer(id: UUID) throws -> RemovalResult {
+        let serverID = id
+        let subscriptions = try modelContext.fetch(
+            FetchDescriptor<Subscription>(predicate: #Predicate { $0.serverID == serverID })
+        )
+        var result = RemovalResult()
+        for subscription in subscriptions {
+            result.merge(try deleteMessages(subscriptionID: subscription.id))
+            modelContext.delete(subscription)
+        }
+        try modelContext.delete(model: Server.self, where: #Predicate { $0.id == serverID })
+        try modelContext.save()
+        return result
+    }
+
+    // MARK: - Subscriptions
+
+    func subscriptions() throws -> [SubscriptionSnapshot] {
+        try fetchSubscriptions().map(\.snapshot)
+    }
+
+    func subscription(id: UUID) throws -> SubscriptionSnapshot? {
+        try fetchSubscription(id)?.snapshot
+    }
+
+    func addSubscription(topic: String, serverID: UUID) throws -> SubscriptionSnapshot {
+        guard NtfyTopic.isValid(topic) else { throw PersistenceError.invalidTopic(topic) }
+        guard try fetchServer(serverID) != nil else { throw PersistenceError.serverNotFound(serverID) }
+
+        var descriptor = FetchDescriptor<Subscription>(
+            predicate: #Predicate { $0.serverID == serverID && $0.topic == topic }
+        )
+        descriptor.fetchLimit = 1
+        if let existing = try modelContext.fetch(descriptor).first {
+            return existing.snapshot
+        }
+
+        let nextOrder = (try fetchSubscriptions().last?.sortOrder ?? -1) + 1
+        let subscription = Subscription(serverID: serverID, topic: topic, sortOrder: nextOrder)
+        modelContext.insert(subscription)
+        try modelContext.save()
+        return subscription.snapshot
+    }
+
+    @discardableResult
+    func deleteSubscription(id: UUID) throws -> RemovalResult {
+        let result = try deleteMessages(subscriptionID: id)
+        let subscriptionID = id
+        try modelContext.delete(model: Subscription.self, where: #Predicate { $0.id == subscriptionID })
+        try modelContext.save()
+        return result
+    }
+
+    func rename(subscriptionID: UUID, to name: String?) throws {
+        let subscription = try requireSubscription(subscriptionID)
+        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        subscription.customDisplayName = (trimmed?.isEmpty ?? true) ? nil : trimmed
+        try modelContext.save()
+    }
+
+    func setMuted(_ isMuted: Bool, subscriptionID: UUID) throws {
+        try requireSubscription(subscriptionID).isMuted = isMuted
+        try modelContext.save()
+    }
+
+    func setRetentionOverride(days: Int?, subscriptionID: UUID) throws {
+        // Negative days would prune messages from the future, which is every
+        // message: clamp rather than trust the caller.
+        try requireSubscription(subscriptionID).retentionOverrideDays = days.map { max(0, $0) }
+        try modelContext.save()
+    }
+
+    func reorderSubscriptions(_ ids: [UUID]) throws {
+        let all = try fetchSubscriptions()
+        let named = ids.compactMap { id in all.first { $0.id == id } }
+        let rest = all.filter { !ids.contains($0.id) }
+        for (index, subscription) in (named + rest).enumerated() {
+            subscription.sortOrder = index
+        }
+        try modelContext.save()
+    }
+
+    // MARK: - Messages
+
+    @discardableResult
+    func upsert(
+        _ messages: [NtfyMessage],
+        subscriptionID: UUID,
+        advancesSyncMarker: Bool
+    ) throws -> [MessageID] {
+        let subscription = try requireSubscription(subscriptionID)
+        let incoming = messages.filter { $0.event == .message }
+        guard !incoming.isEmpty else { return [] }
+
+        var known = try fetchMessages(withNtfyIDs: incoming.map(\.id), subscriptionID: subscriptionID)
+        var inserted: [MessageID] = []
+
+        for message in incoming {
+            if let row = known[message.id] {
+                row.apply(message)
+            } else if let row = Message(message, subscriptionID: subscriptionID) {
+                modelContext.insert(row)
+                // Registered at once, so a batch that repeats an id updates the
+                // row it just inserted instead of inserting it twice.
+                known[message.id] = row
+                inserted.append(row.messageID)
+            }
+
+            // In arrival order, so among messages in the same second the last
+            // one the server sent wins, which is the one `since=` must name.
+            if advancesSyncMarker,
+               subscription.newestMessageTime.map({ message.time >= $0 }) ?? true {
+                subscription.newestMessageID = message.id
+                subscription.newestMessageTime = message.time
+            }
+        }
+
+        try modelContext.save()
+        return inserted
+    }
+
+    func messages(matching query: MessageQuery) throws -> [MessageSnapshot] {
+        let (anySubscription, subscriptionID) = resolve(query.scope)
+        let anyReadState = !query.unreadOnly
+        var descriptor = FetchDescriptor<Message>(
+            predicate: #Predicate { message in
+                (anySubscription || message.subscriptionID == subscriptionID)
+                    && (anyReadState || !message.isRead)
+            },
+            sortBy: [SortDescriptor(\.time, order: .reverse)]
+        )
+        if let limit = query.limit {
+            descriptor.fetchLimit = limit
+        }
+        return try modelContext.fetch(descriptor).map(\.snapshot)
+    }
+
+    func message(id: MessageID) throws -> MessageSnapshot? {
+        try fetchMessages(withNtfyIDs: [id.ntfyID], subscriptionID: id.subscriptionID)[id.ntfyID]?.snapshot
+    }
+
+    func unreadCounts() throws -> UnreadCounts {
+        // One count per subscription rather than one fetch of every unread row,
+        // as Pondscroll's #89 found: this runs after every open, toggle and
+        // sync, and a fetch grows with the unread backlog.
+        var bySubscription: [UUID: Int] = [:]
+        for subscription in try fetchSubscriptions() {
+            let id = subscription.id
+            let count = try modelContext.fetchCount(FetchDescriptor<Message>(
+                predicate: #Predicate { $0.subscriptionID == id && !$0.isRead }
+            ))
+            if count > 0 { bySubscription[id] = count }
+        }
+        let total = try modelContext.fetchCount(
+            FetchDescriptor<Message>(predicate: #Predicate { !$0.isRead })
+        )
+        return UnreadCounts(bySubscription: bySubscription, total: total)
+    }
+
+    func setRead(_ ids: [MessageID], _ isRead: Bool) throws {
+        let now = Date.now
+        for (subscriptionID, group) in Dictionary(grouping: ids, by: \.subscriptionID) {
+            let rows = try fetchMessages(withNtfyIDs: group.map(\.ntfyID), subscriptionID: subscriptionID)
+            // Only on a real transition, so marking a read message read again
+            // doesn't move when it was first read.
+            for row in rows.values where row.isRead != isRead {
+                row.isRead = isRead
+                row.readAt = isRead ? now : nil
+            }
+        }
+        try modelContext.save()
+    }
+
+    func markAllRead(in scope: MessageScope, through cutoff: Date) throws {
+        let (anySubscription, subscriptionID) = resolve(scope)
+        let unread = try modelContext.fetch(FetchDescriptor<Message>(
+            predicate: #Predicate { message in
+                (anySubscription || message.subscriptionID == subscriptionID)
+                    && !message.isRead
+                    && message.time <= cutoff
+            }
+        ))
+        guard !unread.isEmpty else { return }
+
+        let now = Date.now
+        for row in unread {
+            row.isRead = true
+            row.readAt = now
+        }
+
+        // The marker goes to the newest message the reader saw, read or not,
+        // so a message they'd already opened individually still counts as
+        // where they got to.
+        let affected = Set(unread.map(\.subscriptionID))
+        for subscription in try fetchSubscriptions() where affected.contains(subscription.id) {
+            let id = subscription.id
+            var newest = FetchDescriptor<Message>(
+                predicate: #Predicate { $0.subscriptionID == id && $0.time <= cutoff },
+                sortBy: [SortDescriptor(\.time, order: .reverse)]
+            )
+            newest.fetchLimit = 1
+            if let marker = try modelContext.fetch(newest).first {
+                subscription.lastReadMessageID = marker.ntfyID
+                subscription.lastReadAt = now
+            }
+        }
+
+        try modelContext.save()
+    }
+
+    func lastMessageID(for subscriptionID: UUID) throws -> String? {
+        try requireSubscription(subscriptionID).newestMessageID
+    }
+
+    @discardableResult
+    func prune(olderThan cutoff: Date, now: Date) throws -> RemovalResult {
+        var result = RemovalResult()
+        for subscription in try fetchSubscriptions() {
+            let subscriptionCutoff = subscription.retentionOverrideDays
+                .map { now.addingTimeInterval(-Double($0) * 86_400) } ?? cutoff
+            result.merge(try deleteMessages(
+                subscriptionID: subscription.id,
+                readOnlyBefore: subscriptionCutoff
+            ))
+        }
+        try modelContext.save()
+        return result
+    }
+
+    // MARK: - Helpers
+
+    /// Deletes a subscription's messages: all of them, or only the read ones
+    /// older than `cutoff`. Collects the attachment paths first, because a bulk
+    /// delete runs against the store and returns nothing.
+    ///
+    /// The caller saves. `delete(model:where:)` only sees saved rows, which is
+    /// fine here: every public method saves before it returns, so there are no
+    /// pending changes when this runs.
+    private func deleteMessages(subscriptionID: UUID, readOnlyBefore cutoff: Date? = nil) throws -> RemovalResult {
+        let everything = cutoff == nil
+        let cutoff = cutoff ?? .distantPast
+        let predicate = #Predicate<Message> { message in
+            message.subscriptionID == subscriptionID
+                && (everything || (message.isRead && message.time < cutoff))
+        }
+
+        let count = try modelContext.fetchCount(FetchDescriptor(predicate: predicate))
+        guard count > 0 else { return RemovalResult() }
+
+        var withFiles = FetchDescriptor<Message>(predicate: #Predicate { message in
+            message.subscriptionID == subscriptionID
+                && (everything || (message.isRead && message.time < cutoff))
+                && message.attachmentLocalPath != nil
+        })
+        withFiles.propertiesToFetch = [\.attachmentLocalPath]
+        let paths = try modelContext.fetch(withFiles).compactMap(\.attachmentLocalPath)
+
+        try modelContext.delete(model: Message.self, where: predicate)
+        return RemovalResult(messageCount: count, attachmentLocalPaths: paths)
+    }
+
+    /// A scope as the two values a message predicate needs. `anySubscription` is
+    /// captured as a plain value so the predicate never has to switch on an
+    /// enum, which `#Predicate` can't.
+    private func resolve(_ scope: MessageScope) -> (anySubscription: Bool, subscriptionID: UUID) {
+        switch scope {
+        case .all: (true, UUID())
+        case .subscription(let id): (false, id)
+        }
+    }
+
+    private func fetchServer(_ id: UUID) throws -> Server? {
+        var descriptor = FetchDescriptor<Server>(predicate: #Predicate { $0.id == id })
+        descriptor.fetchLimit = 1
+        return try modelContext.fetch(descriptor).first
+    }
+
+    private func fetchSubscriptions() throws -> [Subscription] {
+        try modelContext.fetch(FetchDescriptor<Subscription>(
+            sortBy: [SortDescriptor(\.sortOrder), SortDescriptor(\.createdAt)]
+        ))
+    }
+
+    private func fetchSubscription(_ id: UUID) throws -> Subscription? {
+        var descriptor = FetchDescriptor<Subscription>(predicate: #Predicate { $0.id == id })
+        descriptor.fetchLimit = 1
+        return try modelContext.fetch(descriptor).first
+    }
+
+    private func requireSubscription(_ id: UUID) throws -> Subscription {
+        guard let subscription = try fetchSubscription(id) else {
+            throw PersistenceError.subscriptionNotFound(id)
+        }
+        return subscription
+    }
+
+    /// A subscription's messages with the given ntfy ids, keyed by ntfy id,
+    /// fetched in batches.
+    private func fetchMessages(withNtfyIDs ids: [String], subscriptionID: UUID) throws -> [String: Message] {
+        var found: [String: Message] = [:]
+        let unique = Array(Set(ids))
+        for start in stride(from: 0, to: unique.count, by: Self.fetchBatchSize) {
+            let batch = Array(unique[start..<min(start + Self.fetchBatchSize, unique.count)])
+            let descriptor = FetchDescriptor<Message>(predicate: #Predicate {
+                $0.subscriptionID == subscriptionID && batch.contains($0.ntfyID)
+            })
+            for message in try modelContext.fetch(descriptor) {
+                found[message.ntfyID] = message
+            }
+        }
+        return found
+    }
+}
+
+nonisolated extension RemovalResult {
+    mutating func merge(_ other: RemovalResult) {
+        messageCount += other.messageCount
+        attachmentLocalPaths += other.attachmentLocalPaths
+    }
+}

@@ -12,6 +12,8 @@ import SwiftUI
 /// `root.placeholder` identifier exists only so `LaunchTests` has something
 /// to find, and goes away with this view.
 struct RootView: View {
+    @Environment(AppEnvironment.self) private var environment
+
     var body: some View {
         ContentUnavailableView(
             AppInfo.name,
@@ -19,6 +21,7 @@ struct RootView: View {
             description: Text("Notifications, read like a feed.")
         )
         .accessibilityIdentifier("root.placeholder")
+        .task { await environment.seedUITestFixtureIfRequested() }
     }
 }
 
@@ -32,4 +35,5 @@ enum AppInfo {
 
 #Preview {
     RootView()
+        .environment(AppEnvironment(location: .inMemory))
 }

@@ -1,0 +1,246 @@
+//
+//  Snapshots.swift
+//  Pondping
+//
+
+import Foundation
+
+// Value copies of the `@Model` types, and what the store protocols trade in.
+//
+// SwiftData models are reference types bound to the `ModelContext` that vended
+// them, and they aren't `Sendable`, so one can't cross the store actor's
+// boundary under Swift 6. Passing a `PersistentIdentifier` instead would push
+// refetching into every view. So the store reads inside its own context and
+// returns these, as Pondscroll's does. (#4)
+
+// MARK: - Server
+
+nonisolated struct ServerSnapshot: Sendable, Identifiable, Hashable {
+    let id: UUID
+    let baseURL: String
+    let reportedBaseURL: String?
+    let authKind: ServerAuthKind
+    let usesRelay: Bool
+
+    /// The networking value, for building an `NtfyClient` or a topic hash.
+    /// Nil only if a stored URL no longer normalises, which `addServer` makes
+    /// impossible for rows it wrote.
+    var ntfyServer: NtfyServer? {
+        guard let url = try? NtfyServerURL(baseURL) else { return nil }
+        var server = NtfyServer(baseURL: url)
+        if let reportedBaseURL {
+            server.config = NtfyServerConfig(baseURL: reportedBaseURL)
+        }
+        return server
+    }
+}
+
+// MARK: - Subscription
+
+nonisolated struct SubscriptionSnapshot: Sendable, Identifiable, Hashable {
+    let id: UUID
+    let serverID: UUID
+    let topic: String
+    let customDisplayName: String?
+    let sortOrder: Int
+    let lastReadMessageID: String?
+    let lastReadAt: Date?
+    let retentionOverrideDays: Int?
+    let isMuted: Bool
+
+    /// What the sidebar shows: the rename if there is one (ntfy-ios PR 50).
+    var displayName: String { customDisplayName ?? topic }
+}
+
+// MARK: - Message
+
+/// A message's identity in the store. An ntfy id alone isn't enough, since two
+/// servers can mint the same one.
+nonisolated struct MessageID: Sendable, Hashable {
+    let subscriptionID: UUID
+    let ntfyID: String
+}
+
+nonisolated struct MessageSnapshot: Sendable, Identifiable, Hashable {
+    let id: MessageID
+    let sequenceID: String
+    let time: Date
+    let title: String?
+    let body: String
+    let isMarkdown: Bool
+    let priority: Int
+    let tags: [String]
+    let click: String?
+    let icon: String?
+    let actions: [NtfyAction]
+    let isRead: Bool
+    let readAt: Date?
+    let attachment: AttachmentSnapshot?
+
+    var subscriptionID: UUID { id.subscriptionID }
+    var ntfyID: String { id.ntfyID }
+}
+
+nonisolated struct AttachmentSnapshot: Sendable, Hashable {
+    let name: String
+    let type: String?
+    let size: Int64?
+    let expires: Date?
+    let url: String
+    /// Relative to the App Group container. Nil until #10 downloads it.
+    let localPath: String?
+}
+
+// MARK: - Queries and results
+
+/// Which messages a fetch, count or mark-all-read covers.
+nonisolated enum MessageScope: Sendable, Hashable {
+    /// Every subscription: the global unread view.
+    case all
+    case subscription(UUID)
+}
+
+nonisolated struct MessageQuery: Sendable, Hashable {
+    var scope: MessageScope = .all
+    var unreadOnly: Bool = false
+    /// Newest first, as the list shows them.
+    var limit: Int?
+}
+
+nonisolated struct UnreadCounts: Sendable, Equatable {
+    /// Absent rather than zero for a subscription with nothing unread.
+    var bySubscription: [UUID: Int]
+    /// Includes muted subscriptions. Whether the app badge does is for #12 and
+    /// #13 to decide; `bySubscription` has what they need either way.
+    var total: Int
+
+    static let zero = UnreadCounts(bySubscription: [:], total: 0)
+
+    func count(for subscriptionID: UUID) -> Int { bySubscription[subscriptionID] ?? 0 }
+}
+
+/// What a delete or prune removed, so the caller can delete the downloaded
+/// attachment files too (#10, #11). The store never touches the file system.
+nonisolated struct RemovalResult: Sendable, Equatable {
+    var messageCount: Int = 0
+    var attachmentLocalPaths: [String] = []
+}
+
+nonisolated enum PersistenceError: Error, Equatable {
+    case subscriptionNotFound(UUID)
+    case serverNotFound(UUID)
+    case invalidTopic(String)
+}
+
+// MARK: - Mapping
+
+nonisolated extension Server {
+    var snapshot: ServerSnapshot {
+        ServerSnapshot(
+            id: id,
+            baseURL: baseURL,
+            reportedBaseURL: reportedBaseURL,
+            authKind: authKind,
+            usesRelay: usesRelay
+        )
+    }
+}
+
+nonisolated extension Subscription {
+    var snapshot: SubscriptionSnapshot {
+        SubscriptionSnapshot(
+            id: id,
+            serverID: serverID,
+            topic: topic,
+            customDisplayName: customDisplayName,
+            sortOrder: sortOrder,
+            lastReadMessageID: lastReadMessageID,
+            lastReadAt: lastReadAt,
+            retentionOverrideDays: retentionOverrideDays,
+            isMuted: isMuted
+        )
+    }
+}
+
+nonisolated extension Message {
+
+    /// Builds a row from a received message. Returns nil for anything that
+    /// isn't a `message` event: control events aren't content, and deletes and
+    /// clears act on other rows (#6).
+    convenience init?(_ message: NtfyMessage, subscriptionID: UUID) {
+        guard message.event == .message else { return nil }
+        self.init(subscriptionID: subscriptionID, ntfyID: message.id, time: message.time)
+        apply(message)
+    }
+
+    /// Copies the server's fields onto the row, leaving the local ones (read
+    /// state, the downloaded attachment) alone. ntfy messages are immutable, so
+    /// on a re-delivery this rewrites the same values. It exists so the app and
+    /// the extension can both write a message without coordinating who did first.
+    func apply(_ message: NtfyMessage) {
+        sequenceID = message.effectiveSequenceID
+        time = message.time
+        title = message.title
+        body = Self.decodedBody(message)
+        isMarkdown = message.isMarkdown
+        priority = message.effectivePriority
+        tags = message.tags
+        click = message.click
+        icon = message.icon
+        actionsJSON = message.actions.isEmpty ? nil : try? JSONEncoder().encode(message.actions)
+
+        if let attachment = message.attachment {
+            if attachmentURL != attachment.url {
+                // A different file. The old download no longer describes it.
+                attachmentLocalPath = nil
+            }
+            attachmentName = attachment.name
+            attachmentType = attachment.type
+            attachmentSize = attachment.size
+            attachmentExpires = attachment.expires
+            attachmentURL = attachment.url
+        }
+    }
+
+    /// The server sends `encoding: base64` when the published body wasn't valid
+    /// UTF-8. Decoded here if the bytes turn out to be text after all, so the
+    /// store doesn't need to carry the encoding flag. Otherwise the raw base64
+    /// is kept, which is at least what the official clients show.
+    private static func decodedBody(_ message: NtfyMessage) -> String {
+        let raw = message.message ?? ""
+        guard message.isBase64Encoded,
+              let data = Data(base64Encoded: raw),
+              let text = String(data: data, encoding: .utf8) else { return raw }
+        return text
+    }
+
+    var messageID: MessageID { MessageID(subscriptionID: subscriptionID, ntfyID: ntfyID) }
+
+    var snapshot: MessageSnapshot {
+        MessageSnapshot(
+            id: messageID,
+            sequenceID: sequenceID,
+            time: time,
+            title: title,
+            body: body,
+            isMarkdown: isMarkdown,
+            priority: priority,
+            tags: tags,
+            click: click,
+            icon: icon,
+            actions: actionsJSON.flatMap { try? JSONDecoder().decode([NtfyAction].self, from: $0) } ?? [],
+            isRead: isRead,
+            readAt: readAt,
+            attachment: attachmentURL.map { url in
+                AttachmentSnapshot(
+                    name: attachmentName ?? "attachment",
+                    type: attachmentType,
+                    size: attachmentSize,
+                    expires: attachmentExpires,
+                    url: url,
+                    localPath: attachmentLocalPath
+                )
+            }
+        )
+    }
+}

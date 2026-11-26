@@ -20,6 +20,8 @@ nonisolated final class LaunchTests: XCTestCase {
     @MainActor
     func testAppLaunchesIntoPlaceholder() {
         let app = XCUIApplication()
+        // In-memory store, so a UI-test run never writes the App Group store (#4).
+        app.launchArguments = ["-PondpingUITesting", "-PondpingUITestFixture"]
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["root.placeholder"].waitForExistence(timeout: 10))
     }

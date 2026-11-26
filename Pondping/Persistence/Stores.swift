@@ -1,0 +1,128 @@
+//
+//  Stores.swift
+//  Pondping
+//
+
+import Foundation
+
+// The persistence seam (#4).
+//
+// Views, sync (#6) and the Notification Service Extension (#12) depend on these
+// protocols, never on a `ModelContext`, as in Pondscroll. `SwiftDataStore`
+// implements both, because unread counts and mark-all-read have to read
+// subscriptions and messages in one context.
+
+// MARK: - Servers and subscriptions
+
+nonisolated protocol SubscriptionStore: Sendable {
+
+    func servers() async throws -> [ServerSnapshot]
+    func server(id: UUID) async throws -> ServerSnapshot?
+
+    /// Adds a server, or returns the existing one with the same normalised
+    /// address. Adding twice must not create two rows, because the Keychain
+    /// holds one credential per address and both rows would share it.
+    func addServer(
+        _ baseURL: NtfyServerURL,
+        authKind: ServerAuthKind,
+        usesRelay: Bool
+    ) async throws -> ServerSnapshot
+
+    /// Records the server's own `base-url` from `/v1/config`, which topic
+    /// hashes are computed with (#3).
+    func setReportedBaseURL(_ reportedBaseURL: String?, serverID: UUID) async throws
+    func setAuthKind(_ authKind: ServerAuthKind, serverID: UUID) async throws
+
+    /// Deletes the server with its subscriptions and their messages. The
+    /// Keychain item is the caller's to remove.
+    @discardableResult
+    func deleteServer(id: UUID) async throws -> RemovalResult
+
+    /// Every subscription, in sidebar order.
+    func subscriptions() async throws -> [SubscriptionSnapshot]
+    func subscription(id: UUID) async throws -> SubscriptionSnapshot?
+
+    /// Adds a topic to a server, or returns the existing subscription to it. A
+    /// new subscription goes to the end of the sidebar.
+    func addSubscription(topic: String, serverID: UUID) async throws -> SubscriptionSnapshot
+
+    /// Deletes the subscription and its messages.
+    @discardableResult
+    func deleteSubscription(id: UUID) async throws -> RemovalResult
+
+    /// Sets the local name (ntfy-ios PR 50). Nil, or only whitespace, goes back
+    /// to the topic.
+    func rename(subscriptionID: UUID, to name: String?) async throws
+    func setMuted(_ isMuted: Bool, subscriptionID: UUID) async throws
+    func setRetentionOverride(days: Int?, subscriptionID: UUID) async throws
+
+    /// Rewrites the sidebar order to match `ids`. Subscriptions it leaves out
+    /// keep their relative order after the ones it names.
+    func reorderSubscriptions(_ ids: [UUID]) async throws
+}
+
+// MARK: - Messages
+
+nonisolated protocol MessageStore: Sendable {
+
+    /// Writes received messages in, deduplicated by ntfy id within the
+    /// subscription. Non-`message` events are skipped.
+    ///
+    /// Read state and a downloaded attachment survive a re-delivery. That's what
+    /// lets the app's stream and the extension's poll both write the same
+    /// message without coordinating which got there first.
+    ///
+    /// - Parameter advancesSyncMarker: whether these messages move the
+    ///   subscription's `since=` marker (`lastMessageID(for:)`). True for a
+    ///   catch-up poll or the live stream, which deliver everything in order.
+    ///   **False for the extension's single-message fetch** (`poll=1&id=`, #12):
+    ///   if a push before this one was dropped, advancing past it would make
+    ///   the next catch-up skip the dropped message for good.
+    /// - Returns: the messages that weren't in the store before, so the
+    ///   extension can tell a new message from one the app already had.
+    @discardableResult
+    func upsert(
+        _ messages: [NtfyMessage],
+        subscriptionID: UUID,
+        advancesSyncMarker: Bool
+    ) async throws -> [MessageID]
+
+    /// Newest first.
+    func messages(matching query: MessageQuery) async throws -> [MessageSnapshot]
+    func message(id: MessageID) async throws -> MessageSnapshot?
+
+    func unreadCounts() async throws -> UnreadCounts
+
+    func setRead(_ ids: [MessageID], _ isRead: Bool) async throws
+
+    /// Marks every unread message in `scope` up to and including `cutoff` read,
+    /// and moves each affected subscription's last-read marker to the newest of
+    /// them.
+    ///
+    /// The cutoff is the newest message the reader could see when they asked,
+    /// never `.now`, for the reason Pondscroll found: a message that arrives
+    /// between the list drawing and the tap would be marked read unseen.
+    func markAllRead(in scope: MessageScope, through cutoff: Date) async throws
+
+    /// The id to resume `since=` polling from: the newest message ever received
+    /// for the subscription, whether or not it's still stored.
+    func lastMessageID(for subscriptionID: UUID) async throws -> String?
+
+    /// Deletes **read** messages older than `cutoff`, by the server's `time`.
+    /// A subscription with a retention override uses `now` minus its override
+    /// instead. Unread messages are kept at any age, and #11 decides whether
+    /// that stays true.
+    @discardableResult
+    func prune(olderThan cutoff: Date, now: Date) async throws -> RemovalResult
+}
+
+extension MessageStore {
+    @discardableResult
+    func prune(olderThan cutoff: Date) async throws -> RemovalResult {
+        try await prune(olderThan: cutoff, now: .now)
+    }
+
+    func setRead(_ id: MessageID, _ isRead: Bool) async throws {
+        try await setRead([id], isRead)
+    }
+}

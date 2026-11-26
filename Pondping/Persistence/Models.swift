@@ -1,0 +1,302 @@
+//
+//  Models.swift
+//  Pondping
+//
+
+import Foundation
+import SwiftData
+
+// Every model is `nonisolated`. The project builds with
+// `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`, which would otherwise pin these
+// to the main actor and make them unreachable from the store actor that owns
+// them, and from the Notification Service Extension (#12). See `SwiftDataStore`.
+//
+// Rows refer to each other by id columns (`serverID`, `subscriptionID`) rather
+// than SwiftData relationships, as Pondscroll's `Article.feedID` does. A
+// relationship would make every message fetch fault its subscription in, and
+// the store's count and prune queries are simpler as flat predicates on an
+// indexed column. Deleting a parent deletes its children explicitly, in
+// `SwiftDataStore`. (#4)
+
+// MARK: - Server
+
+/// How a server authenticates. The secret itself is in the Keychain only
+/// (`KeychainCredentialStore`, keyed by the normalised base URL, #3): this is
+/// just enough for the UI to say "signed in as a user" or "uses a token"
+/// without reading the Keychain.
+nonisolated enum ServerAuthKind: String, Codable, Sendable, CaseIterable {
+    case none
+    case basic
+    case token
+}
+
+/// A server the user has added.
+@Model
+nonisolated final class Server {
+    #Unique<Server>([\.id], [\.baseURL])
+
+    var id: UUID
+    /// `NtfyServerURL.string`: normalised, the address the user typed. Also the
+    /// Keychain account for this server's credentials.
+    var baseURL: String
+    /// The `base_url` the server reported in `/v1/config`, as written. Topic
+    /// hashes use it in preference to `baseURL` (see `NtfyServer.hashBaseURL`),
+    /// so it's kept rather than re-fetched before every relay registration. Nil
+    /// until the config has been fetched, or when the server doesn't set one.
+    var reportedBaseURL: String?
+    /// `ServerAuthKind`, stored raw so a row written by a newer build with a
+    /// kind this one doesn't know still loads.
+    var authKindRawValue: String
+    /// Whether this server's topics register with the Pondping relay for
+    /// instant push (#12). False for ntfy.sh, which only wakes the official app.
+    var usesRelay: Bool
+    var createdAt: Date
+
+    var authKind: ServerAuthKind { ServerAuthKind(rawValue: authKindRawValue) ?? .none }
+
+    init(
+        id: UUID = UUID(),
+        baseURL: String,
+        reportedBaseURL: String? = nil,
+        authKind: ServerAuthKind = .none,
+        usesRelay: Bool = true,
+        createdAt: Date = .now
+    ) {
+        self.id = id
+        self.baseURL = baseURL
+        self.reportedBaseURL = reportedBaseURL
+        self.authKindRawValue = authKind.rawValue
+        self.usesRelay = usesRelay
+        self.createdAt = createdAt
+    }
+}
+
+// MARK: - Subscription
+
+/// One topic on one server.
+@Model
+nonisolated final class Subscription {
+    #Unique<Subscription>([\.id], [\.serverID, \.topic])
+    #Index<Subscription>([\.serverID])
+
+    var id: UUID
+    /// `Server.id`.
+    var serverID: UUID
+    var topic: String
+    /// A local name that replaces the topic in the sidebar (ntfy-ios PR 50).
+    /// Never sent anywhere.
+    var customDisplayName: String?
+    /// Position in the sidebar. Ascending.
+    var sortOrder: Int
+    /// The last-read marker (#8): the message the reader had reached when they
+    /// last marked the topic read.
+    var lastReadMessageID: String?
+    var lastReadAt: Date?
+    /// Days to keep read messages, overriding the app-wide setting. Nil follows
+    /// the app-wide setting. #11 owns the setting and its UI.
+    var retentionOverrideDays: Int?
+    var isMuted: Bool
+    /// The newest message this device has received for the topic, kept on the
+    /// subscription rather than derived from `Message` rows, so that a prune
+    /// can't lose it. `since=` polling resumes from here. If it were derived
+    /// from the stored messages, a prune that emptied the topic would make the
+    /// next poll start from scratch, and the server's cache would hand back the
+    /// messages retention just removed. (#4)
+    var newestMessageID: String?
+    var newestMessageTime: Date?
+    var createdAt: Date
+
+    init(
+        id: UUID = UUID(),
+        serverID: UUID,
+        topic: String,
+        customDisplayName: String? = nil,
+        sortOrder: Int = 0,
+        lastReadMessageID: String? = nil,
+        lastReadAt: Date? = nil,
+        retentionOverrideDays: Int? = nil,
+        isMuted: Bool = false,
+        newestMessageID: String? = nil,
+        newestMessageTime: Date? = nil,
+        createdAt: Date = .now
+    ) {
+        self.id = id
+        self.serverID = serverID
+        self.topic = topic
+        self.customDisplayName = customDisplayName
+        self.sortOrder = sortOrder
+        self.lastReadMessageID = lastReadMessageID
+        self.lastReadAt = lastReadAt
+        self.retentionOverrideDays = retentionOverrideDays
+        self.isMuted = isMuted
+        self.newestMessageID = newestMessageID
+        self.newestMessageTime = newestMessageTime
+        self.createdAt = createdAt
+    }
+}
+
+// MARK: - Message
+
+/// A received ntfy message.
+///
+/// Only `message` events are stored. Control events never are, and what
+/// `message_delete` and `message_clear` do to a stored row is #6's decision.
+@Model
+nonisolated final class Message {
+    /// ntfy ids are random per server, and two servers can mint the same one,
+    /// so uniqueness is per subscription rather than global.
+    #Unique<Message>([\.subscriptionID, \.ntfyID])
+    #Index<Message>([\.subscriptionID], [\.isRead], [\.time], [\.subscriptionID, \.isRead])
+
+    /// `Subscription.id`.
+    var subscriptionID: UUID
+    /// The server's message id.
+    var ntfyID: String
+    /// Groups a message with its later updates, deletes and clears (#3).
+    /// Stored even when the server omitted it (it then equals `ntfyID`), so a
+    /// lookup by sequence never has to special-case the first message.
+    var sequenceID: String
+    /// Server-assigned, so unlike an RSS date it can't be in the future or the
+    /// far past on a publisher's whim. Ordering and retention use it.
+    var time: Date
+    var title: String?
+    var body: String
+    var isMarkdown: Bool
+    /// 1…5, with the server's default (3) filled in.
+    var priority: Int
+    var tags: [String]
+    var click: String?
+    var icon: String?
+    /// `[NtfyAction]` as JSON in the server's own format. Opaque to the store,
+    /// and decoded on the way out (`MessageSnapshot.actions`).
+    var actionsJSON: Data?
+    var isRead: Bool
+    var readAt: Date?
+
+    // Attachment metadata, flattened. Nil `attachmentURL` means no attachment.
+    var attachmentName: String?
+    var attachmentType: String?
+    var attachmentSize: Int64?
+    /// When the server stops serving the file. #10 downloads it before then.
+    var attachmentExpires: Date?
+    var attachmentURL: String?
+    /// The downloaded copy, relative to the App Group container so it survives
+    /// the container moving between installs (#10).
+    var attachmentLocalPath: String?
+
+    init(
+        subscriptionID: UUID,
+        ntfyID: String,
+        sequenceID: String? = nil,
+        time: Date,
+        title: String? = nil,
+        body: String = "",
+        isMarkdown: Bool = false,
+        priority: Int = 3,
+        tags: [String] = [],
+        click: String? = nil,
+        icon: String? = nil,
+        actionsJSON: Data? = nil,
+        isRead: Bool = false,
+        readAt: Date? = nil,
+        attachmentName: String? = nil,
+        attachmentType: String? = nil,
+        attachmentSize: Int64? = nil,
+        attachmentExpires: Date? = nil,
+        attachmentURL: String? = nil,
+        attachmentLocalPath: String? = nil
+    ) {
+        self.subscriptionID = subscriptionID
+        self.ntfyID = ntfyID
+        self.sequenceID = sequenceID ?? ntfyID
+        self.time = time
+        self.title = title
+        self.body = body
+        self.isMarkdown = isMarkdown
+        self.priority = priority
+        self.tags = tags
+        self.click = click
+        self.icon = icon
+        self.actionsJSON = actionsJSON
+        self.isRead = isRead
+        self.readAt = readAt
+        self.attachmentName = attachmentName
+        self.attachmentType = attachmentType
+        self.attachmentSize = attachmentSize
+        self.attachmentExpires = attachmentExpires
+        self.attachmentURL = attachmentURL
+        self.attachmentLocalPath = attachmentLocalPath
+    }
+}
+
+// MARK: - Schema
+
+/// The first schema, named so the next one can be migrated *to* rather than
+/// inferred at.
+///
+/// Copied from Pondscroll's reasoning: SwiftData's inferred migration copes with
+/// an added optional attribute, but a new **non-optional** attribute fails the
+/// store open outright ("Validation error missing attribute values on mandatory
+/// destination attribute"). With the store shared with the Notification Service
+/// Extension, a failed open costs pushes as well as the app. So a schema change
+/// is a new `VersionedSchema` plus a stage in `PondpingMigrationPlan`.
+nonisolated enum PondpingSchemaV1: VersionedSchema {
+    static var versionIdentifier: Schema.Version { Schema.Version(1, 0, 0) }
+
+    static var models: [any PersistentModel.Type] {
+        [Server.self, Subscription.self, Message.self]
+    }
+}
+
+/// Empty on purpose. See `PondpingSchemaV1`. Adding a version means adding it
+/// to `schemas` *and* the stage that gets rows there.
+nonisolated enum PondpingMigrationPlan: SchemaMigrationPlan {
+    static var schemas: [any VersionedSchema.Type] { [PondpingSchemaV1.self] }
+
+    static var stages: [MigrationStage] { [] }
+}
+
+/// The one place a container is built, so the app, the extension and the tests
+/// can't drift apart.
+nonisolated enum PondpingSchema {
+
+    static let appGroupIdentifier = "group.ca.pickysysadmin.Pondping"
+
+    static var models: [any PersistentModel.Type] { PondpingSchemaV1.models }
+
+    /// Where a container keeps its rows.
+    nonisolated enum Location: Sendable, Equatable {
+        /// The App Group container, shared with the Notification Service
+        /// Extension (#12). The app and the extension must both use this.
+        case appGroup
+        /// A specific file. Tests use it to open two containers on one store,
+        /// standing in for the app and the extension.
+        case file(URL)
+        case inMemory
+    }
+
+    static func container(_ location: Location) throws -> ModelContainer {
+        let configuration: ModelConfiguration
+        switch location {
+        case .appGroup:
+            // `groupContainer` resolves the App Group's directory itself and
+            // fails the open if the entitlement is missing, rather than
+            // quietly falling back to the app's own sandbox, which the
+            // extension couldn't see.
+            configuration = ModelConfiguration(
+                "Pondping",
+                groupContainer: .identifier(appGroupIdentifier),
+                cloudKitDatabase: .none
+            )
+        case .file(let url):
+            configuration = ModelConfiguration(url: url, cloudKitDatabase: .none)
+        case .inMemory:
+            configuration = ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        }
+        return try ModelContainer(
+            for: Schema(models),
+            migrationPlan: PondpingMigrationPlan.self,
+            configurations: configuration
+        )
+    }
+}

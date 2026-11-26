@@ -1,0 +1,178 @@
+//
+//  UITestFixture.swift
+//  Pondping
+//
+
+import Foundation
+
+/// A deterministic store for XCUITest, seeded at launch behind a second launch
+/// argument (#4). Adapted from Pondscroll's `UITestFixture`.
+///
+/// UI tests never talk to a real ntfy server: a shared dev topic would change
+/// under the tests, need un-marking after every run, and fail offline. So the
+/// corpus is generated here, and decoded through the *same* path a real
+/// response takes (`JSONDecoder` → `NtfyMessage` → `upsert`), so the fixture
+/// can't drift from the mapping the app actually runs.
+///
+/// **Not `#if DEBUG`.** The launch argument is the guard, and no shipped build
+/// passes it. A `DEBUG`-only seeder would make a Release UI-test run launch
+/// empty and fail for a reason that looks like an app bug.
+///
+/// Dates are relative to launch and all in the past, so a list grouped by day
+/// has real `Today` and `Yesterday` sections whatever time the suite runs.
+enum UITestFixture {
+
+    /// Passed alongside `AppEnvironment.uiTestingArgument`, never instead of it.
+    static let argument = "-PondpingUITestFixture"
+
+    static var isRequested: Bool {
+        ProcessInfo.processInfo.arguments.contains(argument)
+    }
+
+    // MARK: - Shape
+
+    struct FixtureTopic {
+        let server: String
+        let topic: String
+        let displayName: String?
+        let isMuted: Bool
+        let messageCount: Int
+    }
+
+    /// A self-hosted server with a port (ports are kept as typed, #3) and
+    /// ntfy.sh, which #6 labels as having no instant push. One topic is renamed
+    /// and one muted, and one has no messages, for the sidebar's empty case.
+    static let topics: [FixtureTopic] = [
+        FixtureTopic(server: "https://ntfy.pond.example:8443", topic: "backups-7Qx2", displayName: "Backups", isMuted: false, messageCount: 24),
+        FixtureTopic(server: "https://ntfy.pond.example:8443", topic: "home-alerts-k9", displayName: nil, isMuted: false, messageCount: 12),
+        FixtureTopic(server: "https://ntfy.pond.example:8443", topic: "ci-builds", displayName: "CI", isMuted: true, messageCount: 8),
+        FixtureTopic(server: "https://ntfy.sh", topic: "pondping-fixture-public", displayName: nil, isMuted: false, messageCount: 6),
+        FixtureTopic(server: "https://ntfy.sh", topic: "quiet-topic", displayName: nil, isMuted: false, messageCount: 0),
+    ]
+
+    static var serverCount: Int { Set(topics.map(\.server)).count }
+    static var messageCount: Int { topics.map(\.messageCount).reduce(0, +) }
+
+    /// The oldest quarter of each topic is read, so unread and all views differ
+    /// and mark-all-read has something to do.
+    static func readCount(for topic: FixtureTopic) -> Int { topic.messageCount / 4 }
+    static var unreadCount: Int { topics.map { $0.messageCount - readCount(for: $0) }.reduce(0, +) }
+
+    /// The ntfy id a fixture message gets. Deterministic, so a UI test can
+    /// address a row without transcribing a random id.
+    static func messageID(topicIndex: Int, index: Int) -> String {
+        "fx\(topicIndex)m\(index)"
+    }
+
+    // MARK: - Seeding
+
+    /// Replaces nothing, so call it on an empty store, which the in-memory UI
+    /// test container always is. Calling it twice is harmless: servers and
+    /// subscriptions are found again, and messages dedupe.
+    static func seed(into store: SwiftDataStore, now: Date = .now) async {
+        do {
+            let decoder = JSONDecoder()
+            for (topicIndex, fixture) in topics.enumerated() {
+                let url = try NtfyServerURL(fixture.server)
+                let server = try await store.addServer(
+                    url,
+                    authKind: url == NtfyServer.ntfySH ? .none : .token,
+                    usesRelay: url != NtfyServer.ntfySH
+                )
+                let subscription = try await store.addSubscription(topic: fixture.topic, serverID: server.id)
+                if let name = fixture.displayName {
+                    try await store.rename(subscriptionID: subscription.id, to: name)
+                }
+                if fixture.isMuted {
+                    try await store.setMuted(true, subscriptionID: subscription.id)
+                }
+
+                // Oldest first, the order a poll returns them in.
+                let messages = try (0..<fixture.messageCount).reversed().map { index in
+                    try decoder.decode(
+                        NtfyMessage.self,
+                        from: Data(messageJSON(topicIndex: topicIndex, index: index, topic: fixture.topic, now: now).utf8)
+                    )
+                }
+                try await store.upsert(messages, subscriptionID: subscription.id, advancesSyncMarker: true)
+
+                let read = messages.prefix(readCount(for: fixture)).map {
+                    MessageID(subscriptionID: subscription.id, ntfyID: $0.id)
+                }
+                try await store.setRead(Array(read), true)
+            }
+        } catch {
+            // A UI test whose fixture failed should fail on the missing rows,
+            // with this line in the log saying why.
+            print("[Pondping] UI test fixture failed to seed: \(error)")
+        }
+    }
+
+    // MARK: - Payloads
+
+    /// Index 0 is the newest. Messages are two hours apart, so the 24-message
+    /// topic spans two days.
+    ///
+    /// Every string interpolated here is JSON-safe as written (no quotes,
+    /// backslashes or newlines other than the escaped `\n`), which is what lets
+    /// the payload be interpolated rather than encoded. Keep it that way.
+    private static func messageJSON(topicIndex: Int, index: Int, topic: String, now: Date) -> String {
+        let time = Int(now.timeIntervalSince1970) - (index * 7_200) - 60
+        let id = messageID(topicIndex: topicIndex, index: index)
+        let headline = headlines[(topicIndex * 7 + index) % headlines.count]
+        var fields = [
+            #""id":"\#(id)""#,
+            #""time":\#(time)"#,
+            #""event":"message""#,
+            #""topic":"\#(topic)""#,
+            #""title":"\#(headline)""#,
+        ]
+
+        // A spread of the features #7 renders, on predictable indices.
+        switch index % 6 {
+        case 0:
+            // `###` delimiters, because the heading's `"##` would close a
+            // `#` or `##` string.
+            fields.append(###""message":"## Summary\n\nAll **\###(index + 3)** jobs finished. See the [log](https://pond.example/log).""###)
+            fields.append(#""content_type":"text/markdown""#)
+        case 1:
+            fields.append(#""message":"\#(bodies[index % bodies.count])""#)
+            fields.append(#""priority":5"#)
+            fields.append(#""tags":["warning","rotating_light"]"#)
+        case 2:
+            fields.append(#""message":"\#(bodies[index % bodies.count])""#)
+            fields.append(#""click":"https://pond.example/item/\#(index)""#)
+            fields.append(#""actions":[{"action":"view","label":"Open","url":"https://pond.example/item/\#(index)"}]"#)
+        case 3:
+            fields.append(#""message":"Snapshot attached.""#)
+            // No real host: nothing in a UI-test run may reach the network.
+            fields.append(#""attachment":{"name":"snapshot-\#(index).png","type":"image/png","size":48213,"expires":\#(time + 86_400),"url":"https://ntfy.pond.example:8443/file/\#(id).png"}"#)
+        default:
+            fields.append(#""message":"\#(bodies[index % bodies.count])""#)
+            fields.append(#""priority":\#(index % 2 == 0 ? 2 : 3)"#)
+        }
+
+        return "{" + fields.joined(separator: ",") + "}"
+    }
+
+    private static let headlines = [
+        "Nightly backup finished",
+        "Disk usage above 80 percent",
+        "Front door opened",
+        "Build 1432 passed",
+        "Certificate renews in 7 days",
+        "Pond pump restarted",
+        "Water level normal",
+        "Temperature sensor offline",
+        "New release published",
+        "Garage left open",
+    ]
+
+    private static let bodies = [
+        "Everything went as expected and there is nothing to do.",
+        "The sensor on the north side has not reported for twenty minutes.",
+        "Two volumes were skipped because they were already up to date.",
+        "Someone rang the bell at the side gate and left a parcel.",
+        "The job took longer than usual but finished without errors.",
+    ]
+}
