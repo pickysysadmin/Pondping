@@ -206,6 +206,12 @@ These were made while scaffolding, on 2026-11-25.
 - **Entitlements.** `Pondping.entitlements` has the App Group and the Keychain group, and
   nothing else yet. `aps-environment` arrives with #12, and the critical-alerts
   entitlement with #15 once Apple approves it.
+- **License.** GPL-3.0-or-later, the same as Pondscroll. `CONTRIBUTING.md` asks
+  contributors for the same App Store distribution grant. `SECURITY.md` waits until the
+  repository is public, because its "known limitations" section needs Pondping's own
+  content (the relay's metadata, the topic-hash brute-force caveat).
+- **App icon.** It hasn't been designed yet. `AppIcon.appiconset` has its iOS and Mac
+  slots but no images. It's needed before App Store prep (#18).
 - **macOS sandbox.** The app is sandboxed with the hardened runtime and has outgoing
   network connections only. `NSLocalNetworkUsageDescription` is set because a
   self-hosted server is often on the local network.

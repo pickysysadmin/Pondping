@@ -22,10 +22,22 @@ servers.
   layout, design tokens, settings and test scripts. Before writing anything Pondscroll
   already has, read its version and copy and adapt it.
 - **Push relay:** a separate repo, eric/Pondping-Relay (Cloudflare Worker + D1).
-- **Issues** are on Forgejo at `git.pickysysadmin.ca`, not GitHub, so `gh` doesn't work
-  here. Read them through the API with the read-only token in `$FORGEJO_RO_CLAUDE_TOKEN`:
-  `curl -H "Authorization: token $FORGEJO_RO_CLAUDE_TOKEN" https://git.pickysysadmin.ca/api/v1/repos/eric/Pondping/issues/<n>`.
-  The token can't close issues or tick checklists, so ask Eric to do that.
+- **Issues** are on Forgejo at `git.pickysysadmin.ca`, which is also the git remote. It
+  isn't GitHub, so `gh` doesn't work here. Use the `tea` CLI, which is logged in and picks
+  the repo up from the remote:
+  - `tea issues <n>` shows the body and comments, and `tea issues list --state all` lists issues.
+  - `tea issues close <n>` closes an issue. Run `tea` writes in a call of their own, not
+    chained with `git`, so the permission rule matches.
+  - `tea issues create -t ... --description-file body.md` creates one. There's no
+    `--body` flag: it fails, but exits 0, so check the output.
+  - `tea issues <n>` silently drops markdown images. To get the raw body and the
+    screenshot URLs, use the API with the read-only token, then fetch
+    `https://git.pickysysadmin.ca/attachments/<uuid>` with the same header:
+    `curl -s -H "Authorization: token $FORGEJO_RO_CLAUDE_TOKEN" https://git.pickysysadmin.ca/api/v1/repos/eric/Pondping/issues/<n>`.
+    Never echo the token.
+- **License:** GPL-3.0-or-later, the same as Pondscroll. `CONTRIBUTING.md` carries the App
+  Store distribution grant. Code borrowed from ntfy-ios (MIT) is compatible, and needs
+  attribution in Acknowledgements.
 
 ## Stack
 
@@ -56,6 +68,26 @@ scripts/run-tests.sh ui both     # UI tests, iPhone then iPad
 scripts/run-tests.sh all both    # everything, before a release
 ```
 
+**Be gentle with the machine.** It's a fanless MacBook Air with four performance cores.
+Back-to-back runs with two simulators up have overheated it and crashed unrelated system
+processes.
+
+- Run tests through `scripts/run-tests.sh`. It keeps one simulator up at a time, pre-boots
+  it, shuts it down afterwards, and caps UI tests at 2 workers.
+- For a raw `xcodebuild test`, do the same by hand. Shut down every other simulator,
+  pre-boot with `xcrun simctl bootstatus <udid> -b`, pass `-parallel-testing-enabled NO`
+  for a run of one or a few tests, and shut the simulator down afterwards.
+- **Ask Eric before a second heavy run in a row**, such as a full UI suite, a screenshot
+  capture, or several targeted runs back to back.
+- Run macOS UI tests (`scripts/run-tests.sh ui mac`) only with Eric at the machine. "Timed
+  out while enabling automation mode" means nobody answered the permission prompt. Ask
+  whether he's there before writing macOS off.
+- On macOS 27, `XCUIElement.tap()` is silently dropped. Use `click()` on the Mac. Once
+  `PondpingUITests` has shared support code, add a `tapOrClick()` helper like Pondscroll's
+  and press everything through it.
+- Answer Apple API questions from the developer.apple.com doc JSON and Xcode's
+  `RunCodeSnippet` before asking Eric to try something on a device.
+
 - Builds must have **zero warnings**. The `appintentsmetadataprocessor` "Metadata
   extraction skipped" line is a tool log, not a build warning.
 - Read results from the summary the script prints, which comes from the `.xcresult`
@@ -79,7 +111,11 @@ scripts/run-tests.sh all both    # everything, before a release
 1. Read this file, `docs/`, and the **Decisions** in #20.
 2. Check that the issue's **Depends on** issues are closed. If one isn't, stop and say so.
 3. At the end, run `scripts/run-tests.sh` (unit tests, plus UI tests where relevant)
-   and make sure it's green. Then commit with a message that references the issue, for
-   example `Scaffold the project (#2)`.
-4. Record decisions in `docs/notes/` and update `docs/README.md`.
-5. Ask Eric to close the issue and tick it in #20.
+   and make sure it's green.
+4. Record decisions in `docs/notes/` and update `docs/README.md`. A finding that changes
+   future work also goes into the affected later issue, because the next session reads
+   its own issue, not this one's notes.
+5. Commit with a message that references the issue, for example `Scaffold the project
+   (#2)`, then push to `origin main`. Keep one commit per issue, so a bad one can be
+   reverted on its own.
+6. Close the issue with `tea issues close <n>` and tick it in #20.
