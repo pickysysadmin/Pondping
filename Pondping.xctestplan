@@ -1,0 +1,37 @@
+{
+  "configurations" : [
+    {
+      "id" : "5977ABCE-F6AA-41BA-8F97-26CBB96BE3D4",
+      "name" : "Test Scheme Action",
+      "options" : {
+
+      }
+    }
+  ],
+  "defaultOptions" : {
+    "targetForVariableExpansion" : {
+      "containerPath" : "container:Pondping.xcodeproj",
+      "identifier" : "BB0000000000000000000001",
+      "name" : "Pondping"
+    }
+  },
+  "testTargets" : [
+    {
+      "parallelizable" : false,
+      "target" : {
+        "containerPath" : "container:Pondping.xcodeproj",
+        "identifier" : "BB0000000000000000000011",
+        "name" : "PondpingTests"
+      }
+    },
+    {
+      "parallelizable" : true,
+      "target" : {
+        "containerPath" : "container:Pondping.xcodeproj",
+        "identifier" : "BB0000000000000000000021",
+        "name" : "PondpingUITests"
+      }
+    }
+  ],
+  "version" : 1
+}

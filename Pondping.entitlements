@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Referenced by CODE_SIGN_ENTITLEMENTS on the app target (issue #2).
+
+  Both groups exist for the Notification Service Extension that #12 adds. The
+  extension runs in its own process, so it can only read the SwiftData store
+  (in the App Group container) and the server credentials (in the Keychain)
+  if the app and the extension share these groups. Give the extension the
+  same two entries, character for character.
+
+  The keychain group is named explicitly rather than left to the default,
+  because macOS needs a named group to use the data protection keychain.
+
+  No iCloud entitlements: storage is local-only by decision (#20).
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.ca.pickysysadmin.Pondping</string>
+	</array>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)ca.pickysysadmin.Pondping</string>
+	</array>
+</dict>
+</plist>

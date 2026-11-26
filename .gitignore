@@ -1,0 +1,25 @@
+# Xcode
+xcuserdata/
+DerivedData/
+build/
+*.xcuserstate
+*.xcresult
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+
+# macOS
+.DS_Store
+
+# Tooling
+.claude/settings.local.json
+
+# Secrets. Never commit these.
+docs/DEV_INSTANCE.md
+.env
+.env.*
+*.local.*
+
+# Test result bundles and logs from scripts/run-tests.sh
+TestResults/

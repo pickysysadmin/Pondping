@@ -1,0 +1,30 @@
+# Pondping design and planning docs
+
+These are project documents. They ship with the source but never with the app.
+
+Nothing here is referenced by `Pondping.xcodeproj`. The Xcode project uses file-system
+synchronized groups, which add anything inside `Pondping/` to the app target, so design
+documents live here at the repo root instead.
+
+The roadmap and its decisions live in the tracking issue, eric/Pondping#20. The original
+outline is eric/Pondping#1.
+
+## Layout
+
+| Path | Contents |
+|------|----------|
+| `docs/notes/` | Architecture, decisions, and feature notes, with one file per topic |
+
+### `docs/notes/`
+
+| File | Contents |
+|------|----------|
+| `00-architecture.md` | **Start here.** Principles, stack, identifiers, code layout, data flow, the push relay design, and the project setup decisions |
+
+## Conventions
+
+- Use Markdown for everything textual. Reference images with relative paths, such as `![](../screenshots/foo.png)`.
+- Number notes files in the order they were written: `01-<topic>.md`.
+- When a session makes a decision or departs from one in #20, record it in `docs/notes/`
+  and add the file to the table above.
+- `docs/DEV_INSTANCE.md` (test server details) is gitignored. Never commit it.
