@@ -88,6 +88,27 @@ shows the **newest 500** in time order, not the oldest 500. `MessagePreferences`
 through `SettingsStoring`, like `SidebarPreferences`. #9 can fold both into one
 settings owner.
 
+**On the Mac, scrolling doesn't move the marker.** The first Mac run found that
+neither API works in an AppKit-backed `List` on macOS 27. The test's swipe only ever
+gave `onScrollPhaseChange` an `idle → idle`. `onScrollVisibilityChange` reported all 50
+rows of the topic as visible, including rows far off screen, so a commit would always
+mark the whole topic as seen. `RowVisibilityTracking` and `ScrollSettleTracking` are
+no-ops on macOS. There, the marker moves on open and mark-all only, and
+`testScrollingToTheNewestMovesTheMarker` skips with that reason. Landing (a
+`ScrollViewReader` in the Mac `List`) works. #16 owns finding a measure that works,
+probably row frames against the list's bounds through `onGeometryChange`.
+
+**Back from the detail scrolls the closed message into view.** The Mac `List` comes back
+at the top after a pop, and a deep link pushes the detail before its landing has
+settled, so the Mac deep-link test found the list at the top. `revealClosedMessage`
+scrolls to the closed row with no anchor, which scrolls only if the row is off screen,
+so an iPhone, where the row is already on screen, doesn't move.
+
+(Finding these took a debug overlay. On this machine, `log show` returns nothing from
+the app under test, and macOS's app-data protection blocks reading the app's container,
+even from an unsandboxed shell. A hidden `Text` whose accessibility value held the log,
+printed by the UI test, worked.)
+
 **The divider is a `Text` and an `Image`, not a `Label`.** In a list row, the `Label`'s
 title was squeezed to nothing and wrapped into a 280-point row with only the arrow
 showing. The deep-link UI test checks the divider's height.
@@ -107,8 +128,8 @@ showing. The deep-link UI test checks the divider's height.
   divider, which proves the visibility and scroll-phase callbacks fire inside a `List`.
   The deep-link test checks that the detail opens, that the list behind it is on the
   message after Back, and that the divider is still drawn. All three pass on iPhone and
-  iPad. **They haven't run on the Mac yet** (that needs Eric at the machine). That run is
-  noted on #16.
+  iPad. On the Mac, the acceptance and deep-link tests pass, and the scroll test skips
+  (see above).
 - `UITest.waitForHittable` waits for "on screen", because the landing scroll runs a
   moment after the rows appear.
 
@@ -122,8 +143,8 @@ showing. The deep-link UI test checks the divider's height.
   that's the shape. The Reading section in Settings is where text options can go.
 - **#11:** a prune can delete the marker message. That's fine, because the marker keeps its
   time. Unread messages are never pruned, so "new" messages survive.
-- **#16:** run `LastReadTests` on the Mac. Landing (`ScrollViewReader` in an AppKit
-  `List`), row visibility and the scroll phase from a trackpad or mouse wheel are all
-  unverified there.
+- **#16:** make scrolling move the marker on the Mac (see above), then drop the skip in
+  `testScrollingToTheNewestMovesTheMarker`. Also check whether a real trackpad gives
+  scroll phases where XCUITest's swipe didn't.
 - **#17:** VoiceOver reads the divider as "New since you last read, above/below". Check
   how rotor navigation feels.

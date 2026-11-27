@@ -120,15 +120,7 @@ struct MessageListView: View {
             .onChange(of: model.scrollRequest) { _, request in
                 performScroll(request, proxy: proxy)
             }
-            // A scroll the reader made, and then its settling: what's on
-            // screen now has been seen (#8).
-            .onScrollPhaseChange { oldPhase, newPhase in
-                if newPhase != .idle {
-                    model.readerScrolled()
-                } else if oldPhase != .idle {
-                    model.commitSeen()
-                }
-            }
+            .modifier(ScrollSettleTracking(model: model))
             .onChange(of: environment.messagePreferences.order) {
                 model.requestLanding()
                 Task { await model.load() }
@@ -136,12 +128,15 @@ struct MessageListView: View {
             .onChange(of: pendingMessageID) { _, _ in
                 restorePendingMessage()
             }
-            .onChange(of: path) { _, newPath in
+            .onChange(of: path) { oldPath, newPath in
                 if let opened = newPath.last {
                     model.commitSeen()
                     model.open(opened)
                 } else {
                     selectedRow = nil
+                    if let closed = oldPath.last {
+                        revealClosedMessage(closed, proxy: proxy)
+                    }
                 }
                 Task { await reload() }
             }
@@ -383,10 +378,7 @@ struct MessageListView: View {
         }
         .listRowInsets(Self.rowInsets)
         .listRowSeparator(.hidden)
-        // Mostly on screen counts as seen, for the last-read marker (#8).
-        .onScrollVisibilityChange(threshold: 0.6) { isVisible in
-            model.rowVisibilityChanged(message.id, isVisible: isVisible)
-        }
+        .modifier(RowVisibilityTracking(id: message.id, model: model))
         // The sticky message stays highlighted on return from the detail.
         .listRowBackground(message.id == model.stickyMessageID ? Palette.selection : Color.clear)
         .accessibilityIdentifier("messages.row.\(message.ntfyID)")
@@ -553,6 +545,17 @@ struct MessageListView: View {
         }
     }
 
+    /// Back from the detail, the message just read is on screen (#8). The
+    /// Mac's `List` comes back at the top after a pop, and a deep link pushes
+    /// the detail before its landing scroll has settled. No anchor, so a row
+    /// already on screen (an iPhone's, after a tap) doesn't move.
+    private func revealClosedMessage(_ id: MessageID, proxy: ScrollViewProxy) {
+        Task { @MainActor in
+            await Task.yield()
+            proxy.scrollTo(id)
+        }
+    }
+
     /// Performs a landing once (#8). Deferred a turn, because a `List`
     /// asked to scroll in the update that replaced its rows can scroll to
     /// where a row used to be. `didLand` waits a moment more, so the rows on
@@ -653,5 +656,49 @@ struct PriorityBadge: View {
         case 4: Palette.high
         default: Palette.tertiaryText
         }
+    }
+}
+
+// MARK: - Seen tracking (#8)
+
+/// A row mostly on screen counts as seen, for the last-read marker.
+///
+/// **Not on macOS.** On macOS 27 an AppKit-backed `List` reports every row as
+/// visible, on screen or not (50 of 50 in `LastReadTests`), so the newest row
+/// would always count as seen. The Mac's marker moves on open and mark-all
+/// only, until #16 finds a measure that works there.
+private struct RowVisibilityTracking: ViewModifier {
+    let id: MessageID
+    let model: MessageListModel
+
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        content
+        #else
+        content.onScrollVisibilityChange(threshold: 0.6) { isVisible in
+            model.rowVisibilityChanged(id, isVisible: isVisible)
+        }
+        #endif
+    }
+}
+
+/// A scroll the reader made, and then its settling: what's on screen has been
+/// seen. Not on macOS, where a scrolled `List` only ever reported
+/// `idle → idle`, and the rows it would commit are wrong anyway (above).
+private struct ScrollSettleTracking: ViewModifier {
+    let model: MessageListModel
+
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        content
+        #else
+        content.onScrollPhaseChange { oldPhase, newPhase in
+            if newPhase != .idle {
+                model.readerScrolled()
+            } else if oldPhase != .idle {
+                model.commitSeen()
+            }
+        }
+        #endif
     }
 }

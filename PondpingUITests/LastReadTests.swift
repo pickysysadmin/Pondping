@@ -44,7 +44,13 @@ nonisolated final class LastReadTests: XCTestCase {
     /// the next visit has nothing new and no divider. This is the check that
     /// the scroll-phase and row-visibility callbacks fire inside a `List`.
     @MainActor
-    func testScrollingToTheNewestMovesTheMarker() {
+    func testScrollingToTheNewestMovesTheMarker() throws {
+        #if os(macOS)
+        let isMac = true
+        #else
+        let isMac = false
+        #endif
+        try XCTSkipIf(isMac, "Scrolling doesn't move the marker on the Mac: an AppKit List reports every row visible and no scroll phases (#8, #16).")
         let app = UITest.launch(extra: [UITest.Fixture.lastReadArgument])
         XCTAssertTrue(UITest.select("sidebar.topic.\(UITest.Fixture.lastReadTopic)",
                                     expectingTitle: UITest.Fixture.lastReadTitle, in: app))
