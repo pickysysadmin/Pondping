@@ -262,7 +262,8 @@ struct MessageStoreTests {
         let (store, first) = try await makeStoreWithSubscription()
         let server = try #require(try await store.servers().first)
         let second = try await store.addSubscription(topic: "second", serverID: server.id)
-        try await store.upsert(Sample.messages(3), subscriptionID: first.id, advancesSyncMarker: true)
+        let messages = Sample.messages(3)
+        try await store.upsert(messages, subscriptionID: first.id, advancesSyncMarker: true)
         try await store.upsert(Sample.messages(2), subscriptionID: second.id, advancesSyncMarker: true)
 
         try await store.markAllRead(in: .subscription(first.id), through: .distantFuture)
@@ -272,7 +273,8 @@ struct MessageStoreTests {
         #expect(counts.count(for: second.id) == 2)
         let marked = try #require(try await store.subscription(id: first.id))
         #expect(marked.lastReadMessageID == "m2")
-        #expect(marked.lastReadAt != nil)
+        // The marker message's server time, not when the mark-all ran (#8).
+        #expect(marked.lastReadAt == messages[2].time)
         #expect(try await store.subscription(id: second.id)?.lastReadMessageID == nil)
     }
 

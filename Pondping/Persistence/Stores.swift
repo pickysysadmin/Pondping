@@ -100,13 +100,23 @@ nonisolated protocol MessageStore: Sendable {
     func setRead(_ ids: [MessageID], _ isRead: Bool) async throws
 
     /// Marks every unread message in `scope` up to and including `cutoff` read,
-    /// and moves each affected subscription's last-read marker to the newest of
-    /// them.
+    /// and moves each affected subscription's last-read marker forward to its
+    /// newest message at or before the cutoff.
     ///
     /// The cutoff is the newest message the reader could see when they asked,
     /// never `.now`, for the reason Pondscroll found: a message that arrives
     /// between the list drawing and the tap would be marked read unseen.
     func markAllRead(in scope: MessageScope, through cutoff: Date) async throws
+
+    /// The topic's last-read marker (#8), or nil if the reader has never
+    /// reached anything in it.
+    func lastReadMarker(for subscriptionID: UUID) async throws -> LastReadMarker?
+
+    /// Moves each subscription's last-read marker forward to the newest of
+    /// these messages, by server time (#8). Never backward: scrolling back up
+    /// or opening an old message isn't "I've read less". Ids no longer in the
+    /// store are skipped, and read state isn't touched.
+    func advanceLastRead(to ids: [MessageID]) async throws
 
     /// Acts on `message_delete` (#6): removes the messages in these sequences.
     /// The attachment files they orphan are the caller's, as with `prune`.

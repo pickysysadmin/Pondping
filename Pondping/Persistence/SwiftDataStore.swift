@@ -308,12 +308,34 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
             )
             newest.fetchLimit = 1
             if let marker = try modelContext.fetch(newest).first {
-                subscription.lastReadMessageID = marker.ntfyID
-                subscription.lastReadAt = now
+                subscription.advanceLastRead(to: marker)
             }
         }
 
         try modelContext.save()
+    }
+
+    func lastReadMarker(for subscriptionID: UUID) throws -> LastReadMarker? {
+        guard let subscription = try fetchSubscription(subscriptionID),
+              let id = subscription.lastReadMessageID,
+              let time = subscription.lastReadAt
+        else { return nil }
+        return LastReadMarker(messageID: id, time: time)
+    }
+
+    func advanceLastRead(to ids: [MessageID]) throws {
+        var changed = false
+        for (subscriptionID, group) in Dictionary(grouping: ids, by: \.subscriptionID) {
+            guard let subscription = try fetchSubscription(subscriptionID) else { continue }
+            let rows = try fetchMessages(withNtfyIDs: group.map(\.ntfyID), subscriptionID: subscriptionID)
+            if let newest = rows.values.max(by: { $0.time < $1.time }),
+               subscription.advanceLastRead(to: newest) {
+                changed = true
+            }
+        }
+        // No save when nothing moved: the list calls this on every scroll that
+        // settles, and most of them don't move it.
+        if changed { try modelContext.save() }
     }
 
     @discardableResult
@@ -459,6 +481,18 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
             }))
         }
         return found
+    }
+}
+
+nonisolated extension Subscription {
+    /// The one place the marker moves, so "forward only" holds for every
+    /// caller (#8). Returns whether it moved.
+    @discardableResult
+    func advanceLastRead(to message: Message) -> Bool {
+        if let current = lastReadAt, message.time <= current { return false }
+        lastReadMessageID = message.ntfyID
+        lastReadAt = message.time
+        return true
     }
 }
 

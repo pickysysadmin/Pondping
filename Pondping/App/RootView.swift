@@ -89,6 +89,9 @@ struct RootView: View {
         .onChange(of: path) { _, path in
             environment.readingSession.setOpenMessageID(path.last)
         }
+        .onChange(of: environment.openRequest) { _, request in
+            if let request { handleOpen(request.id) }
+        }
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .settings: SettingsSheet()
@@ -124,10 +127,28 @@ struct RootView: View {
             // After the load, because a restored topic has to be checked
             // against what's in the store.
             await restoreSession()
+            await environment.openUITestDeepLinkIfRequested()
             if scenePhase == .active {
                 await environment.sync.startLive()
             }
         }
+    }
+
+    /// A deep link (#8, #13): select the topic, have Pane 2 land on the
+    /// message, and open it. Routed through `restoringScope` and
+    /// `pendingMessageID` like a restore, because a plain selection change
+    /// empties `path` on an update that can come after Pane 2 has pushed.
+    /// The scope is written to the session by hand, which a restore skips.
+    private func handleOpen(_ id: MessageID) {
+        let scope = MessageScope.subscription(id.subscriptionID)
+        guard environment.sidebar.contains(scope) else { return }
+        environment.messageList.land(on: id)
+        if selection != scope {
+            restoringScope = scope
+            selection = scope
+            environment.readingSession.setScope(scope)
+        }
+        pendingMessageID = id
     }
 
     /// Puts back the scope and the open message the app was last showing.

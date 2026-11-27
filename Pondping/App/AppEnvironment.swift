@@ -77,6 +77,7 @@ final class AppEnvironment {
     let isUITesting: Bool
     let readingSession: ReadingSessionStore
     let sidebarPreferences: SidebarPreferences
+    let messagePreferences: MessagePreferences
     let sidebar: SidebarModel
     /// Pane 2 (#7). Here rather than in the view, so sync can reload it with
     /// the sidebar after every write.
@@ -90,6 +91,20 @@ final class AppEnvironment {
     /// vanishes at quit would otherwise look like a sync bug forever. #5 shows
     /// it.
     let startupFailure: String?
+
+    /// The latest `open(subscription:messageID:)`, for `RootView` to act on.
+    private(set) var openRequest: OpenMessageRequest?
+
+    /// Opens a topic on one message: the deep link a notification tap uses
+    /// (#13). Pane 2 lands on the message with the "New since you last read"
+    /// divider where it was before the tap, and the detail opens on top. A
+    /// topic that's gone is ignored by `RootView`.
+    func open(subscription subscriptionID: UUID, messageID ntfyID: String) {
+        openRequest = OpenMessageRequest(
+            id: MessageID(subscriptionID: subscriptionID, ntfyID: ntfyID),
+            token: (openRequest?.token ?? 0) + 1
+        )
+    }
 
     init(location: PondpingSchema.Location? = nil, defaults: UserDefaults? = nil) {
         let arguments = ProcessInfo.processInfo.arguments
@@ -133,9 +148,11 @@ final class AppEnvironment {
         let readingSession = ReadingSessionStore(storage: storage)
         self.readingSession = readingSession
         self.sidebarPreferences = SidebarPreferences(storage: storage)
+        let messagePreferences = MessagePreferences(storage: storage)
+        self.messagePreferences = messagePreferences
         let sidebar = SidebarModel(subscriptions: store, messages: store)
         self.sidebar = sidebar
-        let messageList = MessageListModel(messages: store, session: readingSession)
+        let messageList = MessageListModel(messages: store, session: readingSession, preferences: messagePreferences)
         self.messageList = messageList
 
         // A test run gets neither the Keychain nor the network. The Keychain
@@ -196,10 +213,26 @@ final class AppEnvironment {
     func seedUITestFixtureIfRequested() async {
         guard isUITesting, UITestFixture.isRequested else { return }
         await UITestFixture.seed(into: store)
+        if UITestFixture.isLastReadRequested {
+            await UITestFixture.seedLastReadTopic(into: store)
+        }
         // The seed writes the store directly, not through sync, so nothing
         // else reloads the panes after it. A sync that started alongside it
         // can have drawn them half-seeded (#7).
         await sidebar.load()
         await messageList.load()
     }
+
+    /// The deep link a UI test asked for with
+    /// `UITestFixture.deepLinkArgument`, after the seed (#8).
+    func openUITestDeepLinkIfRequested() async {
+        guard isUITesting, let target = await UITestFixture.deepLinkTarget(in: store) else { return }
+        open(subscription: target.subscriptionID, messageID: target.ntfyID)
+    }
+}
+
+/// One deep-link request. The token tells two taps on the same message apart.
+struct OpenMessageRequest: Hashable {
+    let id: MessageID
+    let token: Int
 }

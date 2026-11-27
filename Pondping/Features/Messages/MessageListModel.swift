@@ -17,9 +17,9 @@ nonisolated struct MessageGroup: Identifiable, Hashable, Sendable {
     var id: Date { day }
 }
 
-/// Splits a newest-first list into days. Copied from Pondscroll's
-/// `ArticleGrouping`, on the server's `time`, which is the only date an ntfy
-/// message has.
+/// Splits a list into days, in whichever order it's in (#8). Copied from
+/// Pondscroll's `ArticleGrouping`, on the server's `time`, which is the only
+/// date an ntfy message has.
 nonisolated enum MessageGrouping {
 
     static func groups(for rows: [MessageRow], now: Date, calendar: Calendar = .current) -> [MessageGroup] {
@@ -82,6 +82,24 @@ nonisolated enum MessageGrouping {
     }
 }
 
+/// Where Pane 2 scrolls after a load that owes a landing (#8).
+nonisolated enum MessageScrollTarget: Hashable, Sendable {
+    /// The "New since you last read" divider.
+    case divider
+    /// A message a deep link (#13) or restore asked for.
+    case message(MessageID)
+    case top
+    /// The newest message, in oldest-first order with nothing new.
+    case bottom
+}
+
+/// A landing for the view to perform once. The token makes two requests for
+/// the same target distinct, so `onChange` fires for both.
+nonisolated struct MessageScrollRequest: Hashable, Sendable {
+    let target: MessageScrollTarget
+    let token: Int
+}
+
 /// What Pane 2 draws, and the only place its read-state changes are made.
 /// Adapted from Pondscroll's `ArticleListModel` (#7).
 ///
@@ -104,6 +122,7 @@ final class MessageListModel {
     private let now: @Sendable () -> Date
     private let searchDelay: Duration
     private let session: ReadingSessionStore?
+    private let preferences: MessagePreferences?
 
     // MARK: Inputs
 
@@ -125,6 +144,48 @@ final class MessageListModel {
     /// Bumped by every load that finishes. The detail view watches it to
     /// notice a sync deleting the message it shows (#6).
     private(set) var revision = 0
+    /// The order `groups` is in, read from the preferences at each load.
+    private(set) var order: MessageOrder = .newestFirst
+
+    // MARK: Last-read marker (#8)
+
+    /// The oldest message newer than the visit's marker, which the "New since
+    /// you last read" divider sits against: above it oldest-first, below it
+    /// newest-first. Nil unless the list has rows on both sides of the line,
+    /// since a divider with nothing older under it says nothing.
+    private(set) var dividerMessageID: MessageID?
+    /// The scroll the view owes after the last load, if any.
+    private(set) var scrollRequest: MessageScrollRequest?
+    /// The topic's marker as it stood when the visit began. **Frozen for the
+    /// visit**, so the divider doesn't creep down the list as the reader goes,
+    /// and opening a message (which moves the stored marker) doesn't move it.
+    /// A visit is one stay in one scope: it ends when the scope changes.
+    private(set) var visitMarker: LastReadMarker?
+    /// The scope the current visit is for. Nil before the first load.
+    private var visitScope: MessageScope?
+    /// Set when a visit starts, the filter or order changes, or a deep link
+    /// arrives; spent by the next load. Sync reloads don't land, or a message
+    /// arriving would yank the list away from where the reader is.
+    private var landingOwed = false
+    /// True from a landing request until the view says it scrolled. The rows
+    /// on screen before that were never the reader's choice, so they mustn't
+    /// count as seen: a newest-first list draws its newest rows first.
+    private var awaitingScroll = false
+    private var landingMessageID: MessageID?
+    /// Whether the reader has scrolled in this visit. Rows only count as seen
+    /// once they have: a list that merely appeared isn't one they read. The
+    /// iPad and Mac open on the global Unread view, and counting what it
+    /// showed at launch moved every topic's marker past its new messages
+    /// before the reader had chosen anything.
+    private var readerHasScrolled = false
+    private var scrollToken = 0
+    /// Rows on screen now, as the view reports them.
+    private var visibleIDs: Set<MessageID> = []
+    /// Marker reads and writes, in the order they were asked for. The visit's
+    /// freeze has to run after the previous visit's last advance and before
+    /// this visit's first open, and a deep link (#13) asks for all three
+    /// within one update.
+    private var markerQueue: Task<Void, Never>?
 
     /// The message last opened. Layered over the query, never written to the
     /// store, so a message marked read on open stays listed (and highlighted)
@@ -142,12 +203,14 @@ final class MessageListModel {
     init(
         messages: any MessageStore,
         session: ReadingSessionStore? = nil,
+        preferences: MessagePreferences? = nil,
         calendar: Calendar = .current,
         now: @escaping @Sendable () -> Date = { .now },
         searchDelay: Duration = MessageListModel.searchDebounce
     ) {
         self.messages = messages
         self.session = session
+        self.preferences = preferences
         self.calendar = calendar
         self.now = now
         self.searchDelay = searchDelay
@@ -171,23 +234,162 @@ final class MessageListModel {
     // MARK: - Selection
 
     /// Returns whether the scope moved, which is what tells the view a reload
-    /// is owed. Clears the sticky message, which belongs to the old scope.
+    /// is owed. Clears the sticky message, which belongs to the old scope,
+    /// and ends the visit: what was seen there is written to the markers, and
+    /// the new scope's marker is frozen for the divider.
     @discardableResult
     func setScope(_ newScope: MessageScope) -> Bool {
         guard newScope != scope else { return false }
+        endVisit()
         scope = newScope
         stickyMessageID = nil
+        beginVisit()
         return true
     }
 
+    /// Opening a message moves its topic's marker up to it (#8). After the
+    /// visit's freeze, by way of the queue, so the divider is drawn from where
+    /// the reader was before this open.
     func open(_ id: MessageID) {
         stickyMessageID = id
+        enqueueAdvance([id])
     }
 
+    /// Changing the filter changes which rows are around the divider, so the
+    /// next load lands again.
     func setReadFilter(_ filter: ReadFilter) {
         guard filter != readFilter else { return }
         readFilter = filter
         session?.setReadFilter(filter)
+        landingOwed = true
+    }
+
+    // MARK: - Last-read marker
+
+    /// The next load scrolls to this message rather than the divider: the
+    /// deep link a notification tap uses (#13). The divider keeps the visit's
+    /// marker, so it's still drawn where the reader stopped.
+    func land(on id: MessageID) {
+        landingMessageID = id
+        landingOwed = true
+    }
+
+    /// The next load lands again, as after an order change.
+    func requestLanding() {
+        landingOwed = true
+    }
+
+    /// The view performed `scrollRequest`. Rows it reports from here on are
+    /// what the reader is looking at.
+    func didLand(token: Int) {
+        // A later landing is still on its way.
+        guard token == scrollToken else { return }
+        awaitingScroll = false
+    }
+
+    func rowVisibilityChanged(_ id: MessageID, isVisible: Bool) {
+        if isVisible {
+            visibleIDs.insert(id)
+        } else {
+            visibleIDs.remove(id)
+        }
+    }
+
+    /// The reader scrolled the list (any scroll phase after the landing:
+    /// the landing's own scroll is over by then).
+    func readerScrolled() {
+        guard !awaitingScroll else { return }
+        readerHasScrolled = true
+    }
+
+    /// Moves the markers up to the newest row on screen, once the reader has
+    /// scrolled in this visit. The view calls it when a scroll settles, when
+    /// the app goes to the background and when the detail opens, and a scope
+    /// change calls it on the way out. "On screen" rather than "scrolled
+    /// past": newest-first, the reader goes up from the divider, so nothing
+    /// ever scrolls past in the reading direction. The store keeps it
+    /// forward only.
+    func commitSeen() {
+        guard readerHasScrolled, !awaitingScroll, !landingOwed, !visibleIDs.isEmpty else { return }
+        enqueueAdvance(Array(visibleIDs))
+    }
+
+    /// Waits for every marker read and write asked for so far. For tests and
+    /// for `load`.
+    func settleMarkers() async {
+        await markerQueue?.value
+    }
+
+    private func beginVisit() {
+        visitScope = scope
+        visitMarker = nil
+        dividerMessageID = nil
+        visibleIDs = []
+        readerHasScrolled = false
+        landingOwed = true
+        let scope = scope
+        enqueue { [weak self] in
+            guard let self, case .subscription(let id) = scope else { return }
+            let marker = try? await self.messages.lastReadMarker(for: id)
+            guard self.visitScope == scope else { return }
+            self.visitMarker = marker
+        }
+    }
+
+    private func endVisit() {
+        commitSeen()
+        visibleIDs = []
+        awaitingScroll = false
+        visitScope = nil
+    }
+
+    /// A failed advance is dropped: the marker is a convenience, and the next
+    /// open or scroll writes it again.
+    private func enqueueAdvance(_ ids: [MessageID]) {
+        enqueue { [weak self] in
+            try? await self?.messages.advanceLastRead(to: ids)
+        }
+    }
+
+    private func enqueue(_ work: @escaping @MainActor () async -> Void) {
+        let previous = markerQueue
+        markerQueue = Task {
+            await previous?.value
+            await work()
+        }
+    }
+
+    /// The oldest message newer than the marker, when `newestFirst` has rows
+    /// on both sides of it. Newest first in, whatever the display order.
+    nonisolated static func dividerMessageID(in newestFirst: [MessageSnapshot], marker: LastReadMarker?) -> MessageID? {
+        guard let marker else { return nil }
+        let new = newestFirst.filter(marker.isNew)
+        guard !new.isEmpty, new.count < newestFirst.count else { return nil }
+        return new.min { $0.time < $1.time }?.id
+    }
+
+    /// Where a landing goes. A requested message wins if it's listed, then
+    /// the divider. Without one, newest-first starts at the top. Oldest-first
+    /// starts at the top while there's something new to read from the start,
+    /// and at the newest message when everything listed is behind the marker.
+    nonisolated static func landingTarget(
+        order: MessageOrder,
+        newestFirst rows: [MessageSnapshot],
+        divider: MessageID?,
+        requested: MessageID?,
+        marker: LastReadMarker?
+    ) -> MessageScrollTarget {
+        if let requested, rows.contains(where: { $0.id == requested }) {
+            return .message(requested)
+        }
+        if divider != nil { return .divider }
+        switch order {
+        case .newestFirst:
+            return .top
+        case .oldestFirst:
+            guard let marker, !rows.isEmpty, !rows.contains(where: marker.isNew) else { return .top }
+            return .bottom
+        }
     }
 
     // MARK: - Loading
@@ -210,6 +412,19 @@ final class MessageListModel {
         loadToken += 1
         let token = loadToken
         let query = self.query
+        if visitScope != query.scope {
+            // The first load, or the first since a visit ended.
+            beginVisit()
+        }
+        let order = preferences?.order ?? .newestFirst
+        // A deep link's message is listed even under Unread when it's been
+        // read already, so there's a row to land on. It's about to be opened,
+        // which would make it the sticky message anyway.
+        if landingOwed, let landing = landingMessageID {
+            stickyMessageID = landing
+        }
+        // The visit's marker freeze, and any advance before it.
+        await settleMarkers()
 
         do {
             var results = try await messages.messages(matching: query)
@@ -223,7 +438,29 @@ final class MessageListModel {
             // A newer load started while this one was in the store.
             guard token == loadToken else { return }
 
-            let rows = results.map { MessageRow($0) }
+            let divider = query.scope == visitScope
+                ? Self.dividerMessageID(in: results, marker: visitMarker)
+                : nil
+            var rows = results.map { MessageRow($0) }
+            if order == .oldestFirst { rows.reverse() }
+            self.order = order
+            dividerMessageID = divider
+            if landingOwed {
+                landingOwed = false
+                awaitingScroll = true
+                scrollToken += 1
+                scrollRequest = MessageScrollRequest(
+                    target: Self.landingTarget(
+                        order: order,
+                        newestFirst: results,
+                        divider: divider,
+                        requested: landingMessageID,
+                        marker: visitMarker
+                    ),
+                    token: scrollToken
+                )
+                landingMessageID = nil
+            }
             matchCount = rows.count
             scopeUnreadCount = switch query.scope {
             case .all: counts.total
@@ -288,6 +525,11 @@ final class MessageListModel {
         } catch {
             failure = error.localizedDescription
             return
+        }
+        // "I'm done" takes the divider away rather than leaving it over
+        // messages that are now behind the marker.
+        if case .subscription(let id) = scope {
+            visitMarker = try? await messages.lastReadMarker(for: id)
         }
         await load()
     }

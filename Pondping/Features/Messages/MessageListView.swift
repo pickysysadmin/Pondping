@@ -41,6 +41,14 @@ struct MessageListView: View {
     /// showing a half-seeded count. A pop back from the detail keeps the
     /// instance, so it still doesn't load twice.
     @State private var hasLoadedHere = false
+    /// The last `MessageScrollRequest` this view performed. A request can be
+    /// published while the view isn't built (a sync reload while an iPhone
+    /// shows Pane 1), so it's performed when the view gets to it, once.
+    @State private var performedScrollToken: Int?
+
+    /// Scroll ids for the targets that aren't message rows.
+    private static let topID = "messages.top"
+    private static let dividerID = "messages.lastReadDivider"
 
     private var model: MessageListModel { environment.messageList }
 
@@ -53,7 +61,13 @@ struct MessageListView: View {
     var body: some View {
         @Bindable var model = environment.messageList
 
-        list(searchText: $model.searchText)
+        ScrollViewReader { proxy in
+            scrollingList(searchText: $model.searchText, proxy: proxy)
+        }
+    }
+
+    private func scrollingList(searchText: Binding<String>, proxy: ScrollViewProxy) -> some View {
+        list(searchText: searchText)
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(Palette.background)
@@ -100,13 +114,31 @@ struct MessageListView: View {
                     hasLoadedHere = true
                     await model.load()
                 }
+                performScroll(model.scrollRequest, proxy: proxy)
                 restorePendingMessage()
+            }
+            .onChange(of: model.scrollRequest) { _, request in
+                performScroll(request, proxy: proxy)
+            }
+            // A scroll the reader made, and then its settling: what's on
+            // screen now has been seen (#8).
+            .onScrollPhaseChange { oldPhase, newPhase in
+                if newPhase != .idle {
+                    model.readerScrolled()
+                } else if oldPhase != .idle {
+                    model.commitSeen()
+                }
+            }
+            .onChange(of: environment.messagePreferences.order) {
+                model.requestLanding()
+                Task { await model.load() }
             }
             .onChange(of: pendingMessageID) { _, _ in
                 restorePendingMessage()
             }
             .onChange(of: path) { _, newPath in
                 if let opened = newPath.last {
+                    model.commitSeen()
                     model.open(opened)
                 } else {
                     selectedRow = nil
@@ -117,9 +149,17 @@ struct MessageListView: View {
                 model.searchTextChanged()
             }
             .onChange(of: scenePhase) { _, phase in
-                // A list left open across midnight has a TODAY that isn't.
-                guard phase == .active else { return }
-                Task { await model.load() }
+                switch phase {
+                case .active:
+                    // A list left open across midnight has a TODAY that isn't.
+                    Task { await model.load() }
+                case .background:
+                    // The process may not come back. The visit carries on,
+                    // so returning doesn't jump the list.
+                    model.commitSeen()
+                default:
+                    break
+                }
             }
     }
 
@@ -148,7 +188,16 @@ struct MessageListView: View {
         ForEach(model.groups) { group in
             Section {
                 ForEach(group.rows) { row in
+                    // Against the oldest new message: above it when reading
+                    // down in time, below it when the new ones are above.
+                    let isDividerRow = row.id == model.dividerMessageID
+                    if isDividerRow, model.order == .oldestFirst {
+                        lastReadDivider
+                    }
                     rowView(row)
+                    if isDividerRow, model.order == .newestFirst {
+                        lastReadDivider
+                    }
                 }
             } header: {
                 Text(group.title)
@@ -189,7 +238,43 @@ struct MessageListView: View {
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
             .selectionDisabled()
+            .id(Self.topID)
         }
+    }
+
+    private var rule: some View {
+        Rectangle()
+            .fill(Palette.accent)
+            .frame(maxWidth: .infinity, minHeight: 1, maxHeight: 1)
+    }
+
+    /// "New since you last read" (#8), with an arrow toward the new messages.
+    private var lastReadDivider: some View {
+        // A `Text` and an `Image` rather than a `Label`: in a list row the
+        // label's title was squeezed to nothing and wrapped down into a row
+        // 280 points tall, with only the arrow showing.
+        HStack(spacing: Spacing.small) {
+            rule
+            HStack(spacing: Spacing.tight) {
+                Image(systemName: model.order == .newestFirst ? "arrow.up" : "arrow.down")
+                Text("New since you last read")
+                    .lineLimit(1)
+            }
+            .font(typography.dateHeader)
+            .foregroundStyle(Palette.accent)
+            .fixedSize()
+            rule
+        }
+        .listRowInsets(Self.groupHeaderInsets)
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+        .selectionDisabled()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(model.order == .newestFirst
+            ? "New since you last read, above"
+            : "New since you last read, below")
+        .accessibilityIdentifier("messages.lastReadDivider")
+        .id(Self.dividerID)
     }
 
     // MARK: - Metrics
@@ -298,6 +383,10 @@ struct MessageListView: View {
         }
         .listRowInsets(Self.rowInsets)
         .listRowSeparator(.hidden)
+        // Mostly on screen counts as seen, for the last-read marker (#8).
+        .onScrollVisibilityChange(threshold: 0.6) { isVisible in
+            model.rowVisibilityChanged(message.id, isVisible: isVisible)
+        }
         // The sticky message stays highlighted on return from the detail.
         .listRowBackground(message.id == model.stickyMessageID ? Palette.selection : Color.clear)
         .accessibilityIdentifier("messages.row.\(message.ntfyID)")
@@ -451,11 +540,47 @@ struct MessageListView: View {
 
     // MARK: - Actions
 
-    /// Pushes the message a launch restore left waiting, once.
+    /// Pushes the message a launch restore or deep link left waiting, once.
     private func restorePendingMessage() {
         guard let pending = pendingMessageID else { return }
         pendingMessageID = nil
-        path = [pending]
+        if path == [pending] {
+            // Already open, so `path` won't change and nothing reloads: load
+            // here, so the deep link's landing happens (#8).
+            Task { await model.load() }
+        } else {
+            path = [pending]
+        }
+    }
+
+    /// Performs a landing once (#8). Deferred a turn, because a `List`
+    /// asked to scroll in the update that replaced its rows can scroll to
+    /// where a row used to be. `didLand` waits a moment more, so the rows on
+    /// screen before the scroll have reported themselves gone before
+    /// anything counts as seen.
+    private func performScroll(_ request: MessageScrollRequest?, proxy: ScrollViewProxy) {
+        guard let request, request.token != performedScrollToken else { return }
+        performedScrollToken = request.token
+        Task { @MainActor in
+            await Task.yield()
+            switch request.target {
+            case .top:
+                proxy.scrollTo(Self.topID, anchor: .top)
+            case .bottom:
+                if let last = model.groups.last?.rows.last {
+                    proxy.scrollTo(last.id, anchor: .bottom)
+                }
+            case .divider:
+                // Newest-first, the new messages are above it, so it goes low
+                // on screen with them filling the space. Oldest-first, it goes
+                // to the top with them below.
+                proxy.scrollTo(Self.dividerID, anchor: model.order == .newestFirst ? UnitPoint(x: 0.5, y: 0.8) : .top)
+            case .message(let id):
+                proxy.scrollTo(id, anchor: .center)
+            }
+            try? await Task.sleep(for: .milliseconds(300))
+            model.didLand(token: request.token)
+        }
     }
 
     private func toggleSearch() {

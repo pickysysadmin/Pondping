@@ -29,6 +29,18 @@ enum UITestFixture {
         ProcessInfo.processInfo.arguments.contains(argument)
     }
 
+    /// Adds `lastReadTopic` to the corpus (#8). A separate argument so the
+    /// base corpus, whose counts the sidebar tests rely on, doesn't change.
+    static let lastReadArgument = "-PondpingUITestFixtureLastRead"
+
+    static var isLastReadRequested: Bool {
+        ProcessInfo.processInfo.arguments.contains(lastReadArgument)
+    }
+
+    /// Followed by a fixture ntfy id (`fx5m3`). After seeding, the app opens
+    /// that message as a notification tap would (`AppEnvironment.open`, #8).
+    static let deepLinkArgument = "-PondpingUITestDeepLink"
+
     // MARK: - Shape
 
     struct FixtureTopic {
@@ -50,6 +62,13 @@ enum UITestFixture {
         FixtureTopic(server: "https://ntfy.sh", topic: "pondping-fixture-public", displayName: nil, isMuted: false, messageCount: 6),
         FixtureTopic(server: "https://ntfy.sh", topic: "quiet-topic", displayName: nil, isMuted: false, messageCount: 0),
     ]
+
+    /// #8's acceptance case: 50 messages, the oldest 40 read and the marker
+    /// on the newest of those, so 10 are new since the reader last read.
+    static let lastReadTopic = FixtureTopic(server: "https://ntfy.pond.example:8443", topic: "reading-x4Lp", displayName: "Reading", isMuted: false, messageCount: 50)
+    static let lastReadNewCount = 10
+    /// Its index for `messageID(topicIndex:index:)`, after the base topics.
+    static var lastReadTopicIndex: Int { topics.count }
 
     static var serverCount: Int { Set(topics.map(\.server)).count }
     static var messageCount: Int { topics.map(\.messageCount).reduce(0, +) }
@@ -88,14 +107,7 @@ enum UITestFixture {
                     try await store.setMuted(true, subscriptionID: subscription.id)
                 }
 
-                // Oldest first, the order a poll returns them in.
-                let messages = try (0..<fixture.messageCount).reversed().map { index in
-                    try decoder.decode(
-                        NtfyMessage.self,
-                        from: Data(messageJSON(topicIndex: topicIndex, index: index, topic: fixture.topic, now: now).utf8)
-                    )
-                }
-                try await store.upsert(messages, subscriptionID: subscription.id, advancesSyncMarker: true)
+                let messages = try await upsertMessages(for: fixture, topicIndex: topicIndex, subscriptionID: subscription.id, into: store, decoder: decoder, now: now)
 
                 let read = messages.prefix(readCount(for: fixture)).map {
                     MessageID(subscriptionID: subscription.id, ntfyID: $0.id)
@@ -107,6 +119,60 @@ enum UITestFixture {
             // with this line in the log saying why.
             print("[Pondping] UI test fixture failed to seed: \(error)")
         }
+    }
+
+    /// Seeds `lastReadTopic` after `seed(into:)`. The marker is set through
+    /// the store's own `advanceLastRead`, as opening that message would.
+    static func seedLastReadTopic(into store: SwiftDataStore, now: Date = .now) async {
+        let fixture = lastReadTopic
+        do {
+            let server = try await store.addServer(try NtfyServerURL(fixture.server), authKind: .token, usesRelay: true)
+            let subscription = try await store.addSubscription(topic: fixture.topic, serverID: server.id)
+            try await store.rename(subscriptionID: subscription.id, to: fixture.displayName)
+            let messages = try await upsertMessages(for: fixture, topicIndex: lastReadTopicIndex, subscriptionID: subscription.id, into: store, decoder: JSONDecoder(), now: now)
+            let read = messages.prefix(fixture.messageCount - lastReadNewCount).map {
+                MessageID(subscriptionID: subscription.id, ntfyID: $0.id)
+            }
+            try await store.setRead(Array(read), true)
+            try await store.advanceLastRead(to: Array(read))
+        } catch {
+            print("[Pondping] UI test last-read topic failed to seed: \(error)")
+        }
+    }
+
+    /// The message `deepLinkArgument` names, if it's in the store.
+    static func deepLinkTarget(in store: SwiftDataStore) async -> MessageID? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let flag = arguments.firstIndex(of: deepLinkArgument), flag + 1 < arguments.count else { return nil }
+        let ntfyID = arguments[flag + 1]
+        // `fx<topic>m<index>`.
+        guard ntfyID.hasPrefix("fx"), let m = ntfyID.firstIndex(of: "m"),
+              let topicIndex = Int(ntfyID[ntfyID.index(ntfyID.startIndex, offsetBy: 2)..<m])
+        else { return nil }
+        let all = topics + [lastReadTopic]
+        guard all.indices.contains(topicIndex),
+              let subscription = try? await store.subscriptions().first(where: { $0.topic == all[topicIndex].topic })
+        else { return nil }
+        return MessageID(subscriptionID: subscription.id, ntfyID: ntfyID)
+    }
+
+    /// Oldest first, the order a poll returns them in, and returned that way.
+    private static func upsertMessages(
+        for fixture: FixtureTopic,
+        topicIndex: Int,
+        subscriptionID: UUID,
+        into store: SwiftDataStore,
+        decoder: JSONDecoder,
+        now: Date
+    ) async throws -> [NtfyMessage] {
+        let messages = try (0..<fixture.messageCount).reversed().map { index in
+            try decoder.decode(
+                NtfyMessage.self,
+                from: Data(messageJSON(topicIndex: topicIndex, index: index, topic: fixture.topic, now: now).utf8)
+            )
+        }
+        try await store.upsert(messages, subscriptionID: subscriptionID, advancesSyncMarker: true)
+        return messages
     }
 
     // MARK: - Payloads

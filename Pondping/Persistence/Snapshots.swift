@@ -96,6 +96,21 @@ nonisolated struct AttachmentSnapshot: Sendable, Hashable {
     let localPath: String?
 }
 
+/// Where the reader got to in one topic (#8): `Subscription.lastReadMessageID`
+/// and the server time of that message.
+nonisolated struct LastReadMarker: Sendable, Hashable {
+    let messageID: String
+    let time: Date
+
+    /// Whether a message is "new since you last read". By time alone, because
+    /// that survives the marker message being pruned. A message in the same
+    /// second as the marker counts as already reached: ntfy ids have no order
+    /// to break the tie with.
+    func isNew(_ message: MessageSnapshot) -> Bool {
+        message.time > time
+    }
+}
+
 // MARK: - Queries and results
 
 /// Which messages a fetch, count or mark-all-read covers.

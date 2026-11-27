@@ -32,6 +32,15 @@ enum UITest {
         /// The renamed topic's newest message, unread and markdown
         /// (`UITestFixture.messageID(topicIndex: 0, index: 0)`).
         static let newestRenamedMessage = "fx0m0"
+
+        /// #8's topic, behind `lastReadArgument`: 50 messages, 10 new since
+        /// the marker. `fx5m9` is the oldest new one, `fx5m10` the marker.
+        static let lastReadArgument = "-PondpingUITestFixtureLastRead"
+        static let deepLinkArgument = "-PondpingUITestDeepLink"
+        static let lastReadTopic = "reading-x4Lp"
+        static let lastReadTitle = "Reading"
+        static let lastReadUnread = 10
+        static let firstNewMessage = "fx5m9"
     }
 
     // MARK: - Launch
@@ -155,6 +164,15 @@ enum UITest {
             object: element("detail.root", in: app)
         )
         return XCTWaiter.wait(for: [gone], timeout: 10) == .completed
+    }
+
+    /// Waits for an element to be on screen. A landing scroll (#8) runs a
+    /// moment after the rows appear, so `exists` alone passes too early and
+    /// `isHittable` once may fail too early.
+    @MainActor
+    static func waitForHittable(_ element: XCUIElement, timeout: TimeInterval = 10) -> Bool {
+        let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: element)
+        return XCTWaiter.wait(for: [hittable], timeout: timeout) == .completed
     }
 
     /// Waits for an element's text (`XCUIElement.text`) to become `expected`.

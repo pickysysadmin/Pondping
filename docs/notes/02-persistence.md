@@ -102,7 +102,8 @@ app's views that the NSE wrote. See #12 below.
   `config().baseURL` with `setReportedBaseURL`. Pass `advancesSyncMarker: true` from the
   stream and catch-up polls, and resume with `lastMessageID(for:)`.
 - **#8**: the marker fields are `Subscription.lastReadMessageID` and `lastReadAt`, set by
-  `markAllRead`. `setRead` on one message leaves them alone.
+  `markAllRead`. `setRead` on one message leaves them alone. (#8 made `lastReadAt` the
+  marker message's server time and added `advanceLastRead`. See `07-last-read.md`.)
 - **#10**: add a store method that sets `attachmentLocalPath` (relative to the App Group
   container). Delete the files listed in every `RemovalResult`.
 - **#11**: call `prune(olderThan:)` with the app-wide cutoff. Per-topic overrides are

@@ -88,9 +88,18 @@ nonisolated final class Subscription {
     var customDisplayName: String?
     /// Position in the sidebar. Ascending.
     var sortOrder: Int
-    /// The last-read marker (#8): the message the reader had reached when they
-    /// last marked the topic read.
+    /// The last-read marker (#8): the newest message the reader has reached in
+    /// this topic, by opening it, seeing it in the list, or marking all read.
+    /// It only moves forward. It's a position, not read state: a message
+    /// marked unread again leaves it alone, and messages older than it can
+    /// still be unread.
     var lastReadMessageID: String?
+    /// The marker message's `time`, by the server's clock, **not** when the
+    /// reader got there. The "New since you last read" divider compares
+    /// against it, and it's kept here rather than looked up through the id so
+    /// that a prune deleting the marker message can't lose the divider.
+    /// #4 wrote it as the time of the mark-all; #8 changed its meaning before
+    /// any release, rather than add a column and a V2 schema.
     var lastReadAt: Date?
     /// Days to keep read messages, overriding the app-wide setting. Nil follows
     /// the app-wide setting. #11 owns the setting and its UI.
