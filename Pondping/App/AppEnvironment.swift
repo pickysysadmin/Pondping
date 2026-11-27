@@ -27,6 +27,12 @@ final class AppEnvironment {
     static let uiTestingDefaultsSuite = "ca.pickysysadmin.Pondping.uitests"
     static let keepUITestingSettingsArgument = "-PondpingUITestKeepSettings"
 
+    /// With `-PondpingUITesting`, talks to real servers instead of
+    /// `OfflineNtfyAPI`. Only `LiveServerTests` passes it, to check delivery
+    /// against a real server (#6). The store stays in memory and credentials
+    /// stay out of the Keychain, so a live run leaves nothing behind.
+    static let liveNetworkArgument = "-PondpingLiveNetwork"
+
     /// True when this process is the unit-test host rather than the app. The
     /// unit tests run inside the app, so `@main` builds an environment first.
     /// It must not open the real App Group store, or the tests would share it
@@ -85,8 +91,12 @@ final class AppEnvironment {
         // outlives installs and is shared by every launch on a simulator
         // (Pondscroll), and the UI-test fixture subscribes to ntfy.sh, which
         // a real client would stream from on every run.
-        let offline = uiTesting || Self.isHostingTests
-        let credentials: any NtfyCredentialStoring = offline ? EphemeralCredentialStore() : KeychainCredentialStore()
+        let liveNetwork = uiTesting && ProcessInfo.processInfo.arguments.contains(Self.liveNetworkArgument)
+        let offline = (uiTesting && !liveNetwork) || Self.isHostingTests
+        let ephemeralCredentials = uiTesting || Self.isHostingTests
+        let credentials: any NtfyCredentialStoring = ephemeralCredentials
+            ? EphemeralCredentialStore()
+            : KeychainCredentialStore()
         let makeAPI = offline ? OfflineNtfyAPI.factory : NtfyClient.factory
         self.credentials = credentials
         let reload: @MainActor () async -> Void = { await sidebar.load() }

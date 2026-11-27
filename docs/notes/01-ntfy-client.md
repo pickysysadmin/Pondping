@@ -38,6 +38,12 @@ hostname, a different case, or a different port. `NtfyServer.hashBaseURL` prefer
 tests check the hash against the values asserted in ntfy's own
 `TestServer_UpstreamBaseURL_Success`.
 
+> **Corrected in #6.** ntfy never reports its `base-url`. `/v1/config` always sends
+> `"base_url": ""` (`newConfigResponse` in the server's `server_web.go`: "Will translate
+> to window.location.origin"), which `NtfyServerConfig` reads as nil. So in practice
+> `hashBaseURL` is always the normalised typed URL, and pushes only route if that
+> matches the server's `base-url` exactly. See `05-sync.md`.
+
 **Normalising the base URL.** A bare host gets `https://`. The scheme and host are lowercased
 and a trailing `/` is dropped. A path, query, fragment or user info is rejected. The port is
 **kept as typed**, because ntfy hashes `https://host:443` and `https://host` differently.

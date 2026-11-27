@@ -84,8 +84,13 @@ today.
 - Editing any field throws away the old result.
 - Credentials are written to the Keychain before the row is created, so a sync that
   starts as soon as the row appears can already read them.
-- A missing `base-url`, or one that differs from the typed address, shows a warning,
-  because push routes on the server's own `base-url` (#3).
+- **ntfy never reports its `base-url`**, which was found against a real server.
+  `/v1/config` always sends `"base_url": ""`: the server's `newConfigResponse` blanks it
+  for the web app ("Will translate to window.location.origin"). #3 assumed the field
+  carried the setting. So `reportedBaseURL` is always nil for a real server, and the
+  topic hash uses the typed address. The sheet shows a note saying that address must
+  match `base-url` in `server.yml` exactly, including any port. The mismatch warning
+  stays, for a server that ever does report one.
 - `usesRelay` is `!isNtfySH`. No UI sets it yet (see #12 and #13 below).
 
 **Subscribe.**
@@ -108,6 +113,15 @@ host, get `OfflineNtfyAPI` and `EphemeralCredentialStore`. The fixture subscribe
 ntfy.sh, which a real client would otherwise stream from on every run.
 `OfflineNtfyAPI` answers every server, reports the typed address as its `base-url`, has
 no messages, and connects its stream at once.
+
+**macOS sidebar quirks**, found by the macOS UI run:
+- A sidebar `List` on the Mac doesn't draw section footers. The server's problem and
+  its no-instant-push label are a row at the top of its section instead, on every
+  platform.
+- A `Menu` in a Mac sidebar header swallows the whole header. AppKit reports the host,
+  the dot and the button as one `MenuButton`, and a click anywhere on the header opens
+  it. On the Mac, the server's actions are a right-click context menu on the header.
+  iOS keeps the `…` menu.
 
 ## Tests
 
@@ -136,10 +150,33 @@ sent one more reconnect into the next test's handler and used up one of that tes
 five scripted failures. The test now counts only requests for its own topic, and
 asserts only the first five delays.
 
-**Not checked by hand yet:** publishing with `curl` to a real self-hosted server and
-watching the message arrive live. `docs/DEV_INSTANCE.md` wasn't on the machine this
-session. macOS UI tests weren't run either, because they need someone at the machine
-to answer the automation prompt.
+**Live check against a real server.** `LiveServerTests` (UI) is skipped unless the
+environment names a server.
+- It launches the app with `-PondpingLiveNetwork`. That's a real `NtfyClient`, with
+  the UI-test in-memory store and ephemeral credentials, so it leaves nothing behind.
+- It adds the server and subscribes through the sheets, and waits for the stream to go
+  live.
+- It then publishes **one** low-priority message and expects the unread count to rise
+  without a refresh.
+
+The feed details live only in the gitignored `.env`, never in the repository:
+
+```sh
+TEST_RUNNER_PONDPING_LIVE_SERVER=https://ntfy.example.com
+TEST_RUNNER_PONDPING_LIVE_TOPIC=some-topic
+TEST_RUNNER_PONDPING_LIVE_USERNAME=…   # or TEST_RUNNER_PONDPING_LIVE_TOKEN=tk_…
+TEST_RUNNER_PONDPING_LIVE_PASSWORD=…
+```
+
+Run it with:
+
+```sh
+set -a; source .env; set +a
+xcodebuild test -scheme Pondping -destination 'platform=macOS' \
+  -only-testing:PondpingUITests/LiveServerTests
+```
+
+xcodebuild passes each `TEST_RUNNER_<NAME>` variable to the test runner as `<NAME>`.
 
 ## For later issues
 
@@ -150,6 +187,10 @@ to answer the automation prompt.
   it.
 - **#10**: `SyncEngine.apply` discards the `RemovalResult` from `deleteMessages`.
   Delete its attachment files there, as with prune.
+- **#12**: `/v1/config` never reports `base-url` (see above), so `hashBaseURL` is the
+  typed address. Registering the hash is only right if the user typed exactly what the
+  server's `base-url` says. Consider a way to confirm it, such as a test push through
+  the relay after registering.
 - **#12**: the NSE's single-message upsert also gets update handling (a new id on an
   existing `sequence_id` comes back from `upsert` as new). Decide whether a
   self-hosted server can set `usesRelay = false`, and add the switch to the server's

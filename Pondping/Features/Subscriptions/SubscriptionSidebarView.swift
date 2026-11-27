@@ -266,14 +266,27 @@ struct SubscriptionSidebarView: View {
     private func serverSection(_ section: SidebarModel.ServerSection) -> some View {
         let state = sync.state(for: section.id)
         return Section {
+            // A row, not a section footer: a macOS sidebar `List` doesn't
+            // draw footers at all (seen on macOS 27, #6).
+            serverNotes(section, state: state)
             ForEach(section.topics) { topic in
                 topicRow(topic)
             }
         } header: {
             serverHeader(section, state: state)
-        } footer: {
-            serverFooter(section, state: state)
         }
+    }
+
+    @ViewBuilder
+    private func serverActions(_ section: SidebarModel.ServerSection) -> some View {
+        Button("Subscribe to Topic…", systemImage: "plus.bubble") {
+            sheet = .subscribe(serverID: section.id)
+        }
+        .accessibilityIdentifier("sidebar.serverSubscribe")
+        Button("Remove Server…", systemImage: "trash", role: .destructive) {
+            pendingRemoval = .server(id: section.id, host: section.host)
+        }
+        .accessibilityIdentifier("sidebar.removeServer")
     }
 
     private func serverHeader(_ section: SidebarModel.ServerSection, state: SyncEngine.ServerState) -> some View {
@@ -287,13 +300,9 @@ struct SubscriptionSidebarView: View {
                 .accessibilityIdentifier("sidebar.server.\(section.id.uuidString)")
             connectionIndicator(state)
             Spacer(minLength: Spacing.small)
+            #if !os(macOS)
             Menu {
-                Button("Subscribe to Topic…", systemImage: "plus.bubble") {
-                    sheet = .subscribe(serverID: section.id)
-                }
-                Button("Remove Server…", systemImage: "trash", role: .destructive) {
-                    pendingRemoval = .server(id: section.id, host: section.host)
-                }
+                serverActions(section)
             } label: {
                 Label("\(section.host) options", systemImage: "ellipsis.circle")
                     .labelStyle(.iconOnly)
@@ -302,11 +311,20 @@ struct SubscriptionSidebarView: View {
             .buttonStyle(.borderless)
             .fixedSize()
             .accessibilityIdentifier("sidebar.serverMenu.\(section.host)")
+            #endif
         }
+        #if os(macOS)
+        // Right-click on the Mac. A `Menu` in a macOS sidebar header swallows
+        // the whole header: AppKit reports host, dot and button as one
+        // `MenuButton`, and a click anywhere on the header opens it (#6).
+        .contextMenu {
+            serverActions(section)
+        }
+        #endif
     }
 
     /// A dot rather than a word, so the header stays one line. The word is in
-    /// the accessibility label, and a problem's words are in the footer.
+    /// the accessibility label, and a problem's words are in the notes row.
     @ViewBuilder
     private func connectionIndicator(_ state: SyncEngine.ServerState) -> some View {
         let (color, label): (Color?, String) = switch state {
@@ -325,8 +343,9 @@ struct SubscriptionSidebarView: View {
         }
     }
 
+    /// The server's problem and its no-instant-push label, when it has either.
     @ViewBuilder
-    private func serverFooter(_ section: SidebarModel.ServerSection, state: SyncEngine.ServerState) -> some View {
+    private func serverNotes(_ section: SidebarModel.ServerSection, state: SyncEngine.ServerState) -> some View {
         let problem = state.problem
         if problem != nil || section.lacksInstantPush {
             VStack(alignment: .leading, spacing: Spacing.tight) {
@@ -350,7 +369,9 @@ struct SubscriptionSidebarView: View {
                 }
             }
             .font(Typography.serverStatus)
-            .textCase(nil)
+            .listRowSeparator(.hidden)
+            // Information, not a destination.
+            .selectionDisabled()
         }
     }
 

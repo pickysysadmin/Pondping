@@ -37,13 +37,19 @@ nonisolated struct ConnectionCheck: Sendable, Equatable {
     let isNtfySH: Bool
 
     /// Push (#12) routes on `sha256(<base-url>/<topic>)`, computed with the
-    /// server's own `base-url` setting (#3). Worth a warning before adding,
-    /// because without one, or with a different one, pushes never arrive and
-    /// nothing else would say why.
+    /// server's own `base-url` setting (#3), so pushes only arrive if the
+    /// address Pondping hashes matches that setting exactly.
+    ///
+    /// **ntfy never reports its `base-url`.** `/v1/config` always sends
+    /// `"base_url": ""` ("Will translate to window.location.origin",
+    /// `newConfigResponse` in the server's `server_web.go`), found against a
+    /// real server in #6. So for a real server this is the note, not a
+    /// warning: the typed address is what gets hashed. The mismatch case
+    /// stays for a server that ever does report one.
     var pushWarning: String? {
         guard !isNtfySH else { return nil }
         guard let reportedBaseURL else {
-            return "This server doesn't report a base-url. Set base-url in its server.yml, or instant push won't work."
+            return "For instant push, this address must match base-url in the server's server.yml exactly, including any port."
         }
         guard reportedBaseURL.trimmingTrailingSlashes == url.string else {
             return "This server calls itself \(reportedBaseURL). Pondping will use that address for push, so make sure it's right."
