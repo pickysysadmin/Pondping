@@ -7,7 +7,10 @@
 #   1. Xcode sizes parallel workers from `hw.ncpu`, which is 10 here, but this
 #      is a fanless MacBook Air with four performance cores. Five simulator
 #      clones thrash and make performance tests report host load rather than
-#      the app. UI tests run on $WORKERS (default 2) workers.
+#      the app. UI tests run on $WORKERS workers, default 1: on 2026-11-26 two
+#      workers were both slower and hotter than one for the 4-test UI suite,
+#      because cloning the simulator cost more than parallelism saved
+#      (docs/notes/04-gentle-test-runs.md). Revisit with #17.
 #
 #   2. PondpingTests is marked non-parallelizable in Pondping.xctestplan,
 #      because network tests stub a shared URLProtocol, and `.serialized` only
@@ -44,7 +47,7 @@
 #   scripts/run-tests.sh all both        # the full pre-release sweep
 #   scripts/run-tests.sh ui mac          # UI tests, macOS (Eric must be present)
 #   REPEAT=5 scripts/run-tests.sh ui     # repeat, keeping every bundle
-#   WORKERS=1 scripts/run-tests.sh ui    # UI tests with no simulator clones
+#   WORKERS=2 scripts/run-tests.sh ui    # UI tests on two simulator clones
 #   GENTLE=1 scripts/run-tests.sh ui     # slower, cooler: see rule 7
 #
 #   7. GENTLE=1 trades speed for heat. macOS has no hard CPU cap (no cgroups,
@@ -69,7 +72,7 @@ cd "$(dirname "$0")/.."
 TARGETS="${1:-ui}"
 DEVICES="${2:-iphone}"
 REPEAT="${REPEAT:-1}"
-WORKERS="${WORKERS:-2}"
+WORKERS="${WORKERS:-1}"
 GENTLE="${GENTLE:-0}"
 [[ "$GENTLE" == "1" ]] && WORKERS=1
 

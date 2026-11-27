@@ -10,7 +10,7 @@
 # never at the same time.
 #
 # Usage:
-#   scripts/bench-tests.sh                       # ui iphone: default, WORKERS=1, GENTLE=1
+#   scripts/bench-tests.sh                       # ui iphone: workers2, workers1 (the default), gentle
 #   scripts/bench-tests.sh ui iphone gentle      # just the named modes
 #   COOLDOWN=60 scripts/bench-tests.sh
 #
@@ -21,11 +21,11 @@ TARGET="${1:-ui}"
 DEVICE="${2:-iphone}"
 shift $(( $# < 2 ? $# : 2 ))
 WANTED=("$@")
-(( ${#WANTED} )) || WANTED=(default workers1 gentle)
+(( ${#WANTED} )) || WANTED=(workers2 workers1 gentle)
 COOLDOWN="${COOLDOWN:-120}"
 
 typeset -A ENVS
-ENVS=(default "" workers1 "WORKERS=1" gentle "GENTLE=1")
+ENVS=(workers2 "WORKERS=2" workers1 "WORKERS=1" gentle "GENTLE=1")
 
 OUT="TestResults/bench-$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$OUT"

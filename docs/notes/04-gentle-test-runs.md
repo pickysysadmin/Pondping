@@ -43,8 +43,8 @@ total user + sys as a share of all 10 cores, sampled every 2 s.
 
 | Mode | Wall time | Average | Median | p90 | Over 80% for |
 |---|---|---|---|---|---|
-| default (2 workers) | 140 s | 94% | 100% | 100% | 90% of the run |
-| `WORKERS=1` | 109 s | 74% | 74% | 100% | 34% |
+| 2 workers (the old default) | 140 s | 94% | 100% | 100% | 90% of the run |
+| 1 worker (`WORKERS=1`, now the default) | 109 s | 74% | 74% | 100% | 34% |
 | `GENTLE=1` | 288 s | 64% | 62% | 68% | 3% |
 
 In the gentle run, the build and setup took about 144 s (about 35 s at normal priority)
@@ -60,8 +60,10 @@ table as the shape, not exact figures.
   peak at the start, before the watcher's first pass and while `xcodebuild` starts up). It
   takes about 2.5 times as long as one worker.
 - **Two workers is worse than one for a suite this size**: slower *and* hotter. Cloning
-  the simulator costs more than four tests gain from running in parallel. It may pay off
-  once #17 grows the UI suite.
+  the simulator costs more than four tests gain from running in parallel. So the default
+  became 1 worker on 2026-11-26. `WORKERS=2` still works. Rerun
+  `scripts/bench-tests.sh` when #17 grows the UI suite, and switch back if two workers
+  win.
 - The mode is opt-in. Unit tests (`GENTLE=1 scripts/run-tests.sh unit`) get only the
   build clamp and the watcher, with no parallel workers to drop. macOS runs get only the
   build clamp, since there's no simulator.

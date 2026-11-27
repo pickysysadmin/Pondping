@@ -75,7 +75,8 @@ Back-to-back runs with two simulators up have overheated it and crashed unrelate
 processes.
 
 - Run tests through `scripts/run-tests.sh`. It keeps one simulator up at a time, pre-boots
-  it, shuts it down afterwards, and caps UI tests at 2 workers.
+  it, shuts it down afterwards, and runs UI tests on 1 worker
+  (`WORKERS=2` for two clones; one was faster and cooler for #5's suite).
 - For a raw `xcodebuild test`, do the same by hand. Shut down every other simulator,
   pre-boot with `xcrun simctl bootstatus <udid> -b`, pass `-parallel-testing-enabled NO`
   for a run of one or a few tests, and shut the simulator down afterwards.
