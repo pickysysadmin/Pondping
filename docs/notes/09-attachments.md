@@ -163,7 +163,8 @@ case in the UI. `fx0m15` has expired with no copy, and `fx1m3` is an external li
 
 - **#11:** pass `prune`'s `RemovalResult` to `environment.attachments.removeFiles`. The
   Storage footer still says messages are kept until you delete them. Retention goes in
-  the same section, under the attachment rows.
+  the same section, under the attachment rows. (Done, with its own Retention and Usage
+  sections, and a pruned file isn't downloaded again. See `10-retention.md`.)
 - **#12:** the NSE uses `AttachmentPolicy`, `AttachmentFetcher` and `AttachmentFiles`
   directly. `AttachmentDownloader` is main-actor app code. Three things to know:
   - **The policy lives in `.standard` `UserDefaults`, which the extension can't read.**

@@ -197,7 +197,7 @@ struct MessageStoreTests {
         try await store.upsert(Sample.messages(3), subscriptionID: sub.id, advancesSyncMarker: true)
         try await store.markAllRead(in: .all, through: .distantFuture)
 
-        try await store.prune(olderThan: .distantFuture, now: .distantFuture)
+        try await store.prune(RetentionRules(messages: .oneDay), now: .distantFuture)
 
         #expect(try await store.messages(matching: MessageQuery()).isEmpty)
         #expect(try await store.lastMessageID(for: sub.id) == "m2")
@@ -335,7 +335,7 @@ struct MessageStoreTests {
             true
         )
 
-        let removed = try await store.prune(olderThan: TestDate.daysAgo(7), now: TestDate.reference)
+        let removed = try await store.prune(RetentionRules(messages: .oneWeek), now: TestDate.reference)
 
         #expect(removed.messageCount == 1)
         let left = try await store.messages(matching: MessageQuery()).map(\.ntfyID)
@@ -347,14 +347,14 @@ struct MessageStoreTests {
         let (store, keepLonger) = try await makeStoreWithSubscription()
         let server = try #require(try await store.servers().first)
         let keepShorter = try await store.addSubscription(topic: "short", serverID: server.id)
-        try await store.setRetentionOverride(days: 30, subscriptionID: keepLonger.id)
-        try await store.setRetentionOverride(days: 0, subscriptionID: keepShorter.id)
+        try await store.setRetentionOverride(.oneMonth, subscriptionID: keepLonger.id)
+        try await store.setRetentionOverride(.oneDay, subscriptionID: keepShorter.id)
         for sub in [keepLonger, keepShorter] {
             try await store.upsert([Sample.message("ten-days", at: TestDate.daysAgo(10))], subscriptionID: sub.id, advancesSyncMarker: true)
         }
         try await store.markAllRead(in: .all, through: .distantFuture)
 
-        try await store.prune(olderThan: TestDate.daysAgo(7), now: TestDate.reference)
+        try await store.prune(RetentionRules(messages: .oneWeek), now: TestDate.reference)
 
         #expect(try await store.messages(matching: MessageQuery(scope: .subscription(keepLonger.id))).count == 1)
         #expect(try await store.messages(matching: MessageQuery(scope: .subscription(keepShorter.id))).isEmpty)
@@ -375,7 +375,7 @@ struct MessageStoreTests {
         try await store.setAttachmentLocalPath("Attachments/a.png", id: MessageID(subscriptionID: sub.id, ntfyID: "with-file"))
         try await store.markAllRead(in: .all, through: .distantFuture)
 
-        let removed = try await store.prune(olderThan: TestDate.daysAgo(7), now: TestDate.reference)
+        let removed = try await store.prune(RetentionRules(messages: .oneWeek), now: TestDate.reference)
 
         #expect(removed == RemovalResult(messageCount: 2, attachmentLocalPaths: ["Attachments/a.png"]))
     }

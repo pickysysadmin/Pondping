@@ -54,7 +54,8 @@ nonisolated protocol SubscriptionStore: Sendable {
     /// to the topic.
     func rename(subscriptionID: UUID, to name: String?) async throws
     func setMuted(_ isMuted: Bool, subscriptionID: UUID) async throws
-    func setRetentionOverride(days: Int?, subscriptionID: UUID) async throws
+    /// A topic's own retention (#11), or nil for the app-wide setting.
+    func setRetentionOverride(_ retention: MessageRetention?, subscriptionID: UUID) async throws
 
     /// Rewrites the sidebar order to match `ids`. Subscriptions it leaves out
     /// keep their relative order after the ones it names.
@@ -152,20 +153,26 @@ nonisolated protocol MessageStore: Sendable {
     /// for the subscription, whether or not it's still stored.
     func lastMessageID(for subscriptionID: UUID) async throws -> String?
 
-    /// Deletes **read** messages older than `cutoff`, by the server's `time`.
-    /// A subscription with a retention override uses `now` minus its override
-    /// instead. Unread messages are kept at any age, and #11 decides whether
-    /// that stays true.
+    /// Applies retention (#11). For each subscription, deletes messages older
+    /// than its cutoff (its override, or the app-wide setting), by the
+    /// server's `time`, and only read ones when `rules.keepsUnread`. Then
+    /// clears the downloaded file of every surviving message older than the
+    /// attachment cutoff. The paths of every file this orphans come back in
+    /// the result, for the caller to delete: the store never touches files.
     @discardableResult
-    func prune(olderThan cutoff: Date, now: Date) async throws -> RemovalResult
+    func prune(_ rules: RetentionRules, now: Date) async throws -> RemovalResult
+
+    /// Settings' "Delete All Read Now" (#11): every read message in every
+    /// topic, whatever its age or the topic's override.
+    @discardableResult
+    func deleteAllRead() async throws -> RemovalResult
+
+    /// How many messages each subscription holds, for Settings' Storage
+    /// section. Every subscription is present, with zero if it's empty.
+    func messageCounts() async throws -> [UUID: Int]
 }
 
 extension MessageStore {
-    @discardableResult
-    func prune(olderThan cutoff: Date) async throws -> RemovalResult {
-        try await prune(olderThan: cutoff, now: .now)
-    }
-
     func setRead(_ id: MessageID, _ isRead: Bool) async throws {
         try await setRead([id], isRead)
     }

@@ -314,6 +314,23 @@ enum UITest {
         return (value as? String) == "1"
     }
 
+    /// Picks an option from a menu-style `Picker`: a pop-up button on the
+    /// Mac, a menu of buttons on iOS. Moved here from `LiveServerTests` for
+    /// #11's retention pickers.
+    @MainActor
+    static func choose(_ option: String, in identifier: String, app: XCUIApplication) {
+        let picker = element(identifier, in: app)
+        XCTAssertTrue(picker.waitForExistence(timeout: 5), "\(identifier) should exist")
+        picker.tapOrClick()
+        #if os(macOS)
+        let item = app.menuItems[option]
+        #else
+        let item = app.buttons[option]
+        #endif
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "the \(option) option should be offered")
+        item.tapOrClick()
+    }
+
     /// Closes Settings. macOS uses the window's close button rather than ⌘W,
     /// which closes whichever window is key and once closed the main window
     /// in Pondscroll.

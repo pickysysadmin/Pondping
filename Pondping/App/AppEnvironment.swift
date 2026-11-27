@@ -93,6 +93,8 @@ final class AppEnvironment {
     let sync: SyncEngine
     let subscriptionManager: SubscriptionManager
     let attachments: AttachmentDownloader
+    /// Retention (#11).
+    let pruner: RetentionPruner
 
     /// Set when the App Group store couldn't be opened and an in-memory one was
     /// substituted. Surfaced rather than swallowed: running on a store that
@@ -201,6 +203,7 @@ final class AppEnvironment {
             files: attachmentFiles,
             fetcher: offline ? OfflineAttachmentFetcher() : AttachmentFetcher(),
             preferences: { settings.attachmentPreferences },
+            retention: { settings.retentionRules },
             didChangeStore: reload
         )
         self.attachments = attachments
@@ -212,6 +215,12 @@ final class AppEnvironment {
             Task { await attachments.downloadPending() }
         }
         let removeFiles: @MainActor (RemovalResult) -> Void = { attachments.removeFiles($0) }
+        self.pruner = RetentionPruner(
+            messages: store,
+            rules: { settings.retentionRules },
+            didRemove: removeFiles,
+            didChangeStore: reload
+        )
         let sync = SyncEngine(
             subscriptions: store,
             messages: store,
@@ -237,6 +246,33 @@ final class AppEnvironment {
     func startAttachments() async {
         await attachments.removeOrphans()
         Task { await attachments.downloadPending() }
+    }
+
+    /// A retention setting or a topic's override changed (#11). The next
+    /// prune runs whatever the hour, and the download queue looks again,
+    /// because a longer attachment setting brings files back into it.
+    func retentionDidChange() {
+        pruner.rulesDidChange()
+        Task { await attachments.downloadPending() }
+    }
+
+    /// The sidebar's "Delete Messages After" menu (#11). Unlike Settings' pickers,
+    /// a menu pick is one deliberate choice, so it applies straight away.
+    func setRetentionOverride(_ retention: MessageRetention?, subscriptionID: UUID) async {
+        try? await subscriptionManager.setRetentionOverride(retention, subscriptionID: subscriptionID)
+        retentionDidChange()
+        await pruner.pruneIfDue()
+    }
+
+    /// Background pruning (#11): the Mac's hourly scheduler. iOS's
+    /// `BGProcessingTask` is scheduled from `RootView` as the app leaves the
+    /// front, and its handler is on the scene in `PondpingApp`. Test runs
+    /// get neither.
+    func startBackgroundPruning() {
+        guard !isUITesting, !Self.isHostingTests else { return }
+        #if os(macOS)
+        pruner.startMacScheduler()
+        #endif
     }
 
     /// `.standard` for the app. A test run gets the scratch suite, emptied

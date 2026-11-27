@@ -154,10 +154,10 @@ nonisolated final class LiveServerTests: XCTestCase {
         type(config.server, into: "addServer.address", app: app)
 
         if let token = config.token {
-            choose("Access Token", in: "addServer.auth", app: app)
+            UITest.choose("Access Token", in: "addServer.auth", app: app)
             type(token, into: "addServer.token", app: app)
         } else if let username = config.username, let password = config.password {
-            choose("Username & Password", in: "addServer.auth", app: app)
+            UITest.choose("Username & Password", in: "addServer.auth", app: app)
             type(username, into: "addServer.username", app: app)
             type(password, into: "addServer.password", app: app)
         }
@@ -253,19 +253,4 @@ nonisolated final class LiveServerTests: XCTestCase {
         field.typeText(text)
     }
 
-    /// Picks an option from a menu-style `Picker`: a pop-up button on the
-    /// Mac, a menu of buttons on iOS.
-    @MainActor
-    private func choose(_ option: String, in identifier: String, app: XCUIApplication) {
-        let picker = UITest.element(identifier, in: app)
-        XCTAssertTrue(picker.waitForExistence(timeout: 5))
-        picker.tapOrClick()
-        #if os(macOS)
-        let item = app.menuItems[option]
-        #else
-        let item = app.buttons[option]
-        #endif
-        XCTAssertTrue(item.waitForExistence(timeout: 5), "the \(option) option should be offered")
-        item.tapOrClick()
-    }
 }

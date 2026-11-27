@@ -137,12 +137,16 @@ struct AttachmentSection: View {
             "Automatic downloads are off."
         case .available(.overSizeLimit):
             "Larger than your download limit."
+        case .available(.agedOut):
+            "Removed from this device by your attachment retention setting. The server still has it."
         case .available(.alreadyDownloaded), .available(.expired):
             "Not downloaded yet."
         case .failed(let message):
             message
         case .expired:
             "Expired. The server no longer has this file, and it wasn't downloaded."
+        case .removed:
+            "Removed from this device by your attachment retention setting. The server's copy has expired."
         }
     }
 
@@ -150,7 +154,7 @@ struct AttachmentSection: View {
     /// gone.
     nonisolated static func downloadTitle(for state: AttachmentState) -> String? {
         switch state {
-        case .local, .downloading, .expired: nil
+        case .local, .downloading, .expired, .removed: nil
         case .failed: "Try Again"
         case .available, .waitingForWiFi: "Download"
         }

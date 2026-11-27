@@ -110,7 +110,7 @@ struct LastReadMarkerTests {
         try await store.upsert(messages, subscriptionID: sub.id, advancesSyncMarker: true)
         try await store.markAllRead(in: .subscription(sub.id), through: .distantFuture)
 
-        try await store.prune(olderThan: .distantFuture, now: .distantFuture)
+        try await store.prune(RetentionRules(messages: .oneDay), now: .distantFuture)
 
         let marker = try #require(try await store.lastReadMarker(for: sub.id))
         #expect(marker.time == messages[2].time)

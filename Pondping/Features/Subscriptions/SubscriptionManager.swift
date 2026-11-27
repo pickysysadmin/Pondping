@@ -197,6 +197,12 @@ final class SubscriptionManager {
         await didChangeStore()
     }
 
+    /// A topic's own retention (#11), or nil for the app-wide setting.
+    func setRetentionOverride(_ retention: MessageRetention?, subscriptionID: UUID) async throws {
+        try await subscriptions.setRetentionOverride(retention, subscriptionID: subscriptionID)
+        await didChangeStore()
+    }
+
     // MARK: - Topic names
 
     /// A topic name that can't be guessed (#6's privacy tip).

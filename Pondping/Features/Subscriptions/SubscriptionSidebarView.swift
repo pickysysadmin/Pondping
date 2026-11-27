@@ -418,6 +418,7 @@ struct SubscriptionSidebarView: View {
                 sheet = .rename(subscriptionID: topic.id)
             }
             .accessibilityIdentifier("sidebar.rename")
+            deleteAfterMenu(topic)
             Button("Unsubscribe…", systemImage: "minus.circle", role: .destructive) {
                 pendingRemoval = .subscription(id: topic.id, title: topic.title)
             }
@@ -430,6 +431,28 @@ struct SubscriptionSidebarView: View {
             }
         }
         #endif
+    }
+
+    /// A topic's own retention (#11). "Default" follows Settings, and says
+    /// what that is now, so the choice reads without a trip to Settings.
+    /// Labelled as ntfy's web app labels it: "Keep Messages: Never" would
+    /// read as "keep nothing".
+    private func deleteAfterMenu(_ topic: SidebarModel.TopicRow) -> some View {
+        let selection = Binding<MessageRetention?>(
+            get: { topic.retentionOverride },
+            set: { retention in
+                Task { await environment.setRetentionOverride(retention, subscriptionID: topic.id) }
+            }
+        )
+        return Picker("Delete Messages After", systemImage: "clock.arrow.circlepath", selection: selection) {
+            Text("Default (\(environment.settings.messageRetention.title))")
+                .tag(MessageRetention?.none)
+            ForEach(MessageRetention.allCases) { retention in
+                Text(retention.title).tag(MessageRetention?.some(retention))
+            }
+        }
+        .pickerStyle(.menu)
+        .accessibilityIdentifier("sidebar.deleteAfter")
     }
 
     /// Drawn because a header over blank space reads as a load that failed.

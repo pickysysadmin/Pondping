@@ -81,6 +81,9 @@ final class AppSettings {
         static let rendersMarkdown = "ca.pickysysadmin.Pondping.reading.rendersMarkdown"
         static let attachmentPolicy = "ca.pickysysadmin.Pondping.attachments.policy"
         static let attachmentSizeLimit = "ca.pickysysadmin.Pondping.attachments.sizeLimit"
+        static let messageRetention = "ca.pickysysadmin.Pondping.retention.messages"
+        static let attachmentRetention = "ca.pickysysadmin.Pondping.retention.attachments"
+        static let keepsUnread = "ca.pickysysadmin.Pondping.retention.keepsUnread"
     }
 
     private let storage: any SettingsStoring
@@ -227,6 +230,32 @@ final class AppSettings {
         AttachmentPreferences(policy: attachmentPolicy, sizeLimit: attachmentSizeLimit)
     }
 
+    // MARK: Retention (#11)
+
+    /// The app-wide message retention. A topic's override replaces it.
+    ///
+    /// Picking a value deletes nothing on the tap. It applies at the next
+    /// prune, which `RetentionPruner` runs as soon as Settings closes or the
+    /// app comes back to the front (Pondscroll's `applyRetention` rule): a
+    /// reader stepping through the menu shouldn't lose messages to a value
+    /// they only passed over.
+    var messageRetention: MessageRetention = .default {
+        didSet { storage.setString(String(messageRetention.rawValue), forKey: Key.messageRetention) }
+    }
+
+    var attachmentRetention: AttachmentRetention = .default {
+        didSet { storage.setString(attachmentRetention.rawValue, forKey: Key.attachmentRetention) }
+    }
+
+    /// Unread messages are never pruned while this is on.
+    var keepsUnread = true {
+        didSet { storage.setBool(keepsUnread, forKey: Key.keepsUnread) }
+    }
+
+    var retentionRules: RetentionRules {
+        RetentionRules(messages: messageRetention, attachments: attachmentRetention, keepsUnread: keepsUnread)
+    }
+
     // MARK: Lifecycle
 
     init(storage: any SettingsStoring) {
@@ -269,6 +298,15 @@ final class AppSettings {
         }
         if let stored = storage.string(forKey: Key.attachmentSizeLimit).flatMap(AttachmentSizeLimit.init(rawValue:)) {
             attachmentSizeLimit = stored
+        }
+        if let stored = storage.string(forKey: Key.messageRetention).flatMap(Int.init) {
+            messageRetention = MessageRetention(storedDays: stored)
+        }
+        if let stored = storage.string(forKey: Key.attachmentRetention).flatMap(AttachmentRetention.init(rawValue:)) {
+            attachmentRetention = stored
+        }
+        if let stored = storage.bool(forKey: Key.keepsUnread) {
+            keepsUnread = stored
         }
     }
 

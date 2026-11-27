@@ -27,6 +27,15 @@ struct PondpingApp: App {
         #if os(macOS)
         .defaultSize(width: 1100, height: 800)
         #endif
+        #if os(iOS)
+        // Retention's background prune (#11). The identifier is listed in
+        // `Pondping-Info.plist`. The next one is asked for at the end, as
+        // well as whenever the app goes to the background.
+        .backgroundTask(.processingTask(RetentionPruner.backgroundTaskIdentifier)) { [environment] in
+            await environment.pruner.prune()
+            await environment.pruner.scheduleBackgroundPrune()
+        }
+        #endif
 
         #if os(macOS)
         // ⌘, and the Pondping ▸ Settings… menu item, both for free, so the

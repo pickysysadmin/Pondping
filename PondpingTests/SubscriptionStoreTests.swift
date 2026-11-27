@@ -77,16 +77,21 @@ struct SubscriptionStoreTests {
         #expect(try await store.subscriptions().map(\.topic) == ["b", "a", "c"])
     }
 
-    @Test("Muting and a retention override are stored, and negative days clamp to zero")
+    @Test("Muting and a retention override are stored, and Never survives as -1")
     func muteAndRetention() async throws {
         let (store, sub) = try await makeStoreWithSubscription()
 
         try await store.setMuted(true, subscriptionID: sub.id)
-        try await store.setRetentionOverride(days: -3, subscriptionID: sub.id)
+        try await store.setRetentionOverride(.never, subscriptionID: sub.id)
 
-        let stored = try #require(try await store.subscription(id: sub.id))
+        var stored = try #require(try await store.subscription(id: sub.id))
         #expect(stored.isMuted)
-        #expect(stored.retentionOverrideDays == 0)
+        #expect(stored.retentionOverrideDays == -1)
+        #expect(stored.retentionOverride == .never)
+
+        try await store.setRetentionOverride(nil, subscriptionID: sub.id)
+        stored = try #require(try await store.subscription(id: sub.id))
+        #expect(stored.retentionOverride == nil)
     }
 
     @Test("Deleting a subscription deletes its messages and reports their files")

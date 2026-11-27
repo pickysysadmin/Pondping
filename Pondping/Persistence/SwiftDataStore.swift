@@ -145,10 +145,9 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         try modelContext.save()
     }
 
-    func setRetentionOverride(days: Int?, subscriptionID: UUID) throws {
-        // Negative days would prune messages from the future, which is every
-        // message: clamp rather than trust the caller.
-        try requireSubscription(subscriptionID).retentionOverrideDays = days.map { max(0, $0) }
+    func setRetentionOverride(_ retention: MessageRetention?, subscriptionID: UUID) throws {
+        // Stored as the day count, with -1 for Never, in #4's column (#11).
+        try requireSubscription(subscriptionID).retentionOverrideDays = retention?.rawValue
         try modelContext.save()
     }
 
@@ -391,35 +390,73 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     }
 
     @discardableResult
-    func prune(olderThan cutoff: Date, now: Date) throws -> RemovalResult {
+    func prune(_ rules: RetentionRules, now: Date) throws -> RemovalResult {
         var result = RemovalResult()
+        let readOnly = rules.keepsUnread
         for subscription in try fetchSubscriptions() {
-            let subscriptionCutoff = subscription.retentionOverrideDays
-                .map { now.addingTimeInterval(-Double($0) * 86_400) } ?? cutoff
-            result.merge(try deleteMessages(
-                subscriptionID: subscription.id,
-                readOnlyBefore: subscriptionCutoff
-            ))
+            guard let cutoff = rules.messageCutoff(overrideDays: subscription.retentionOverrideDays, now: now) else {
+                continue
+            }
+            result.merge(try deleteMessages(subscriptionID: subscription.id, olderThan: cutoff, readOnly: readOnly))
+        }
+
+        // Files that age out before their message (#11). Run after the
+        // deletes, so a message that just went isn't fetched again here.
+        if let cutoff = rules.attachmentCutoff(now: now) {
+            let descriptor = FetchDescriptor<Message>(predicate: #Predicate { message in
+                message.attachmentLocalPath != nil
+                    && message.time < cutoff
+                    && (!readOnly || message.isRead)
+            })
+            for row in try modelContext.fetch(descriptor) {
+                if let path = row.attachmentLocalPath {
+                    result.attachmentLocalPaths.append(path)
+                }
+                row.attachmentLocalPath = nil
+            }
         }
         try modelContext.save()
         return result
     }
 
+    @discardableResult
+    func deleteAllRead() throws -> RemovalResult {
+        var result = RemovalResult()
+        for subscription in try fetchSubscriptions() {
+            result.merge(try deleteMessages(subscriptionID: subscription.id, olderThan: nil, readOnly: true))
+        }
+        try modelContext.save()
+        return result
+    }
+
+    func messageCounts() throws -> [UUID: Int] {
+        var counts: [UUID: Int] = [:]
+        for subscription in try fetchSubscriptions() {
+            let id = subscription.id
+            counts[id] = try modelContext.fetchCount(FetchDescriptor<Message>(
+                predicate: #Predicate { $0.subscriptionID == id }
+            ))
+        }
+        return counts
+    }
+
     // MARK: - Helpers
 
-    /// Deletes a subscription's messages: all of them, or only the read ones
-    /// older than `cutoff`. Collects the attachment paths first, because a bulk
-    /// delete runs against the store and returns nothing.
+    /// Deletes a subscription's messages: all of them, only those older than
+    /// `cutoff`, and with `readOnly`, only read ones. Collects the attachment
+    /// paths first, because a bulk delete runs against the store and returns
+    /// nothing.
     ///
     /// The caller saves. `delete(model:where:)` only sees saved rows, which is
     /// fine here: every public method saves before it returns, so there are no
     /// pending changes when this runs.
-    private func deleteMessages(subscriptionID: UUID, readOnlyBefore cutoff: Date? = nil) throws -> RemovalResult {
-        let everything = cutoff == nil
+    private func deleteMessages(subscriptionID: UUID, olderThan cutoff: Date? = nil, readOnly: Bool = false) throws -> RemovalResult {
+        let anyAge = cutoff == nil
         let cutoff = cutoff ?? .distantPast
         let predicate = #Predicate<Message> { message in
             message.subscriptionID == subscriptionID
-                && (everything || (message.isRead && message.time < cutoff))
+                && (anyAge || message.time < cutoff)
+                && (!readOnly || message.isRead)
         }
 
         let count = try modelContext.fetchCount(FetchDescriptor(predicate: predicate))
@@ -427,7 +464,8 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
 
         var withFiles = FetchDescriptor<Message>(predicate: #Predicate { message in
             message.subscriptionID == subscriptionID
-                && (everything || (message.isRead && message.time < cutoff))
+                && (anyAge || message.time < cutoff)
+                && (!readOnly || message.isRead)
                 && message.attachmentLocalPath != nil
         })
         withFiles.propertiesToFetch = [\.attachmentLocalPath]

@@ -114,6 +114,10 @@ nonisolated enum AttachmentSkipReason: Sendable, Equatable {
     case external(host: String)
     case policyIsNever
     case overSizeLimit
+    /// Downloaded once, then removed by the attachment retention setting
+    /// (#11). Not fetched again by itself, or every prune would be undone by
+    /// the next sweep while the server still has the file.
+    case agedOut
 }
 
 nonisolated enum AttachmentDecision: Sendable, Equatable {
@@ -134,17 +138,22 @@ nonisolated enum AttachmentPolicy {
     ///     size cap and the external-host rule, since the reader chose this
     ///     file. It doesn't override expiry: a server that has dropped the file
     ///     answers 404.
+    ///   - isAgedOut: the message is past the attachment retention setting
+    ///     (`RetentionRules.attachmentHasAgedOut`, #11). A tap still
+    ///     downloads it, and the next prune removes it again.
     static func decide(
         _ attachment: AttachmentSnapshot,
         hasLocalCopy: Bool,
         origin: AttachmentOrigin,
         preferences: AttachmentPreferences,
         now: Date,
-        isUserInitiated: Bool = false
+        isUserInitiated: Bool = false,
+        isAgedOut: Bool = false
     ) -> AttachmentDecision {
         if hasLocalCopy { return .skip(.alreadyDownloaded) }
         if isExpired(attachment, now: now) { return .skip(.expired) }
         if isUserInitiated { return .download(allowsExpensiveNetwork: true, maxBytes: nil) }
+        if isAgedOut { return .skip(.agedOut) }
         if case .external(let host) = origin { return .skip(.external(host: host)) }
 
         let maxBytes = preferences.sizeLimit.bytes

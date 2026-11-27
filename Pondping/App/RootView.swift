@@ -119,10 +119,19 @@ struct RootView: View {
         // push are #13 and #12. `.inactive` (Control Centre, the app
         // switcher, a Mac window losing focus) keeps them: it's brief, and
         // reconnecting after every glance would poll the server each time.
+        //
+        // Retention (#11) prunes on the way back in, at most hourly, and asks
+        // for a background prune on the way out.
         .onChange(of: scenePhase) { _, phase in
             switch phase {
-            case .active: Task { await environment.sync.startLive() }
-            case .background: environment.sync.stopLive()
+            case .active:
+                Task {
+                    await environment.pruner.pruneIfDue()
+                    await environment.sync.startLive()
+                }
+            case .background:
+                environment.sync.stopLive()
+                environment.pruner.scheduleBackgroundPrune()
             default: break
             }
         }
@@ -135,6 +144,10 @@ struct RootView: View {
             // against what's in the store.
             await restoreSession()
             await environment.openUITestDeepLinkIfRequested()
+            // Before the attachment sweep, so it doesn't download a file the
+            // prune is about to remove (#11).
+            await environment.pruner.prune()
+            environment.startBackgroundPruning()
             await environment.startAttachments()
             if scenePhase == .active {
                 await environment.sync.startLive()

@@ -49,6 +49,9 @@ final class AttachmentDownloader {
     private let credentials: any NtfyCredentialStoring
     private let fetcher: any AttachmentFetching
     private let preferences: @MainActor () -> AttachmentPreferences
+    /// Retention (#11), so a file the attachment setting removed isn't
+    /// downloaded again by the next sweep.
+    private let retention: @MainActor () -> RetentionRules
     private let now: @MainActor () -> Date
     /// Called after a download is recorded, so the panes reload. Not sync's
     /// closure, which would start another sweep.
@@ -71,6 +74,7 @@ final class AttachmentDownloader {
         files: AttachmentFiles?,
         fetcher: any AttachmentFetching,
         preferences: @escaping @MainActor () -> AttachmentPreferences,
+        retention: @escaping @MainActor () -> RetentionRules = { RetentionRules() },
         now: @escaping @MainActor () -> Date = { .now },
         didChangeStore: @escaping @MainActor () async -> Void = {}
     ) {
@@ -80,6 +84,7 @@ final class AttachmentDownloader {
         self.files = files
         self.fetcher = fetcher
         self.preferences = preferences
+        self.retention = retention
         self.now = now
         self.didChangeStore = didChangeStore
     }
@@ -102,7 +107,8 @@ final class AttachmentDownloader {
                 hasLocalCopy: local != nil,
                 origin: AttachmentOrigin.of(url, serverAddresses: Self.addresses(of: server)),
                 preferences: preferences(),
-                now: now()
+                now: now(),
+                isAgedOut: isAgedOut(message)
             )
         } else {
             decision = .skip(.expired)
@@ -112,7 +118,8 @@ final class AttachmentDownloader {
             activity: activity[message.id],
             isExpired: AttachmentPolicy.isExpired(attachment, now: now()),
             decision: decision,
-            canDownload: files != nil
+            canDownload: files != nil,
+            isAgedOut: isAgedOut(message)
         )
     }
 
@@ -189,7 +196,8 @@ final class AttachmentDownloader {
             origin: origin,
             preferences: preferences(),
             now: now(),
-            isUserInitiated: isUserInitiated
+            isUserInitiated: isUserInitiated,
+            isAgedOut: isAgedOut(message)
         )
         guard case .download(let allowsExpensiveNetwork, let maxBytes) = decision else { return }
 
@@ -256,6 +264,10 @@ final class AttachmentDownloader {
 
     // MARK: - Helpers
 
+    private func isAgedOut(_ message: MessageSnapshot) -> Bool {
+        retention().attachmentHasAgedOut(messageTime: message.time, isRead: message.isRead, now: now())
+    }
+
     private static func addresses(of server: ServerSnapshot) -> [String] {
         [server.baseURL, server.reportedBaseURL].compactMap { $0 }
     }
@@ -288,6 +300,10 @@ nonisolated enum AttachmentState: Sendable, Equatable {
     /// No local copy, and the server's copy has expired. The only state that
     /// says "Expired".
     case expired
+    /// Removed by the attachment retention setting (#11), and the server's
+    /// copy has expired too, so there's nothing to offer. Separate from
+    /// `expired`, which says the file was never downloaded.
+    case removed
 
     /// Pure, so the precedence is tested without a downloader.
     static func resolve(
@@ -295,11 +311,12 @@ nonisolated enum AttachmentState: Sendable, Equatable {
         activity: AttachmentDownloader.Activity?,
         isExpired: Bool,
         decision: AttachmentDecision,
-        canDownload: Bool
+        canDownload: Bool,
+        isAgedOut: Bool = false
     ) -> AttachmentState {
         if let localFile { return .local(localFile) }
         if activity == .downloading { return .downloading }
-        if isExpired { return .expired }
+        if isExpired { return isAgedOut ? .removed : .expired }
         guard canDownload else { return .failed("Pondping couldn't find its storage folder.") }
         switch activity {
         case .failed(let message): return .failed(message)

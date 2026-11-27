@@ -13,7 +13,7 @@ import SwiftUI
 /// Every section reads and writes `environment.settings`, except Servers,
 /// which goes through `SubscriptionManager` like the sidebar's server menu.
 /// Notifications is a placeholder that #12 and #13 fill. Storage has #10's
-/// attachment settings, and #11 adds retention to it.
+/// attachment settings, and Retention and Usage are #11's.
 struct SettingsView: View {
 
     @Environment(AppEnvironment.self) private var environment
@@ -23,6 +23,9 @@ struct SettingsView: View {
     @State private var pendingRemoval: SidebarModel.ServerSection?
     /// What `Attachments/` holds, measured when Settings opens.
     @State private var attachmentBytes: Int64?
+    /// Usage by topic (#11), measured when Settings opens and after a delete.
+    @State private var usage: [TopicStorageUsage] = []
+    @State private var isConfirmingDeleteRead = false
 
     var body: some View {
         @Bindable var settings = environment.settings
@@ -33,6 +36,9 @@ struct SettingsView: View {
             readingSection($settings)
             notificationsSection
             storageSection($settings)
+            retentionSection($settings)
+            usageSection
+            usageByTopicSection
             aboutSection
         }
         .formStyle(.grouped)
@@ -45,6 +51,26 @@ struct SettingsView: View {
         .sheet(isPresented: $isShowingAcknowledgements) {
             AcknowledgementsView()
                 .preferredColorScheme(settings.theme.colorScheme)
+        }
+        // Retention applies when Settings closes, not on each pick (#11).
+        // See `AppSettings.messageRetention`.
+        .onChange(of: settings.retentionRules) { environment.retentionDidChange() }
+        .onDisappear { Task { await environment.pruner.pruneIfDue() } }
+        .task { await measureUsage() }
+        .confirmationDialog(
+            "Delete all read messages?",
+            isPresented: $isConfirmingDeleteRead,
+            titleVisibility: .visible
+        ) {
+            Button("Delete Read Messages", role: .destructive) {
+                Task {
+                    await environment.pruner.deleteAllRead()
+                    await measureUsage()
+                }
+            }
+            .accessibilityIdentifier("settings.usage.confirmDeleteRead")
+        } message: {
+            Text("This deletes every read message in every topic, with its downloaded attachment. Unread messages stay. It can't be undone.")
         }
         .alert(
             pendingRemoval.map { "Remove \($0.host)?" } ?? "",
@@ -197,7 +223,7 @@ struct SettingsView: View {
 
     // MARK: - Storage
 
-    /// Attachments (#10). #11 adds retention here.
+    /// Attachments (#10).
     private func storageSection(_ settings: Bindable<AppSettings>) -> some View {
         Section {
             Picker("Download Attachments", selection: settings.attachmentPolicy) {
@@ -214,24 +240,96 @@ struct SettingsView: View {
             }
             .disabled(settings.wrappedValue.attachmentPolicy == .never)
             .accessibilityIdentifier("settings.storage.sizeLimit")
+        } header: {
+            Text("Storage")
+        } footer: {
+            Text("Attachments on your own servers download when a message arrives, and stay on this device after the server's copy expires, until retention removes them. Files linked from other sites download only when you tap them. Wi-Fi Only waits out cellular and Low Data Mode.")
+        }
+        .onChange(of: settings.wrappedValue.attachmentPreferences) {
+            Task { await environment.attachments.preferencesDidChange() }
+        }
+    }
 
+    // MARK: - Retention
+
+    /// Retention (#11), labelled as ntfy's web app labels it.
+    private func retentionSection(_ settings: Bindable<AppSettings>) -> some View {
+        Section {
+            Picker("Delete Messages After", selection: settings.messageRetention) {
+                ForEach(MessageRetention.allCases) { retention in
+                    Text(retention.title).tag(retention)
+                }
+            }
+            .accessibilityIdentifier("settings.retention.messages")
+
+            Picker("Delete Attachments After", selection: settings.attachmentRetention) {
+                ForEach(AttachmentRetention.allCases) { retention in
+                    Text(retention.title).tag(retention)
+                }
+            }
+            .accessibilityIdentifier("settings.retention.attachments")
+
+            Toggle("Keep Unread Messages", isOn: settings.keepsUnread)
+                .accessibilityIdentifier("settings.retention.keepsUnread")
+        } header: {
+            Text("Retention")
+        } footer: {
+            Text("Messages are deleted by when the server received them. A topic can have its own setting: touch and hold it in the sidebar. An attachment never outlasts its message, and a shorter attachment setting frees space sooner. With Keep Unread Messages on, nothing unread is deleted, attachments included. Changes apply when you close Settings.")
+        }
+    }
+
+    // MARK: - Usage
+
+    private var usageSection: some View {
+        Section {
             LabeledContent("Downloaded Attachments") {
                 Text(attachmentBytes.map { $0.formatted(.byteCount(style: .file)) } ?? "…")
                     .monospacedDigit()
                     .foregroundStyle(Palette.secondaryText)
                     .accessibilityIdentifier("settings.storage.usage")
             }
+
+            Button("Delete All Read Now", role: .destructive) {
+                isConfirmingDeleteRead = true
+            }
+            .accessibilityIdentifier("settings.usage.deleteRead")
         } header: {
-            Text("Storage")
+            Text("Usage")
         } footer: {
-            Text("Attachments on your own servers download when a message arrives, and stay on this device until the message is deleted, even after the server's copy expires. Files linked from other sites download only when you tap them. Wi-Fi Only waits out cellular and Low Data Mode. Messages are kept until you delete them; retention comes in a later version.")
+            Text("Deleting read messages also deletes their downloaded attachments.")
         }
-        .onChange(of: settings.wrappedValue.attachmentPreferences) {
-            Task { await environment.attachments.preferencesDidChange() }
+    }
+
+    /// One row per topic (#11). Its own section rather than a disclosure
+    /// group: a reader with a handful of topics sees them at once, and an
+    /// identifier on a disclosure group overrode its rows' own.
+    @ViewBuilder
+    private var usageByTopicSection: some View {
+        if !usage.isEmpty {
+            Section("Usage by Topic") {
+                ForEach(usage) { topic in
+                    LabeledContent {
+                        Text(topic.summary)
+                            .monospacedDigit()
+                            .foregroundStyle(Palette.secondaryText)
+                    } label: {
+                        Text(topic.title)
+                        Text(topic.host)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("settings.usage.topic.\(topic.title)")
+                }
+            }
         }
-        .task {
-            attachmentBytes = environment.attachments.files?.totalSize() ?? 0
-        }
+    }
+
+    private func measureUsage() async {
+        usage = await TopicStorageUsage.load(
+            subscriptions: environment.store,
+            messages: environment.store,
+            files: environment.attachments.files
+        )
+        attachmentBytes = environment.attachments.files?.totalSize() ?? 0
     }
 
     // MARK: - About

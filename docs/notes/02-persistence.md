@@ -109,7 +109,9 @@ app's views that the NSE wrote. See #12 below.
   `setAttachmentLocalPath(_:id:attachmentURL:)`, which only writes while the row still has that
   URL. See `09-attachments.md`.)
 - **#11**: call `prune(olderThan:)` with the app-wide cutoff. Per-topic overrides are
-  already applied. Decide whether unread messages ever age out.
+  already applied. Decide whether unread messages ever age out. (Done: #11 replaced it
+  with `prune(_ rules:now:)`, made unread messages age out only when Keep Unread is off,
+  and stores Never as -1. See `10-retention.md`.)
 - **#12**: the NSE builds `SwiftDataStore(modelContainer: PondpingSchema.container(.appGroup))`.
   It upserts with **`advancesSyncMarker: false`**, and the extension target needs the same
   App Group. The app needs a way to notice NSE writes: refetch on

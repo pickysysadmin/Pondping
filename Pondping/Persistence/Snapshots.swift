@@ -55,6 +55,11 @@ nonisolated struct SubscriptionSnapshot: Sendable, Identifiable, Hashable {
 
     /// What the sidebar shows: the rename if there is one (ntfy-ios PR 50).
     var displayName: String { customDisplayName ?? topic }
+
+    /// The topic's own retention, or nil for the app-wide setting (#11).
+    var retentionOverride: MessageRetention? {
+        retentionOverrideDays.map(MessageRetention.init(storedDays:))
+    }
 }
 
 // MARK: - Message

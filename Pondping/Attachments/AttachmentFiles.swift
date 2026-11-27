@@ -156,8 +156,30 @@ nonisolated struct AttachmentFiles: Sendable {
 
     /// Everything under `Attachments/`, in bytes, for Settings.
     func totalSize() -> Int64 {
-        guard let enumerator = FileManager.default.enumerator(
+        Self.allocatedSize(of: directory)
+    }
+
+    /// The size of each subscription's folder, for Settings' usage by topic
+    /// (#11). Keyed by the folder name, which `relativePath` makes the
+    /// subscription id. A folder that isn't a UUID is left out.
+    func sizeBySubscription() -> [UUID: Int64] {
+        guard let folders = try? FileManager.default.contentsOfDirectory(
             at: directory,
+            includingPropertiesForKeys: [.isDirectoryKey]
+        ) else { return [:] }
+        var sizes: [UUID: Int64] = [:]
+        for folder in folders {
+            guard let id = UUID(uuidString: folder.lastPathComponent) else { continue }
+            sizes[id] = AttachmentFiles.allocatedSize(of: folder)
+        }
+        return sizes
+    }
+
+    // MARK: - Helpers
+
+    private static func allocatedSize(of folder: URL) -> Int64 {
+        guard let enumerator = FileManager.default.enumerator(
+            at: folder,
             includingPropertiesForKeys: [.totalFileAllocatedSizeKey, .isRegularFileKey]
         ) else { return 0 }
         var total: Int64 = 0
@@ -169,8 +191,6 @@ nonisolated struct AttachmentFiles: Sendable {
         }
         return total
     }
-
-    // MARK: - Helpers
 
     /// Removes the folder if it's empty, then its parent, up to but not
     /// including `Attachments/`.

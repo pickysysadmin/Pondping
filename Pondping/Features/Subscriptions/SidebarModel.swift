@@ -60,6 +60,8 @@ final class SidebarModel {
         let isMuted: Bool
         let unreadCount: Int
         let newestMessageTime: Date?
+        /// The topic's own retention, or nil for the app-wide setting (#11).
+        var retentionOverride: MessageRetention? = nil
 
         /// The letter on the topic's tile. There's no per-topic icon or emoji
         /// in ntfy to draw instead, and #6 chose not to add one locally.
@@ -195,7 +197,8 @@ final class SidebarModel {
                     topic: subscription.topic,
                     isMuted: subscription.isMuted,
                     unreadCount: counts.count(for: subscription.id),
-                    newestMessageTime: subscription.newestMessageTime
+                    newestMessageTime: subscription.newestMessageTime,
+                    retentionOverride: subscription.retentionOverride
                 )
             )
         }

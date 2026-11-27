@@ -22,8 +22,9 @@ away.
    a last-read marker, so tapping a notification lands where you left off (#8). Message
    bodies render as markdown (#7). Fonts and sizes are configurable (#9).
 3. **Nothing disappears behind your back.** Attachments are downloaded and kept until
-   the message itself is pruned (#10). Messages prune on a retention schedule you choose
-   (#11), never because a server-side cache expired.
+   the message itself is pruned (#10), unless you set a shorter attachment retention.
+   Messages prune on a retention schedule you choose (#11, Never by default), never
+   because a server-side cache expired.
 
 ## Platform and stack
 
