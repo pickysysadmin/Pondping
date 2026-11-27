@@ -50,17 +50,11 @@ nonisolated struct TemporaryStoreFile {
 }
 
 extension SwiftDataStore {
-    /// Records a downloaded attachment. #10 adds the real method. Until then,
-    /// reaching through `modelContext` stays in the test target rather than
-    /// becoming store API nothing ships to.
+    /// Records a downloaded attachment against whatever URL the row has, for
+    /// tests that only need a path in place.
     func setAttachmentLocalPath(_ path: String?, id: MessageID) throws {
-        let subscriptionID = id.subscriptionID
-        let ntfyID = id.ntfyID
-        let rows = try modelContext.fetch(FetchDescriptor<Message>(
-            predicate: #Predicate { $0.subscriptionID == subscriptionID && $0.ntfyID == ntfyID }
-        ))
-        for row in rows { row.attachmentLocalPath = path }
-        try modelContext.save()
+        guard let url = try message(id: id)?.attachment?.url else { return }
+        try setAttachmentLocalPath(path, id: id, attachmentURL: url)
     }
 
     /// How many `Message` rows exist for a key, ignoring the store's own

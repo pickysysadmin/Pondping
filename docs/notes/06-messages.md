@@ -173,7 +173,8 @@ back, and the detail stayed open. The test now clicks the toolbar's Back button.
   setting. The deferred per-topic "always render markdown" switch fits here too, with
   a V2 schema.
 - **#10:** `MessageDetailView.attachmentSection` is the slot. It shows the name and
-  size and fetches nothing.
+  size and fetches nothing. (Done: replaced by `AttachmentSection`. Message bodies still
+  fetch no images.)
 - **#16:** ⌘[ doesn't go back from the detail on the Mac. Add a Go Back command
   (⌘[) that pops `RootView.path`.
 - **#17:** `MessageRow` parses markdown once per load. A 500-row list of long markdown

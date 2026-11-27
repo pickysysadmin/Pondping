@@ -135,6 +135,7 @@ struct RootView: View {
             // against what's in the store.
             await restoreSession()
             await environment.openUITestDeepLinkIfRequested()
+            await environment.startAttachments()
             if scenePhase == .active {
                 await environment.sync.startLive()
             }

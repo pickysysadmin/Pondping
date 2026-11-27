@@ -1,0 +1,315 @@
+//
+//  AttachmentDownloader.swift
+//  Pondping
+//
+
+import Foundation
+import Observation
+
+/// Downloads attachments as messages arrive and keeps them until the message
+/// goes (#10). This is the fix for the official app's "Expired" by morning
+/// (ntfy-ios PR 56): the server's `attachment.expires` only says when the
+/// server stops serving the file. The local copy stays until the message
+/// itself is deleted or pruned (#11).
+///
+/// **Every write goes through one queue.** Sync calls `downloadPending()`
+/// after it writes messages, and the queue is whatever
+/// `messagesAwaitingAttachment` returns, so a catch-up, the live stream, a
+/// policy change and a relaunch after a failed download all take the same
+/// path. Downloads run one at a time, newest message first, as Pondscroll's
+/// `FaviconLoader` does: there's no hurry, and one at a time keeps a phone's
+/// first sync of a busy topic from opening dozens of connections.
+///
+/// Main-actor and `@Observable`, so the detail view can show a download in
+/// progress. The network and disk work runs off the main actor inside
+/// `AttachmentFetcher`. The extension (#12) uses `AttachmentPolicy`,
+/// `AttachmentFetcher` and `AttachmentFiles` directly.
+@MainActor
+@Observable
+final class AttachmentDownloader {
+
+    /// What's happening to one message's attachment right now. Absent means
+    /// nothing is.
+    nonisolated enum Activity: Sendable, Equatable {
+        case downloading
+        /// The policy is Wi-Fi only and the device isn't on Wi-Fi. Retried on
+        /// every sweep, so it starts once Wi-Fi is back and something syncs.
+        case waitingForWiFi
+        case failed(String)
+    }
+
+    private(set) var activity: [MessageID: Activity] = [:]
+
+    /// Nil when the App Group container couldn't be found. Nothing downloads
+    /// then, and every attachment offers its link instead.
+    let files: AttachmentFiles?
+
+    private let messages: any MessageStore
+    private let subscriptions: any SubscriptionStore
+    private let credentials: any NtfyCredentialStoring
+    private let fetcher: any AttachmentFetching
+    private let preferences: @MainActor () -> AttachmentPreferences
+    private let now: @MainActor () -> Date
+    /// Called after a download is recorded, so the panes reload. Not sync's
+    /// closure, which would start another sweep.
+    private let didChangeStore: @MainActor () async -> Void
+
+    private var sweepTask: Task<Void, Never>?
+    private var needsAnotherSweep = false
+    /// Messages whose automatic download failed this launch. Without it, a
+    /// file the server answers 500 for would be fetched again after every
+    /// message on every topic. A tap on Try Again still fetches it.
+    private var failedAutomatically: Set<MessageID> = []
+    /// Bumped by every install, so the orphan sweep can tell a file that
+    /// arrived while it was reading the store's paths.
+    private var installCount = 0
+
+    init(
+        messages: any MessageStore,
+        subscriptions: any SubscriptionStore,
+        credentials: any NtfyCredentialStoring,
+        files: AttachmentFiles?,
+        fetcher: any AttachmentFetching,
+        preferences: @escaping @MainActor () -> AttachmentPreferences,
+        now: @escaping @MainActor () -> Date = { .now },
+        didChangeStore: @escaping @MainActor () async -> Void = {}
+    ) {
+        self.messages = messages
+        self.subscriptions = subscriptions
+        self.credentials = credentials
+        self.files = files
+        self.fetcher = fetcher
+        self.preferences = preferences
+        self.now = now
+        self.didChangeStore = didChangeStore
+    }
+
+    // MARK: - Queries
+
+    /// The downloaded file, when it's on disk.
+    func localFile(for attachment: AttachmentSnapshot) -> URL? {
+        files?.existingFile(for: attachment.localPath)
+    }
+
+    /// What the detail view shows for a message's attachment.
+    func state(for message: MessageSnapshot, server: ServerSnapshot?) -> AttachmentState {
+        guard let attachment = message.attachment else { return .expired }
+        let local = localFile(for: attachment)
+        let decision: AttachmentDecision
+        if let url = URL(string: attachment.url), let server {
+            decision = AttachmentPolicy.decide(
+                attachment,
+                hasLocalCopy: local != nil,
+                origin: AttachmentOrigin.of(url, serverAddresses: Self.addresses(of: server)),
+                preferences: preferences(),
+                now: now()
+            )
+        } else {
+            decision = .skip(.expired)
+        }
+        return AttachmentState.resolve(
+            localFile: local,
+            activity: activity[message.id],
+            isExpired: AttachmentPolicy.isExpired(attachment, now: now()),
+            decision: decision,
+            canDownload: files != nil
+        )
+    }
+
+    // MARK: - Downloading
+
+    /// Downloads every attachment the policy allows. A call while a sweep is
+    /// running asks that sweep to go round once more instead of starting a
+    /// second one, because sync calls this after every write and a live
+    /// stream can write several times a second.
+    func downloadPending() async {
+        if let sweepTask {
+            needsAnotherSweep = true
+            await sweepTask.value
+            return
+        }
+        let task = Task { await sweep() }
+        sweepTask = task
+        await task.value
+        sweepTask = nil
+    }
+
+    /// The reader changed the policy or the size limit. Earlier failures may
+    /// not be failures any more (a file over the old limit), so they get
+    /// another go.
+    func preferencesDidChange() async {
+        failedAutomatically.removeAll()
+        for (id, value) in activity where value != .downloading {
+            activity[id] = nil
+        }
+        await downloadPending()
+    }
+
+    /// A tap on Download or Try Again. Ignores the policy, the size cap and
+    /// the external-host rule, because the reader chose this file.
+    func download(_ id: MessageID) async {
+        guard activity[id] != .downloading,
+              let message = try? await messages.message(id: id),
+              let subscription = try? await subscriptions.subscription(id: id.subscriptionID),
+              let server = try? await subscriptions.server(id: subscription.serverID) else { return }
+        await attempt(message, server: server, isUserInitiated: true)
+    }
+
+    private func sweep() async {
+        repeat {
+            needsAnotherSweep = false
+            guard files != nil,
+                  let pending = try? await messages.messagesAwaitingAttachment(now: now()),
+                  !pending.isEmpty,
+                  let servers = try? await subscriptions.servers(),
+                  let all = try? await subscriptions.subscriptions() else { return }
+            let serverByID = Dictionary(servers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let serverBySubscription = Dictionary(
+                all.compactMap { subscription in serverByID[subscription.serverID].map { (subscription.id, $0) } },
+                uniquingKeysWith: { first, _ in first }
+            )
+            for message in pending {
+                if Task.isCancelled { return }
+                guard !failedAutomatically.contains(message.id),
+                      activity[message.id] != .downloading,
+                      let server = serverBySubscription[message.subscriptionID] else { continue }
+                await attempt(message, server: server, isUserInitiated: false)
+            }
+        } while needsAnotherSweep
+    }
+
+    private func attempt(_ message: MessageSnapshot, server: ServerSnapshot, isUserInitiated: Bool) async {
+        guard let files, let attachment = message.attachment,
+              let url = URL(string: attachment.url),
+              ["https", "http"].contains(url.scheme?.lowercased() ?? "") else { return }
+        let origin = AttachmentOrigin.of(url, serverAddresses: Self.addresses(of: server))
+        let decision = AttachmentPolicy.decide(
+            attachment,
+            hasLocalCopy: files.existingFile(for: attachment.localPath) != nil,
+            origin: origin,
+            preferences: preferences(),
+            now: now(),
+            isUserInitiated: isUserInitiated
+        )
+        guard case .download(let allowsExpensiveNetwork, let maxBytes) = decision else { return }
+
+        // The reader's credentials go to their own server and nowhere else.
+        var stored: NtfyCredentials?
+        if origin == .server, server.authKind != .none, let address = try? NtfyServerURL(server.baseURL) {
+            stored = (try? credentials.load(for: address)) ?? nil
+        }
+
+        let id = message.id
+        activity[id] = .downloading
+        do {
+            let temporary = try await fetcher.fetch(
+                url,
+                credentials: stored,
+                allowsExpensiveNetwork: allowsExpensiveNetwork,
+                maxBytes: maxBytes
+            )
+            let path = AttachmentFiles.relativePath(for: id, name: attachment.name, type: attachment.type)
+            try files.install(temporary, at: path)
+            installCount += 1
+            let recorded = try await messages.setAttachmentLocalPath(path, id: id, attachmentURL: attachment.url)
+            if !recorded {
+                // Deleted, or given a different attachment, while this ran.
+                files.remove([path])
+            }
+            activity[id] = nil
+            failedAutomatically.remove(id)
+            await didChangeStore()
+        } catch AttachmentFetchError.waitingForWiFi {
+            activity[id] = .waitingForWiFi
+        } catch is CancellationError {
+            activity[id] = nil
+        } catch {
+            if !isUserInitiated { failedAutomatically.insert(id) }
+            activity[id] = .failed(Self.describe(error))
+        }
+    }
+
+    // MARK: - Removing
+
+    /// Deletes the files a delete or prune orphaned. Every caller that gets a
+    /// `RemovalResult` from the store passes it here: sync's `message_delete`,
+    /// unsubscribing, removing a server, and retention (#11).
+    func removeFiles(_ result: RemovalResult) {
+        guard !result.attachmentLocalPaths.isEmpty else { return }
+        files?.remove(result.attachmentLocalPaths)
+    }
+
+    /// Deletes files no message points to. Run once at launch, before the
+    /// first sweep.
+    ///
+    /// Skipped if a download is running or finished while the store's paths
+    /// were being read, since its file could be on disk before its path is
+    /// recorded. The next launch catches anything this skips.
+    func removeOrphans() async {
+        guard let files else { return }
+        let before = installCount
+        guard let kept = try? await messages.attachmentLocalPaths(),
+              installCount == before,
+              !activity.values.contains(.downloading) else { return }
+        files.removeFiles(notIn: kept)
+    }
+
+    // MARK: - Helpers
+
+    private static func addresses(of server: ServerSnapshot) -> [String] {
+        [server.baseURL, server.reportedBaseURL].compactMap { $0 }
+    }
+
+    nonisolated static func describe(_ error: any Error) -> String {
+        switch error as? AttachmentFetchError {
+        case .overSizeLimit: "It's larger than your download limit."
+        case .waitingForWiFi: "Waiting for Wi-Fi."
+        case .gone: "The server no longer has this file."
+        case .httpFailure(let status): "The server answered \(status)."
+        case .redirectRefused: "The server redirected to another host, which Pondping doesn't follow with your sign-in."
+        case .offline: "Downloads are off in this test run."
+        case .transport(let description): description
+        case nil: error.localizedDescription
+        }
+    }
+}
+
+/// What the detail view shows for one attachment.
+nonisolated enum AttachmentState: Sendable, Equatable {
+    /// Downloaded. Shown from the local copy whatever the server's expiry
+    /// says: this is what #10 is for.
+    case local(URL)
+    case downloading
+    case waitingForWiFi
+    /// On the server and not downloaded. The reason says why it didn't
+    /// download by itself. Nil means it's queued and should start soon.
+    case available(AttachmentSkipReason?)
+    case failed(String)
+    /// No local copy, and the server's copy has expired. The only state that
+    /// says "Expired".
+    case expired
+
+    /// Pure, so the precedence is tested without a downloader.
+    static func resolve(
+        localFile: URL?,
+        activity: AttachmentDownloader.Activity?,
+        isExpired: Bool,
+        decision: AttachmentDecision,
+        canDownload: Bool
+    ) -> AttachmentState {
+        if let localFile { return .local(localFile) }
+        if activity == .downloading { return .downloading }
+        if isExpired { return .expired }
+        guard canDownload else { return .failed("Pondping couldn't find its storage folder.") }
+        switch activity {
+        case .failed(let message): return .failed(message)
+        case .waitingForWiFi: return .waitingForWiFi
+        case .downloading, nil: break
+        }
+        switch decision {
+        case .skip(.expired): return .expired
+        case .skip(let reason): return .available(reason)
+        case .download: return .available(nil)
+        }
+    }
+}

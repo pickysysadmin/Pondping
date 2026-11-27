@@ -79,6 +79,8 @@ final class AppSettings {
         static let messageOrder = "ca.pickysysadmin.Pondping.messages.order"
         static let marksReadOnOpen = "ca.pickysysadmin.Pondping.reading.marksReadOnOpen"
         static let rendersMarkdown = "ca.pickysysadmin.Pondping.reading.rendersMarkdown"
+        static let attachmentPolicy = "ca.pickysysadmin.Pondping.attachments.policy"
+        static let attachmentSizeLimit = "ca.pickysysadmin.Pondping.attachments.sizeLimit"
     }
 
     private let storage: any SettingsStoring
@@ -208,6 +210,23 @@ final class AppSettings {
         didSet { storage.setBool(rendersMarkdown, forKey: Key.rendersMarkdown) }
     }
 
+    // MARK: Storage (#10)
+
+    /// When attachments download by themselves. Always by default: the point
+    /// of #10 is that an attachment is still there in the morning, and a
+    /// default that waits for Wi-Fi would miss files that expire overnight.
+    var attachmentPolicy: AttachmentDownloadPolicy = .always {
+        didSet { storage.setString(attachmentPolicy.rawValue, forKey: Key.attachmentPolicy) }
+    }
+
+    var attachmentSizeLimit: AttachmentSizeLimit = .mb15 {
+        didSet { storage.setString(attachmentSizeLimit.rawValue, forKey: Key.attachmentSizeLimit) }
+    }
+
+    var attachmentPreferences: AttachmentPreferences {
+        AttachmentPreferences(policy: attachmentPolicy, sizeLimit: attachmentSizeLimit)
+    }
+
     // MARK: Lifecycle
 
     init(storage: any SettingsStoring) {
@@ -244,6 +263,12 @@ final class AppSettings {
         }
         if let stored = storage.bool(forKey: Key.rendersMarkdown) {
             rendersMarkdown = stored
+        }
+        if let stored = storage.string(forKey: Key.attachmentPolicy).flatMap(AttachmentDownloadPolicy.init(rawValue:)) {
+            attachmentPolicy = stored
+        }
+        if let stored = storage.string(forKey: Key.attachmentSizeLimit).flatMap(AttachmentSizeLimit.init(rawValue:)) {
+            attachmentSizeLimit = stored
         }
     }
 

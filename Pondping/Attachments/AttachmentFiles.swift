@@ -1,0 +1,235 @@
+//
+//  AttachmentFiles.swift
+//  Pondping
+//
+
+import Foundation
+import UniformTypeIdentifiers
+
+/// Where downloaded attachments live on disk (#10), and the only code that
+/// creates or deletes them. The store keeps a path relative to `root`
+/// (`Message.attachmentLocalPath`) and never touches files itself.
+///
+/// The layout is `Attachments/<subscription id>/<ntfy id>/<name>` under the
+/// App Group container, so the Notification Service Extension (#12) writes to
+/// the same place. The file keeps the publisher's name, because the share
+/// sheet and Quick Look show it, and `sPs71M8A2T.png` means nothing to whoever
+/// receives a shared `backup.log`. The folder per message keeps two messages
+/// with the same file name apart.
+///
+/// Nonisolated and `Sendable`, so the extension and background work can use it
+/// without the main actor.
+nonisolated struct AttachmentFiles: Sendable {
+
+    /// The folder relative paths resolve against: the App Group container in
+    /// the app, a scratch folder in tests.
+    let root: URL
+
+    static let folderName = "Attachments"
+
+    var directory: URL { root.appending(path: Self.folderName, directoryHint: .isDirectory) }
+
+    /// The App Group container, or nil when the entitlement is missing, in
+    /// which case nothing is downloaded rather than stored somewhere the
+    /// extension can't see.
+    static func appGroup() -> AttachmentFiles? {
+        FileManager.default
+            .containerURL(forSecurityApplicationGroupIdentifier: PondpingSchema.appGroupIdentifier)
+            .map(AttachmentFiles.init(root:))
+    }
+
+    // MARK: - Paths
+
+    /// The relative path a message's attachment is stored at.
+    ///
+    /// The ntfy id and the name come from the server and the publisher, so
+    /// both are reduced to characters that can't climb out of the folder. Real
+    /// ids are 12 letters and digits and pass through unchanged. A name with no
+    /// extension gets the MIME type's, because Quick Look goes by it.
+    static func relativePath(for id: MessageID, name: String, type: String?) -> String {
+        var folder = sanitized(id.ntfyID, limit: 64)
+        if folder.isEmpty { folder = "message" }
+
+        var file = safeFileName(name)
+        if file.isEmpty { file = "attachment" }
+        if (file as NSString).pathExtension.isEmpty, let ext = fileExtension(name: "", type: type) {
+            file += "." + ext
+        }
+        return "\(folderName)/\(id.subscriptionID.uuidString)/\(folder)/\(file)"
+    }
+
+    /// The file for a stored path, or nil when the path isn't one this type
+    /// would have written. A store row is only as trustworthy as the process
+    /// that wrote it, so a path that tries to leave the folder resolves to
+    /// nothing rather than to whatever it names.
+    func url(for relativePath: String) -> URL? {
+        let parts = relativePath.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count >= 2, parts.first == Substring(Self.folderName),
+              !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." })
+        else { return nil }
+        return root.appending(path: relativePath, directoryHint: .notDirectory)
+    }
+
+    /// The file, when it's on disk.
+    func existingFile(for relativePath: String?) -> URL? {
+        guard let relativePath, let url = url(for: relativePath),
+              FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { return nil }
+        return url
+    }
+
+    // MARK: - Writing
+
+    /// Moves a finished download into place, replacing any earlier copy.
+    ///
+    /// Each file is excluded from backup: it's a cache of something the
+    /// reader can't get back from the server, but it's also a cache, and a
+    /// backup of every attachment would grow without bound. And it gets
+    /// `completeUntilFirstUserAuthentication`, so the extension can write while
+    /// the device is locked (#12), which `complete` protection would refuse.
+    @discardableResult
+    func install(_ temporaryFile: URL, at relativePath: String) throws -> URL {
+        guard let destination = url(for: relativePath) else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        let manager = FileManager.default
+        let folder = destination.deletingLastPathComponent()
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true, attributes: Self.protection)
+        if manager.fileExists(atPath: destination.path(percentEncoded: false)) {
+            try manager.removeItem(at: destination)
+        }
+        try manager.moveItem(at: temporaryFile, to: destination)
+        if let protection = Self.protection {
+            try manager.setAttributes(protection, ofItemAtPath: destination.path(percentEncoded: false))
+        }
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var excluded = destination
+        try excluded.setResourceValues(values)
+        return destination
+    }
+
+    /// Deletes stored paths. Missing files are fine: a path the store reported
+    /// may never have finished downloading.
+    func remove(_ relativePaths: [String]) {
+        for path in relativePaths {
+            guard let url = url(for: path) else { continue }
+            try? FileManager.default.removeItem(at: url)
+            removeFolderIfEmpty(url.deletingLastPathComponent())
+        }
+    }
+
+    /// Deletes every file under `Attachments/` that no message points to, and
+    /// returns how many went.
+    ///
+    /// Catches what the per-delete cleanup can't: an update that changed the
+    /// attachment URL (the store clears the path without reporting it), a
+    /// download whose store write failed, and a crash between the two.
+    @discardableResult
+    func removeFiles(notIn kept: Set<String>) -> Int {
+        let manager = FileManager.default
+        guard let enumerator = manager.enumerator(
+            at: directory,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsPackageDescendants]
+        ) else { return 0 }
+
+        let rootPath = root.standardizedFileURL.path(percentEncoded: false)
+        var removed = 0
+        var folders: [URL] = []
+        for case let url as URL in enumerator {
+            let isFile = (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) ?? false
+            guard isFile else {
+                folders.append(url)
+                continue
+            }
+            let fullPath = url.standardizedFileURL.path(percentEncoded: false)
+            guard fullPath.hasPrefix(rootPath) else { continue }
+            let relative = String(fullPath.dropFirst(rootPath.count)).trimmingPrefix("/")
+            if !kept.contains(String(relative)) {
+                try? manager.removeItem(at: url)
+                removed += 1
+            }
+        }
+        for folder in folders.reversed() { removeFolderIfEmpty(folder) }
+        return removed
+    }
+
+    /// Everything under `Attachments/`, in bytes, for Settings.
+    func totalSize() -> Int64 {
+        guard let enumerator = FileManager.default.enumerator(
+            at: directory,
+            includingPropertiesForKeys: [.totalFileAllocatedSizeKey, .isRegularFileKey]
+        ) else { return 0 }
+        var total: Int64 = 0
+        for case let url as URL in enumerator {
+            let values = try? url.resourceValues(forKeys: [.totalFileAllocatedSizeKey, .isRegularFileKey])
+            if values?.isRegularFile == true {
+                total += Int64(values?.totalFileAllocatedSize ?? 0)
+            }
+        }
+        return total
+    }
+
+    // MARK: - Helpers
+
+    /// Removes the folder if it's empty, then its parent, up to but not
+    /// including `Attachments/`.
+    private func removeFolderIfEmpty(_ folder: URL) {
+        var folder = folder.standardizedFileURL
+        let top = directory.standardizedFileURL.path(percentEncoded: false)
+        while folder.path(percentEncoded: false).hasPrefix(top),
+              folder.path(percentEncoded: false).count > top.count,
+              let contents = try? FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)),
+              contents.isEmpty {
+            try? FileManager.default.removeItem(at: folder)
+            folder = folder.deletingLastPathComponent()
+        }
+    }
+
+    /// File protection exists on iOS and iPadOS. On the Mac, FileVault covers
+    /// the whole disk and the attribute does nothing.
+    private static var protection: [FileAttributeKey: Any]? {
+        #if os(iOS)
+        [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
+        #else
+        nil
+        #endif
+    }
+
+    /// The name's own extension when it has a sensible one, else the MIME
+    /// type's preferred one, else none.
+    static func fileExtension(name: String, type: String?) -> String? {
+        let fromName = sanitized((name as NSString).pathExtension, limit: 10).lowercased()
+        if !fromName.isEmpty { return fromName }
+        if let type, let preferred = UTType(mimeType: type)?.preferredFilenameExtension {
+            let clean = sanitized(preferred, limit: 10)
+            return clean.isEmpty ? nil : clean
+        }
+        return nil
+    }
+
+    /// Letters (any script), digits, spaces, `-`, `_` and `.`, with no
+    /// leading dot, so the result is never `.`, `..` or a hidden file.
+    private static func safeFileName(_ name: String) -> String {
+        let allowed = name.unicodeScalars.filter { scalar in
+            CharacterSet.alphanumerics.contains(scalar) || " -_.".unicodeScalars.contains(scalar)
+        }
+        var result = String(String.UnicodeScalarView(allowed))
+        while result.hasPrefix(".") { result.removeFirst() }
+        result = result.trimmingCharacters(in: .whitespaces)
+        // Keep the extension when shortening a long name.
+        if result.count > 120 {
+            let ext = (result as NSString).pathExtension
+            let stem = (result as NSString).deletingPathExtension
+            result = String(stem.prefix(110)) + (ext.isEmpty ? "" : "." + ext.prefix(9))
+        }
+        return result
+    }
+
+    private static func sanitized(_ text: String, limit: Int) -> String {
+        let allowed = text.unicodeScalars.filter { scalar in
+            scalar.isASCII && (CharacterSet.alphanumerics.contains(scalar) || scalar == "-" || scalar == "_")
+        }
+        return String(String.UnicodeScalarView(allowed.prefix(limit)))
+    }
+}

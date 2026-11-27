@@ -129,6 +129,25 @@ nonisolated protocol MessageStore: Sendable {
     /// got to here, not on another device.
     func markRead(sequenceIDs: [String], subscriptionID: UUID) async throws
 
+    /// Records a downloaded attachment (#10), relative to the App Group
+    /// container, or clears it with nil.
+    ///
+    /// Only while the row still has `attachmentURL`. A download takes a
+    /// while, and an update can replace the message's attachment in the
+    /// meantime. The path would then describe a file the message no longer
+    /// has, so nothing is written and this returns false, and the caller
+    /// deletes the file it just downloaded.
+    @discardableResult
+    func setAttachmentLocalPath(_ path: String?, id: MessageID, attachmentURL: String) async throws -> Bool
+
+    /// Messages with an attachment that isn't downloaded and hasn't expired
+    /// on the server, newest first: the queue for `AttachmentDownloader`.
+    func messagesAwaitingAttachment(now: Date) async throws -> [MessageSnapshot]
+
+    /// Every stored `attachmentLocalPath`, so files nothing points to can be
+    /// found and deleted.
+    func attachmentLocalPaths() async throws -> Set<String>
+
     /// The id to resume `since=` polling from: the newest message ever received
     /// for the subscription, whether or not it's still stored.
     func lastMessageID(for subscriptionID: UUID) async throws -> String?

@@ -358,6 +358,34 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         try modelContext.save()
     }
 
+    @discardableResult
+    func setAttachmentLocalPath(_ path: String?, id: MessageID, attachmentURL: String) throws -> Bool {
+        guard let row = try fetchMessages(withNtfyIDs: [id.ntfyID], subscriptionID: id.subscriptionID)[id.ntfyID],
+              row.attachmentURL == attachmentURL else { return false }
+        row.attachmentLocalPath = path
+        try modelContext.save()
+        return true
+    }
+
+    func messagesAwaitingAttachment(now: Date) throws -> [MessageSnapshot] {
+        // Expiry is checked after the fetch. An optional date compared inside
+        // `#Predicate` is the kind of expression SwiftData has failed to
+        // translate at run time (see `messages(matching:)`).
+        let descriptor = FetchDescriptor<Message>(
+            predicate: #Predicate { $0.attachmentURL != nil && $0.attachmentLocalPath == nil },
+            sortBy: [SortDescriptor(\.time, order: .reverse)]
+        )
+        return try modelContext.fetch(descriptor)
+            .filter { $0.attachmentExpires.map { $0 > now } ?? true }
+            .map(\.snapshot)
+    }
+
+    func attachmentLocalPaths() throws -> Set<String> {
+        var descriptor = FetchDescriptor<Message>(predicate: #Predicate { $0.attachmentLocalPath != nil })
+        descriptor.propertiesToFetch = [\.attachmentLocalPath]
+        return Set(try modelContext.fetch(descriptor).compactMap(\.attachmentLocalPath))
+    }
+
     func lastMessageID(for subscriptionID: UUID) throws -> String? {
         try requireSubscription(subscriptionID).newestMessageID
     }

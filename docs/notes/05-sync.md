@@ -210,7 +210,7 @@ together. So the grouping is now deliberate, and the same on every platform.
   already reloads the sidebar after every write, so the list should reload alongside
   it.
 - **#10**: `SyncEngine.apply` discards the `RemovalResult` from `deleteMessages`.
-  Delete its attachment files there, as with prune.
+  Delete its attachment files there, as with prune. (Done: the `didRemove` closure.)
 - **#12**: `/v1/config` never reports `base-url` (see above), so `hashBaseURL` is the
   typed address. Registering the hash is only right if the user typed exactly what the
   server's `base-url` says. Consider a way to confirm it, such as a test push through

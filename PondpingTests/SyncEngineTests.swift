@@ -88,6 +88,25 @@ struct SyncEngineTests {
         #expect(stored.first { $0.id.ntfyID == "a3" }?.isRead == false)
     }
 
+    @Test("A delete hands its attachment files on for removal (#10)")
+    func deleteRemovesFiles() async throws {
+        let attachment = NtfyAttachment(name: "a.png", url: "https://ntfy.example.com/file/a.png")
+        try await store.upsert([Sample.message("a1", attachment: attachment)], subscriptionID: alerts.id, advancesSyncMarker: true)
+        try await store.setAttachmentLocalPath("Attachments/x/a1.png", id: MessageID(subscriptionID: alerts.id, ntfyID: "a1"))
+        stub.pollHandler = { poll in
+            poll.topics == ["alerts"] ? [ntfyEvent("d1", event: "message_delete", sequenceID: "a1", time: 1_800_000_001)] : []
+        }
+        var removed: [RemovalResult] = []
+        let engine = SyncEngine(
+            subscriptions: store, messages: store, credentials: credentials, makeAPI: stub.factory,
+            didRemove: { removed.append($0) }
+        )
+
+        await engine.refresh()
+
+        #expect(removed == [RemovalResult(messageCount: 1, attachmentLocalPaths: ["Attachments/x/a1.png"])])
+    }
+
     @Test("An update replaces its message in place, unread again")
     func updateReplaces() async throws {
         try await store.upsert([ntfyEvent("a1", sequenceID: "s1", message: "50%")], subscriptionID: alerts.id, advancesSyncMarker: true)

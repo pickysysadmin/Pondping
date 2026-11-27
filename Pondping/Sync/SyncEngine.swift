@@ -68,6 +68,9 @@ final class SyncEngine {
     private let makeAPI: NtfyAPIFactory
     /// Called after a write, so the sidebar can reload (#5's `load()`).
     private let didChangeStore: @MainActor () async -> Void
+    /// Handed what a `message_delete` removed, so its attachment files go
+    /// too (#10).
+    private let didRemove: @MainActor (RemovalResult) -> Void
 
     private var streamTasks: [UUID: Task<Void, Never>] = [:]
     private var refreshTask: Task<Void, Never>?
@@ -77,13 +80,15 @@ final class SyncEngine {
         messages: any MessageStore,
         credentials: any NtfyCredentialStoring,
         makeAPI: @escaping NtfyAPIFactory,
-        didChangeStore: @escaping @MainActor () async -> Void = {}
+        didChangeStore: @escaping @MainActor () async -> Void = {},
+        didRemove: @escaping @MainActor (RemovalResult) -> Void = { _ in }
     ) {
         self.subscriptions = subscriptions
         self.messages = messages
         self.credentials = credentials
         self.makeAPI = makeAPI
         self.didChangeStore = didChangeStore
+        self.didRemove = didRemove
     }
 
     func state(for serverID: UUID) -> ServerState {
@@ -324,8 +329,11 @@ final class SyncEngine {
                 run.append(message)
             case .messageDelete:
                 try await flush()
-                // Attachment files are #10's. Nothing downloads one yet.
-                try await messages.deleteMessages(sequenceIDs: [message.effectiveSequenceID], subscriptionID: subscriptionID)
+                let removed = try await messages.deleteMessages(
+                    sequenceIDs: [message.effectiveSequenceID],
+                    subscriptionID: subscriptionID
+                )
+                didRemove(removed)
             case .messageClear:
                 try await flush()
                 try await messages.markRead(sequenceIDs: [message.effectiveSequenceID], subscriptionID: subscriptionID)

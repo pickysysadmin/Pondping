@@ -335,45 +335,56 @@ struct MessageListView: View {
     private func rowView(_ row: MessageRow) -> some View {
         let message = row.message
         return NavigationLink(value: message.id) {
-            VStack(alignment: .leading, spacing: Spacing.tight) {
-                HStack(alignment: .firstTextBaseline, spacing: Spacing.small) {
-                    if scope == .all {
-                        Text(topicTitle(for: message).localizedUppercase)
-                            .font(typography.messageSource)
+            HStack(alignment: .top, spacing: Spacing.medium) {
+                VStack(alignment: .leading, spacing: Spacing.tight) {
+                    HStack(alignment: .firstTextBaseline, spacing: Spacing.small) {
+                        if scope == .all {
+                            Text(topicTitle(for: message).localizedUppercase)
+                                .font(typography.messageSource)
+                                .foregroundStyle(Palette.secondaryText)
+                                .lineLimit(1)
+                        }
+                        PriorityBadge(priority: message.priority, font: typography.messageTag)
+                        Spacer(minLength: Spacing.small)
+                        Text(message.time, format: .dateTime.hour().minute())
+                            .font(typography.messageTime)
                             .foregroundStyle(Palette.secondaryText)
+                            .monospacedDigit()
+                            .fixedSize()
+                    }
+
+                    Text(row.headline)
+                        .font(typography.messageTitle)
+                        .fontWeight(message.isRead ? .regular : .semibold)
+                        .foregroundStyle(message.isRead ? Palette.secondaryText : Palette.primaryText)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if let preview = row.preview {
+                        Text(preview)
+                            .font(typography.messagePreview)
+                            .foregroundStyle(Palette.secondaryText)
+                            .lineLimit(2)
+                    }
+
+                    if !row.tagWords.isEmpty {
+                        Text(row.tagWords.joined(separator: " · "))
+                            .font(typography.messageTag)
+                            .foregroundStyle(Palette.tertiaryText)
                             .lineLimit(1)
                     }
-                    PriorityBadge(priority: message.priority, font: typography.messageTag)
-                    Spacer(minLength: Spacing.small)
-                    Text(message.time, format: .dateTime.hour().minute())
-                        .font(typography.messageTime)
-                        .foregroundStyle(Palette.secondaryText)
-                        .monospacedDigit()
-                        .fixedSize()
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-                Text(row.headline)
-                    .font(typography.messageTitle)
-                    .fontWeight(message.isRead ? .regular : .semibold)
-                    .foregroundStyle(message.isRead ? Palette.secondaryText : Palette.primaryText)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                if let preview = row.preview {
-                    Text(preview)
-                        .font(typography.messagePreview)
-                        .foregroundStyle(Palette.secondaryText)
-                        .lineLimit(2)
-                }
-
-                if !row.tagWords.isEmpty {
-                    Text(row.tagWords.joined(separator: " · "))
-                        .font(typography.messageTag)
-                        .foregroundStyle(Palette.tertiaryText)
-                        .lineLimit(1)
+                if let thumbnail = thumbnailURL(for: message) {
+                    // A downloaded image (#10). Only from the local copy: a
+                    // row never fetches anything.
+                    AttachmentImage(url: thumbnail, maxPixelSize: 192, contentMode: .fill)
+                        .frame(width: Self.thumbnailSize, height: Self.thumbnailSize)
+                        .clipShape(.rect(cornerRadius: Metrics.cornerRadius))
+                        .accessibilityHidden(true)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(.rect)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(accessibilityLabel(for: row))
@@ -409,6 +420,15 @@ struct MessageListView: View {
         environment.sidebar.topic(id: message.subscriptionID)?.title ?? "Unknown topic"
     }
 
+    private static let thumbnailSize: CGFloat = 56
+
+    private func thumbnailURL(for message: MessageSnapshot) -> URL? {
+        guard let attachment = message.attachment,
+              let file = environment.attachments.localFile(for: attachment),
+              AttachmentKind.isImage(attachment, file: file) else { return nil }
+        return file
+    }
+
     private func accessibilityLabel(for row: MessageRow) -> String {
         let message = row.message
         var parts: [String] = []
@@ -417,6 +437,7 @@ struct MessageListView: View {
         parts.append(message.time.formatted(date: .omitted, time: .shortened))
         parts.append(row.headline)
         if let preview = row.preview { parts.append(preview) }
+        if let attachment = message.attachment { parts.append("attachment, \(attachment.name)") }
         parts.append(message.isRead ? "read" : "unread")
         return parts.joined(separator: ", ")
     }

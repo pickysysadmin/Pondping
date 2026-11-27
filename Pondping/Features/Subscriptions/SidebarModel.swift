@@ -111,6 +111,13 @@ final class SidebarModel {
                 sections.flatMap(\.topics).map { ($0.id, $0) },
                 uniquingKeysWith: { first, _ in first }
             )
+            let serverByID = Dictionary(servers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            serversBySubscription = Dictionary(
+                subscriptionSnapshots.compactMap { subscription in
+                    serverByID[subscription.serverID].map { (subscription.id, $0) }
+                },
+                uniquingKeysWith: { first, _ in first }
+            )
             totalUnread = counts.total
             serverCount = servers.count
             subscriptionCount = subscriptionSnapshots.count
@@ -130,6 +137,14 @@ final class SidebarModel {
     /// Built in `load()` alongside `sections`, because Pane 2 looks a topic up
     /// for every row it draws.
     private(set) var topicsByID: [UUID: TopicRow] = [:]
+
+    /// The server a subscription is on, for the attachment view to tell the
+    /// reader's own server from an external host (#10).
+    func server(forSubscription id: UUID) -> ServerSnapshot? {
+        serversBySubscription[id]
+    }
+
+    private(set) var serversBySubscription: [UUID: ServerSnapshot] = [:]
 
     /// Whether a restored scope still names something. A subscription can be
     /// deleted between launches (#6), and restoring onto it would select a

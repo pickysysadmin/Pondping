@@ -1,0 +1,304 @@
+//
+//  AttachmentDownloaderTests.swift
+//  PondpingTests
+//
+
+import Foundation
+import Testing
+@testable import Pondping
+
+/// A scripted fetcher: records each request and answers from `respond`.
+nonisolated final class FakeAttachmentFetcher: AttachmentFetching, @unchecked Sendable {
+
+    struct Request: Sendable, Equatable {
+        let url: URL
+        let credentials: NtfyCredentials?
+        let allowsExpensiveNetwork: Bool
+        let maxBytes: Int64?
+    }
+
+    private let lock = NSLock()
+    private var recorded: [Request] = []
+    private var responder: @Sendable (URL) throws -> Data = { _ in Data("file".utf8) }
+    private var hook: (@Sendable () async -> Void)?
+
+    var requests: [Request] { lock.withLock { recorded } }
+
+    func respond(_ responder: @escaping @Sendable (URL) throws -> Data) {
+        lock.withLock { self.responder = responder }
+    }
+
+    /// Runs after the request is recorded and before the file is returned,
+    /// standing in for whatever happens while a real download is under way.
+    func whileDownloading(_ hook: @escaping @Sendable () async -> Void) {
+        lock.withLock { self.hook = hook }
+    }
+
+    func fetch(_ url: URL, credentials: NtfyCredentials?, allowsExpensiveNetwork: Bool, maxBytes: Int64?) async throws -> URL {
+        let (responder, hook) = lock.withLock { () -> (@Sendable (URL) throws -> Data, (@Sendable () async -> Void)?) in
+            recorded.append(Request(url: url, credentials: credentials, allowsExpensiveNetwork: allowsExpensiveNetwork, maxBytes: maxBytes))
+            return (self.responder, self.hook)
+        }
+        await hook?()
+        let data = try responder(url)
+        let file = FileManager.default.temporaryDirectory.appending(path: "fake-\(UUID().uuidString)")
+        try data.write(to: file)
+        return file
+    }
+}
+
+/// `AttachmentDownloader` against an in-memory store, a scratch folder and a
+/// scripted fetcher (#10).
+@MainActor
+@Suite("Attachment downloader")
+struct AttachmentDownloaderTests {
+
+    let store: SwiftDataStore
+    let credentials = EphemeralCredentialStore()
+    let fetcher = FakeAttachmentFetcher()
+    let files: AttachmentFiles
+    let server: ServerSnapshot
+    let subscription: SubscriptionSnapshot
+    let clock = TestClock()
+    let preferences = PreferencesBox()
+
+    /// The test's "now", which a test moves past an expiry.
+    @MainActor final class TestClock { var now = TestDate.reference }
+    @MainActor final class PreferencesBox { var value = AttachmentPreferences() }
+
+    init() async throws {
+        store = try makeTestStore()
+        let address = try NtfyServerURL("https://ntfy.example.com")
+        server = try await store.addServer(address, authKind: .token, usesRelay: true)
+        try credentials.save(.token("tk_reader"), for: address)
+        subscription = try await store.addSubscription(topic: "alerts", serverID: server.id)
+        let root = FileManager.default.temporaryDirectory
+            .appending(path: "PondpingDownloader-\(UUID().uuidString)", directoryHint: .isDirectory)
+        files = AttachmentFiles(root: root)
+    }
+
+    private func makeDownloader() -> AttachmentDownloader {
+        let clock = clock
+        let preferences = preferences
+        return AttachmentDownloader(
+            messages: store,
+            subscriptions: store,
+            credentials: credentials,
+            files: files,
+            fetcher: fetcher,
+            preferences: { preferences.value },
+            now: { clock.now }
+        )
+    }
+
+    private func attachment(
+        _ name: String = "a.png",
+        url: String? = nil,
+        size: Int64? = 1_000,
+        expiresIn: TimeInterval? = 3 * 3_600
+    ) -> NtfyAttachment {
+        NtfyAttachment(
+            name: name,
+            type: "image/png",
+            size: size,
+            expires: expiresIn.map { TestDate.reference.addingTimeInterval($0) },
+            url: url ?? "https://ntfy.example.com/file/\(name)"
+        )
+    }
+
+    @discardableResult
+    private func receive(_ id: String, _ attachment: NtfyAttachment) async throws -> MessageID {
+        try await store.upsert([Sample.message(id, attachment: attachment)], subscriptionID: subscription.id, advancesSyncMarker: true)
+        return MessageID(subscriptionID: subscription.id, ntfyID: id)
+    }
+
+    private func snapshot(_ id: MessageID) async throws -> MessageSnapshot {
+        try #require(try await store.message(id: id))
+    }
+
+    // MARK: The acceptance case
+
+    @Test("An attachment with a short server expiry is still viewable after it expires")
+    func survivesExpiry() async throws {
+        let downloader = makeDownloader()
+        let id = try await receive("a1", attachment(expiresIn: 60))
+        await downloader.downloadPending()
+
+        let downloaded = try await snapshot(id)
+        let path = try #require(downloaded.attachment?.localPath)
+        let file = try #require(files.existingFile(for: path))
+        #expect(try Data(contentsOf: file) == Data("file".utf8))
+
+        // An hour later the server's copy has gone, and the server delivers
+        // the message again (a catch-up, or the extension's poll).
+        clock.now = TestDate.reference.addingTimeInterval(3_600)
+        try await receive("a1", attachment(expiresIn: 60))
+
+        let later = try await snapshot(id)
+        #expect(later.attachment?.localPath == path)
+        #expect(downloader.state(for: later, server: server) == .local(file))
+        #expect(AttachmentSection.statusText(for: .local(file), attachment: try #require(later.attachment), now: clock.now)
+                == "Kept on this device. The server's copy has expired.")
+        #expect(try await store.messagesAwaitingAttachment(now: clock.now).isEmpty)
+    }
+
+    @Test("Without a local copy, an expired attachment says Expired and isn't fetched")
+    func expiredWithoutCopy() async throws {
+        preferences.value.policy = .never
+        let downloader = makeDownloader()
+        let id = try await receive("a1", attachment(expiresIn: 60))
+        clock.now = TestDate.reference.addingTimeInterval(3_600)
+
+        await downloader.downloadPending()
+        await downloader.download(id)
+
+        #expect(fetcher.requests.isEmpty)
+        #expect(downloader.state(for: try await snapshot(id), server: server) == .expired)
+    }
+
+    // MARK: Policy
+
+    @Test("Server files download with the reader's credentials, under the policy's terms")
+    func serverFiles() async throws {
+        preferences.value = AttachmentPreferences(policy: .wifiOnly, sizeLimit: .mb5)
+        let downloader = makeDownloader()
+        try await receive("a1", attachment())
+        await downloader.downloadPending()
+
+        #expect(fetcher.requests == [FakeAttachmentFetcher.Request(
+            url: URL(string: "https://ntfy.example.com/file/a.png")!,
+            credentials: .token("tk_reader"),
+            allowsExpensiveNetwork: false,
+            maxBytes: 5_000_000
+        )])
+    }
+
+    @Test("An external link waits for a tap, and then goes without the reader's credentials")
+    func externalLinks() async throws {
+        let downloader = makeDownloader()
+        let id = try await receive("a1", attachment("report.pdf", url: "https://cdn.example/report.pdf", size: nil, expiresIn: nil))
+
+        await downloader.downloadPending()
+        #expect(fetcher.requests.isEmpty)
+        #expect(downloader.state(for: try await snapshot(id), server: server) == .available(.external(host: "cdn.example")))
+
+        await downloader.download(id)
+        #expect(fetcher.requests.map(\.credentials) == [nil])
+        #expect(fetcher.requests.first?.maxBytes == nil)
+        #expect(try await snapshot(id).attachment?.localPath != nil)
+    }
+
+    @Test("Never and an over-limit size skip the automatic download; a tap still fetches")
+    func policySkips() async throws {
+        preferences.value = AttachmentPreferences(policy: .always, sizeLimit: .mb5)
+        let downloader = makeDownloader()
+        let big = try await receive("big", attachment("big.png", size: 6_000_000))
+        await downloader.downloadPending()
+        #expect(fetcher.requests.isEmpty)
+        #expect(downloader.state(for: try await snapshot(big), server: server) == .available(.overSizeLimit))
+
+        preferences.value.policy = .never
+        try await receive("small", attachment("small.png"))
+        await downloader.downloadPending()
+        #expect(fetcher.requests.isEmpty)
+
+        await downloader.download(big)
+        #expect(fetcher.requests.count == 1)
+        #expect(try await snapshot(big).attachment?.localPath != nil)
+    }
+
+    @Test("Loosening the policy downloads the backlog")
+    func policyChange() async throws {
+        preferences.value.policy = .never
+        let downloader = makeDownloader()
+        let id = try await receive("a1", attachment())
+        await downloader.downloadPending()
+        #expect(try await snapshot(id).attachment?.localPath == nil)
+
+        preferences.value.policy = .always
+        await downloader.preferencesDidChange()
+        #expect(try await snapshot(id).attachment?.localPath != nil)
+    }
+
+    // MARK: Failures
+
+    @Test("A failed automatic download isn't retried by itself, but Try Again works")
+    func failures() async throws {
+        fetcher.respond { _ in throw AttachmentFetchError.httpFailure(status: 500) }
+        let downloader = makeDownloader()
+        let id = try await receive("a1", attachment())
+
+        await downloader.downloadPending()
+        await downloader.downloadPending()
+        #expect(fetcher.requests.count == 1)
+        #expect(downloader.state(for: try await snapshot(id), server: server) == .failed("The server answered 500."))
+
+        fetcher.respond { _ in Data("ok".utf8) }
+        await downloader.download(id)
+        #expect(fetcher.requests.count == 2)
+        #expect(try await snapshot(id).attachment?.localPath != nil)
+    }
+
+    @Test("Waiting for Wi-Fi isn't a failure: the next sweep tries again")
+    func waitingForWiFi() async throws {
+        fetcher.respond { _ in throw AttachmentFetchError.waitingForWiFi }
+        let downloader = makeDownloader()
+        let id = try await receive("a1", attachment())
+
+        await downloader.downloadPending()
+        #expect(downloader.state(for: try await snapshot(id), server: server) == .waitingForWiFi)
+
+        fetcher.respond { _ in Data("ok".utf8) }
+        await downloader.downloadPending()
+        #expect(fetcher.requests.count == 2)
+        #expect(try await snapshot(id).attachment?.localPath != nil)
+    }
+
+    @Test("A download whose message changed attachment meanwhile is thrown away")
+    func raceWithUpdate() async throws {
+        let downloader = makeDownloader()
+        let id = try await receive("a1", attachment("old.png"))
+        let store = store
+        let subscriptionID = subscription.id
+        let replacement = attachment("new.png")
+        fetcher.whileDownloading {
+            _ = try? await store.upsert(
+                [Sample.message("a1", attachment: replacement)],
+                subscriptionID: subscriptionID,
+                advancesSyncMarker: true
+            )
+        }
+
+        await downloader.download(id)
+
+        let stored = try await snapshot(id)
+        #expect(stored.attachment?.url == replacement.url)
+        #expect(stored.attachment?.localPath == nil)
+        #expect(files.removeFiles(notIn: []) == 0, "the stale download was deleted")
+    }
+
+    // MARK: Removal
+
+    @Test("Removing a subscription deletes its files, and the orphan sweep catches the rest")
+    func removal() async throws {
+        let downloader = makeDownloader()
+        try await receive("a1", attachment("one.png"))
+        try await receive("a2", attachment("two.png"))
+        await downloader.downloadPending()
+        #expect(try await store.attachmentLocalPaths().count == 2)
+
+        // A file no row points to, as a crash between install and record
+        // would leave.
+        let stray = AttachmentFiles.relativePath(for: MessageID(subscriptionID: subscription.id, ntfyID: "stray"), name: "x.png", type: nil)
+        let scratch = FileManager.default.temporaryDirectory.appending(path: "stray-\(UUID().uuidString)")
+        try Data("x".utf8).write(to: scratch)
+        try files.install(scratch, at: stray)
+
+        await downloader.removeOrphans()
+        #expect(files.existingFile(for: stray) == nil)
+        #expect(try await store.attachmentLocalPaths().allSatisfy { files.existingFile(for: $0) != nil })
+
+        downloader.removeFiles(try await store.deleteSubscription(id: subscription.id))
+        #expect(files.removeFiles(notIn: []) == 0, "nothing left behind")
+    }
+}

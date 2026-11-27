@@ -1,0 +1,237 @@
+//
+//  AttachmentView.swift
+//  Pondping
+//
+
+import ImageIO
+import QuickLook
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// The detail's attachment (#10): the local copy when there is one, and
+/// otherwise why there isn't, with a Download button where one can help.
+///
+/// "Expired" appears only when there's no local copy **and** the server's
+/// copy has expired, which is the bug in the official app this fixes (ntfy-ios
+/// PR 56). An image is drawn inline. Anything else opens in Quick Look or the
+/// share sheet.
+struct AttachmentSection: View {
+
+    @Environment(AppEnvironment.self) private var environment
+
+    let message: MessageSnapshot
+    let attachment: AttachmentSnapshot
+    let typography: ListTypography
+
+    @State private var previewURL: URL?
+
+    private var state: AttachmentState {
+        let server = environment.sidebar.server(forSubscription: message.subscriptionID)
+        return environment.attachments.state(for: message, server: server)
+    }
+
+    var body: some View {
+        let state = state
+        VStack(alignment: .leading, spacing: Spacing.medium) {
+            if case .local(let url) = state, AttachmentKind.isImage(attachment, file: url) {
+                Button {
+                    previewURL = url
+                } label: {
+                    AttachmentImage(url: url, maxPixelSize: 2048)
+                        .frame(maxWidth: .infinity, maxHeight: 480)
+                        .clipShape(.rect(cornerRadius: Metrics.cornerRadius * 2))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Image: \(attachment.name)")
+                .accessibilityHint("Opens the image full screen.")
+                .accessibilityIdentifier("detail.attachment.image")
+            }
+
+            HStack(alignment: .top, spacing: Spacing.medium) {
+                Image(systemName: "paperclip")
+                    .foregroundStyle(Palette.secondaryText)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: Spacing.tight) {
+                    Text(attachment.name)
+                        .font(typography.detailBody)
+                        .foregroundStyle(Palette.primaryText)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if let size = attachment.size {
+                        Text(size.formatted(.byteCount(style: .file)))
+                            .font(typography.messageTag)
+                            .foregroundStyle(Palette.secondaryText)
+                    }
+                    status(state)
+                }
+                Spacer(minLength: 0)
+                if case .local(let url) = state {
+                    localButtons(url)
+                }
+            }
+
+            if let title = Self.downloadTitle(for: state) {
+                Button(title) {
+                    Task { await environment.attachments.download(message.id) }
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("detail.attachment.download")
+            }
+        }
+        .padding(Spacing.medium)
+        .background(Palette.selection, in: .rect(cornerRadius: Metrics.cornerRadius * 2))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("detail.attachment")
+        .quickLookPreview($previewURL)
+    }
+
+    @ViewBuilder
+    private func status(_ state: AttachmentState) -> some View {
+        HStack(spacing: Spacing.small) {
+            if state == .downloading {
+                ProgressView().controlSize(.small)
+            }
+            Text(Self.statusText(for: state, attachment: attachment, now: .now))
+                .font(typography.messageTag)
+                .foregroundStyle(state == .expired ? Palette.primaryText : Palette.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("detail.attachment.status")
+    }
+
+    private func localButtons(_ url: URL) -> some View {
+        HStack(spacing: Spacing.small) {
+            Button {
+                previewURL = url
+            } label: {
+                Label("Open", systemImage: "eye")
+            }
+            .accessibilityIdentifier("detail.attachment.open")
+            ShareLink(item: url) {
+                Label("Share", systemImage: "square.and.arrow.up")
+            }
+            .accessibilityIdentifier("detail.attachment.share")
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.borderless)
+    }
+
+    // MARK: - Wording
+
+    nonisolated static func statusText(for state: AttachmentState, attachment: AttachmentSnapshot, now: Date) -> String {
+        switch state {
+        case .local:
+            AttachmentPolicy.isExpired(attachment, now: now)
+                ? "Kept on this device. The server's copy has expired."
+                : "Kept on this device."
+        case .downloading:
+            "Downloading…"
+        case .waitingForWiFi:
+            "Waiting for Wi-Fi."
+        case .available(nil):
+            "Not downloaded yet."
+        case .available(.external(let host)):
+            "Hosted on \(host). Downloading it sends a request to that host."
+        case .available(.policyIsNever):
+            "Automatic downloads are off."
+        case .available(.overSizeLimit):
+            "Larger than your download limit."
+        case .available(.alreadyDownloaded), .available(.expired):
+            "Not downloaded yet."
+        case .failed(let message):
+            message
+        case .expired:
+            "Expired. The server no longer has this file, and it wasn't downloaded."
+        }
+    }
+
+    /// Nil where a button can't help: it's here, it's on its way, or it's
+    /// gone.
+    nonisolated static func downloadTitle(for state: AttachmentState) -> String? {
+        switch state {
+        case .local, .downloading, .expired: nil
+        case .failed: "Try Again"
+        case .available, .waitingForWiFi: "Download"
+        }
+    }
+}
+
+/// Whether an attachment is something to draw inline.
+nonisolated enum AttachmentKind {
+    static func isImage(_ attachment: AttachmentSnapshot, file: URL?) -> Bool {
+        if let type = attachment.type, let uti = UTType(mimeType: type) {
+            return uti.conforms(to: .image)
+        }
+        if let ext = file?.pathExtension, let uti = UTType(filenameExtension: ext) {
+            return uti.conforms(to: .image)
+        }
+        return false
+    }
+}
+
+// MARK: - Images
+
+/// A local image, decoded off the main actor at the size it's drawn.
+///
+/// Downsampled with ImageIO rather than loaded whole: a phone's photo is 12
+/// megapixels, about 48 MB decoded, and the list may draw a dozen thumbnails.
+struct AttachmentImage: View {
+
+    let url: URL
+    let maxPixelSize: Int
+    var contentMode: ContentMode = .fit
+
+    @State private var image: CGImage?
+    @State private var didFail = false
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .aspectRatio(contentMode: contentMode)
+            } else if didFail {
+                Image(systemName: "photo")
+                    .foregroundStyle(Palette.tertiaryText)
+            } else {
+                Color.clear
+            }
+        }
+        .task(id: url) {
+            let loaded = await AttachmentImageCache.shared.image(at: url, maxPixelSize: maxPixelSize)
+            image = loaded
+            didFail = loaded == nil
+        }
+    }
+}
+
+/// Decoded thumbnails, keyed by file and size, so scrolling the list back
+/// over a row doesn't decode its image again.
+nonisolated final class AttachmentImageCache: @unchecked Sendable {
+
+    static let shared = AttachmentImageCache()
+
+    private let cache = NSCache<NSString, CGImageBox>()
+
+    @concurrent
+    func image(at url: URL, maxPixelSize: Int) async -> CGImage? {
+        let key = "\(url.path(percentEncoded: false))#\(maxPixelSize)" as NSString
+        if let cached = cache.object(forKey: key) { return cached.image }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        cache.setObject(CGImageBox(image), forKey: key)
+        return image
+    }
+
+    private final class CGImageBox: Sendable {
+        let image: CGImage
+        init(_ image: CGImage) { self.image = image }
+    }
+}

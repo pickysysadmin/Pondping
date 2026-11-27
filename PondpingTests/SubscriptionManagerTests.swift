@@ -110,6 +110,29 @@ struct SubscriptionManagerTests {
         #expect(try credentials.load(for: check.url) == nil)
     }
 
+    @Test("Unsubscribing and removing a server hand their attachment files on for removal (#10)")
+    func removalsDeleteFiles() async throws {
+        var removed: [String] = []
+        let manager = SubscriptionManager(
+            subscriptions: store, messages: store, credentials: credentials,
+            makeAPI: stub.factory, sync: sync,
+            didRemove: { removed += $0.attachmentLocalPaths }
+        )
+        let server = try await manager.addServer(try await manager.testConnection(address: "ntfy.example.com", auth: .none))
+        let alerts = try await manager.subscribe(topic: "alerts", serverID: server.id)
+        let backups = try await manager.subscribe(topic: "backups", serverID: server.id)
+        let attachment = NtfyAttachment(name: "a.png", url: "https://ntfy.example.com/file/a.png")
+        for subscription in [alerts, backups] {
+            try await store.upsert([Sample.message("m", attachment: attachment)], subscriptionID: subscription.id, advancesSyncMarker: true)
+            try await store.setAttachmentLocalPath("Attachments/\(subscription.topic).png", id: MessageID(subscriptionID: subscription.id, ntfyID: "m"))
+        }
+
+        try await manager.unsubscribe(id: alerts.id)
+        #expect(removed == ["Attachments/alerts.png"])
+        try await manager.removeServer(id: server.id)
+        #expect(removed == ["Attachments/alerts.png", "Attachments/backups.png"])
+    }
+
     // MARK: Subscriptions
 
     @Test("Subscribing fetches the topic's cached messages and applies the display name")

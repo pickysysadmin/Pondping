@@ -105,7 +105,9 @@ app's views that the NSE wrote. See #12 below.
   `markAllRead`. `setRead` on one message leaves them alone. (#8 made `lastReadAt` the
   marker message's server time and added `advanceLastRead`. See `07-last-read.md`.)
 - **#10**: add a store method that sets `attachmentLocalPath` (relative to the App Group
-  container). Delete the files listed in every `RemovalResult`.
+  container). Delete the files listed in every `RemovalResult`. (Done: #10 added
+  `setAttachmentLocalPath(_:id:attachmentURL:)`, which only writes while the row still has that
+  URL. See `09-attachments.md`.)
 - **#11**: call `prune(olderThan:)` with the app-wide cutoff. Per-topic overrides are
   already applied. Decide whether unread messages ever age out.
 - **#12**: the NSE builds `SwiftDataStore(modelContainer: PondpingSchema.container(.appGroup))`.

@@ -73,6 +73,7 @@ Pondping/
   Persistence/               SwiftData models and store                   (#4)
   Networking/                ntfy API client, models, credentials         (#3)
   Sync/                      catch-up polls and live streams              (#6)
+  Attachments/               download policy, fetcher, files, queue       (#10)
   Push/                      APNs registration, code shared with the NSE  (#12, #13)
   Resources/                 PrivacyInfo.xcprivacy and other bundled files
 PondpingTests/               Swift Testing unit tests

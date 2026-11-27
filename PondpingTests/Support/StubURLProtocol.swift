@@ -33,6 +33,9 @@ nonisolated struct RecordedRequest: Sendable {
     let url: URL
     let method: String
     let headers: [String: String]
+    /// Wi-Fi only sets both of these false (#10).
+    var allowsExpensiveNetworkAccess = true
+    var allowsConstrainedNetworkAccess = true
 
     var path: String { url.path }
     var authorization: String? { headers["Authorization"] }
@@ -97,7 +100,9 @@ nonisolated final class StubURLProtocol: URLProtocol, @unchecked Sendable {
         let recordedRequest = RecordedRequest(
             url: request.url!,
             method: request.httpMethod ?? "GET",
-            headers: request.allHTTPHeaderFields ?? [:]
+            headers: request.allHTTPHeaderFields ?? [:],
+            allowsExpensiveNetworkAccess: request.allowsExpensiveNetworkAccess,
+            allowsConstrainedNetworkAccess: request.allowsConstrainedNetworkAccess
         )
 
         let exchange = Self.lock.withLock { () -> StubExchange in

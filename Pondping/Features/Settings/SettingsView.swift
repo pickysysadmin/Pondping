@@ -12,8 +12,8 @@ import SwiftUI
 ///
 /// Every section reads and writes `environment.settings`, except Servers,
 /// which goes through `SubscriptionManager` like the sidebar's server menu.
-/// Notifications and Storage are placeholders that #12 and #13, and #10 and
-/// #11, fill.
+/// Notifications is a placeholder that #12 and #13 fill. Storage has #10's
+/// attachment settings, and #11 adds retention to it.
 struct SettingsView: View {
 
     @Environment(AppEnvironment.self) private var environment
@@ -21,6 +21,8 @@ struct SettingsView: View {
     @State private var isShowingAddServer = false
     @State private var isShowingAcknowledgements = false
     @State private var pendingRemoval: SidebarModel.ServerSection?
+    /// What `Attachments/` holds, measured when Settings opens.
+    @State private var attachmentBytes: Int64?
 
     var body: some View {
         @Bindable var settings = environment.settings
@@ -30,7 +32,7 @@ struct SettingsView: View {
             appearanceSection($settings)
             readingSection($settings)
             notificationsSection
-            storageSection
+            storageSection($settings)
             aboutSection
         }
         .formStyle(.grouped)
@@ -193,16 +195,42 @@ struct SettingsView: View {
         }
     }
 
-    /// #10 (kept attachments) and #11 (retention) fill this.
-    private var storageSection: some View {
+    // MARK: - Storage
+
+    /// Attachments (#10). #11 adds retention here.
+    private func storageSection(_ settings: Bindable<AppSettings>) -> some View {
         Section {
-            Text("Not available yet")
-                .foregroundStyle(Palette.secondaryText)
-                .accessibilityIdentifier("settings.storage.placeholder")
+            Picker("Download Attachments", selection: settings.attachmentPolicy) {
+                ForEach(AttachmentDownloadPolicy.allCases, id: \.self) { policy in
+                    Text(policy.title).tag(policy)
+                }
+            }
+            .accessibilityIdentifier("settings.storage.attachmentPolicy")
+
+            Picker("Size Limit", selection: settings.attachmentSizeLimit) {
+                ForEach(AttachmentSizeLimit.allCases, id: \.self) { limit in
+                    Text(limit.title).tag(limit)
+                }
+            }
+            .disabled(settings.wrappedValue.attachmentPolicy == .never)
+            .accessibilityIdentifier("settings.storage.sizeLimit")
+
+            LabeledContent("Downloaded Attachments") {
+                Text(attachmentBytes.map { $0.formatted(.byteCount(style: .file)) } ?? "…")
+                    .monospacedDigit()
+                    .foregroundStyle(Palette.secondaryText)
+                    .accessibilityIdentifier("settings.storage.usage")
+            }
         } header: {
             Text("Storage")
         } footer: {
-            Text("Messages are kept on this device until you delete them. Retention and attachment settings come in a later version.")
+            Text("Attachments on your own servers download when a message arrives, and stay on this device until the message is deleted, even after the server's copy expires. Files linked from other sites download only when you tap them. Wi-Fi Only waits out cellular and Low Data Mode. Messages are kept until you delete them; retention comes in a later version.")
+        }
+        .onChange(of: settings.wrappedValue.attachmentPreferences) {
+            Task { await environment.attachments.preferencesDidChange() }
+        }
+        .task {
+            attachmentBytes = environment.attachments.files?.totalSize() ?? 0
         }
     }
 

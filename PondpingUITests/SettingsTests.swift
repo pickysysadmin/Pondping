@@ -30,7 +30,8 @@ nonisolated final class SettingsTests: XCTestCase {
             "settings.reading.marksReadOnOpen",
             "settings.reading.rendersMarkdown",
             "settings.notifications.placeholder",
-            "settings.storage.placeholder",
+            "settings.storage.attachmentPolicy",
+            "settings.storage.sizeLimit",
             "settings.about.version",
             "settings.about.acknowledgements",
         ] {

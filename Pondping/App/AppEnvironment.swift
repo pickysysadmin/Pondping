@@ -51,6 +51,12 @@ final class AppEnvironment {
             .appending(path: "Pondping.store")
     }
 
+    /// Attachments for a test launch: a scratch folder, emptied at launch, so
+    /// a run never writes into the App Group container (#10).
+    private static var testAttachmentRoot: URL {
+        URL.temporaryDirectory.appending(path: "PondpingTestAttachments", directoryHint: .isDirectory)
+    }
+
     private static func resetLiveStore(keychain: KeychainCredentialStore) {
         try? FileManager.default.removeItem(at: liveStoreFile.deletingLastPathComponent())
         try? keychain.clearAll()
@@ -86,6 +92,7 @@ final class AppEnvironment {
     let credentials: any NtfyCredentialStoring
     let sync: SyncEngine
     let subscriptionManager: SubscriptionManager
+    let attachments: AttachmentDownloader
 
     /// Set when the App Group store couldn't be opened and an in-memory one was
     /// substituted. Surfaced rather than swallowed: running on a store that
@@ -175,12 +182,43 @@ final class AppEnvironment {
             await sidebar.load()
             await messageList.load()
         }
+
+        // The live-store test keeps its files next to its store, which its
+        // reset removes. Every other test launch gets the scratch folder.
+        let attachmentFiles: AttachmentFiles?
+        if liveStore {
+            attachmentFiles = AttachmentFiles(root: Self.liveStoreFile.deletingLastPathComponent())
+        } else if uiTesting || Self.isHostingTests {
+            try? FileManager.default.removeItem(at: Self.testAttachmentRoot)
+            attachmentFiles = AttachmentFiles(root: Self.testAttachmentRoot)
+        } else {
+            attachmentFiles = AttachmentFiles.appGroup()
+        }
+        let attachments = AttachmentDownloader(
+            messages: store,
+            subscriptions: store,
+            credentials: credentials,
+            files: attachmentFiles,
+            fetcher: offline ? OfflineAttachmentFetcher() : AttachmentFetcher(),
+            preferences: { settings.attachmentPreferences },
+            didChangeStore: reload
+        )
+        self.attachments = attachments
+
+        // Sync's writes are when new attachments arrive, so each one queues
+        // a sweep. Not awaited: a download mustn't hold up the next message.
+        let syncDidChange: @MainActor () async -> Void = {
+            await reload()
+            Task { await attachments.downloadPending() }
+        }
+        let removeFiles: @MainActor (RemovalResult) -> Void = { attachments.removeFiles($0) }
         let sync = SyncEngine(
             subscriptions: store,
             messages: store,
             credentials: credentials,
             makeAPI: makeAPI,
-            didChangeStore: reload
+            didChangeStore: syncDidChange,
+            didRemove: removeFiles
         )
         self.sync = sync
         self.subscriptionManager = SubscriptionManager(
@@ -189,8 +227,16 @@ final class AppEnvironment {
             credentials: credentials,
             makeAPI: makeAPI,
             sync: sync,
-            didChangeStore: reload
+            didChangeStore: reload,
+            didRemove: removeFiles
         )
+    }
+
+    /// Once per launch, before the first sync: clears out files nothing
+    /// points to, then downloads anything an earlier launch didn't finish.
+    func startAttachments() async {
+        await attachments.removeOrphans()
+        Task { await attachments.downloadPending() }
     }
 
     /// `.standard` for the app. A test run gets the scratch suite, emptied
@@ -212,7 +258,7 @@ final class AppEnvironment {
     /// container in-memory, and seeding without it would write the real store.
     func seedUITestFixtureIfRequested() async {
         guard isUITesting, UITestFixture.isRequested else { return }
-        await UITestFixture.seed(into: store)
+        await UITestFixture.seed(into: store, files: attachments.files)
         if UITestFixture.isLastReadRequested {
             await UITestFixture.seedLastReadTopic(into: store)
         }

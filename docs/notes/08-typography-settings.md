@@ -97,7 +97,7 @@ is a copy.
 
 - **#10, #11:** `SettingsView.storageSection` is the slot. Replace the placeholder row and
   its footer. Once #11 prunes, the footer's "kept until you delete them" is no longer true.
-  Retention goes on `AppSettings`.
+  Retention goes on `AppSettings`. (#10 added the attachment rows. See `09-attachments.md`.)
 - **#12, #13:** `SettingsView.notificationsSection` is the slot.
 - **#16:** check that the detail's "AA" toolbar button and the popovers look right in the
   Mac's unified toolbar. Also check by hand whether a normal launch (not under

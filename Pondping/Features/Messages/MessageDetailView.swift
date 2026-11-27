@@ -12,7 +12,7 @@ import AppKit
 
 /// One message in full (#7): its header, the body (markdown when the
 /// publisher sent `text/markdown`), the click URL, action buttons, and the
-/// attachment, which #10 makes downloadable.
+/// attachment, kept on the device after the server's copy expires (#10).
 ///
 /// Opening it marks the message read. The list keeps it visible as the sticky
 /// message, so the reader can mark it unread again on the way back.
@@ -135,7 +135,7 @@ struct MessageDetailView: View {
             }
 
             if let attachment = message.attachment {
-                attachmentSection(attachment)
+                AttachmentSection(message: message, attachment: attachment, typography: typography)
             }
         }
         // On the container, so every `Text` below can be selected and copied
@@ -181,33 +181,6 @@ struct MessageDetailView: View {
                     .accessibilityIdentifier("detail.action.status")
             }
         }
-    }
-
-    /// The slot #10 fills with a download that outlives the server's cache.
-    /// For now it says what's attached, without fetching it.
-    private func attachmentSection(_ attachment: AttachmentSnapshot) -> some View {
-        HStack(spacing: Spacing.medium) {
-            Image(systemName: "paperclip")
-                .foregroundStyle(Palette.secondaryText)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: Spacing.tight) {
-                Text(attachment.name)
-                    .font(typography.detailBody)
-                    .foregroundStyle(Palette.primaryText)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                if let size = attachment.size {
-                    Text(size.formatted(.byteCount(style: .file)))
-                        .font(typography.messageTag)
-                        .foregroundStyle(Palette.secondaryText)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(Spacing.medium)
-        .background(Palette.selection, in: .rect(cornerRadius: Metrics.cornerRadius * 2))
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("detail.attachment")
     }
 
     // MARK: - Toolbar

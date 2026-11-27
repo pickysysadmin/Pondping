@@ -3,7 +3,10 @@
 //  Pondping
 //
 
+import CoreGraphics
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 /// A deterministic store for XCUITest, seeded at launch behind a second launch
 /// argument (#4). Adapted from Pondscroll's `UITestFixture`.
@@ -89,7 +92,20 @@ enum UITestFixture {
     /// Replaces nothing, so call it on an empty store, which the in-memory UI
     /// test container always is. Calling it twice is harmless: servers and
     /// subscriptions are found again, and messages dedupe.
-    static func seed(into store: SwiftDataStore, now: Date = .now) async {
+    /// #10's cases, all in the Backups topic (index 0) and `home-alerts-k9`
+    /// (index 1), on the attachment rows (`index % 6 == 3`):
+    ///
+    /// - `fx0m3` is downloaded, and its server copy has expired. It must still
+    ///   show its image: #10's acceptance case.
+    /// - `fx0m15` has expired with no local copy, the only case that says
+    ///   "Expired".
+    /// - `fx1m3` is an external link, which waits for a tap.
+    static let downloadedAttachmentID = messageID(topicIndex: 0, index: 3)
+    static let expiredAttachmentID = messageID(topicIndex: 0, index: 15)
+    static let externalAttachmentID = messageID(topicIndex: 1, index: 3)
+    static let externalAttachmentHost = "files.elsewhere.example"
+
+    static func seed(into store: SwiftDataStore, files: AttachmentFiles? = nil, now: Date = .now) async {
         do {
             let decoder = JSONDecoder()
             for (topicIndex, fixture) in topics.enumerated() {
@@ -113,6 +129,10 @@ enum UITestFixture {
                     MessageID(subscriptionID: subscription.id, ntfyID: $0.id)
                 }
                 try await store.setRead(Array(read), true)
+
+                if topicIndex == 0, let files {
+                    try await installDownloadedAttachment(subscriptionID: subscription.id, store: store, files: files)
+                }
             }
         } catch {
             // A UI test whose fixture failed should fail on the missing rows,
@@ -138,6 +158,40 @@ enum UITestFixture {
         } catch {
             print("[Pondping] UI test last-read topic failed to seed: \(error)")
         }
+    }
+
+    /// Writes a small generated PNG for `downloadedAttachmentID`, as if the
+    /// downloader had fetched it before the server's copy expired.
+    private static func installDownloadedAttachment(subscriptionID: UUID, store: SwiftDataStore, files: AttachmentFiles) async throws {
+        let id = MessageID(subscriptionID: subscriptionID, ntfyID: downloadedAttachmentID)
+        guard let attachment = try await store.message(id: id)?.attachment,
+              let png = generatedPNG() else { return }
+        let temporary = URL.temporaryDirectory.appending(path: "fixture-\(UUID().uuidString).png")
+        try png.write(to: temporary)
+        let path = AttachmentFiles.relativePath(for: id, name: attachment.name, type: attachment.type)
+        try files.install(temporary, at: path)
+        try await store.setAttachmentLocalPath(path, id: id, attachmentURL: attachment.url)
+    }
+
+    /// A 320×200 image in two of the palette's greens, drawn rather than
+    /// bundled so the fixture adds nothing to the app's resources.
+    private static func generatedPNG() -> Data? {
+        let width = 320, height = 200
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        context.setFillColor(CGColor(red: 0.20, green: 0.45, blue: 0.38, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.setFillColor(CGColor(red: 0.55, green: 0.78, blue: 0.62, alpha: 1))
+        context.fillEllipse(in: CGRect(x: 110, y: 50, width: 100, height: 100))
+        guard let image = context.makeImage() else { return nil }
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return data as Data
     }
 
     /// The message `deepLinkArgument` names, if it's in the store.
@@ -211,9 +265,16 @@ enum UITestFixture {
             fields.append(#""click":"https://pond.example/item/\#(index)""#)
             fields.append(#""actions":[{"action":"view","label":"Open","url":"https://pond.example/item/\#(index)"}]"#)
         case 3:
-            fields.append(#""message":"Snapshot attached.""#)
             // No real host: nothing in a UI-test run may reach the network.
-            fields.append(#""attachment":{"name":"snapshot-\#(index).png","type":"image/png","size":48213,"expires":\#(time + 86_400),"url":"https://ntfy.pond.example:8443/file/\#(id).png"}"#)
+            if id == externalAttachmentID {
+                fields.append(#""message":"Report linked.""#)
+                fields.append(#""attachment":{"name":"report-\#(index).pdf","url":"https://\#(externalAttachmentHost)/report-\#(index).pdf"}"#)
+            } else {
+                // The downloaded one expired a minute after it was sent.
+                let expires = id == downloadedAttachmentID ? time + 60 : time + 86_400
+                fields.append(#""message":"Snapshot attached.""#)
+                fields.append(#""attachment":{"name":"snapshot-\#(index).png","type":"image/png","size":48213,"expires":\#(expires),"url":"https://ntfy.pond.example:8443/file/\#(id).png"}"#)
+            }
         default:
             fields.append(#""message":"\#(bodies[index % bodies.count])""#)
             fields.append(#""priority":\#(index % 2 == 0 ? 2 : 3)"#)

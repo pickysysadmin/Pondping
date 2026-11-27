@@ -70,6 +70,8 @@ final class SubscriptionManager {
     private let makeAPI: NtfyAPIFactory
     private let sync: SyncEngine
     private let didChangeStore: @MainActor () async -> Void
+    /// Handed what a removal deleted, so its attachment files go too (#10).
+    private let didRemove: @MainActor (RemovalResult) -> Void
 
     init(
         subscriptions: any SubscriptionStore,
@@ -77,7 +79,8 @@ final class SubscriptionManager {
         credentials: any NtfyCredentialStoring,
         makeAPI: @escaping NtfyAPIFactory,
         sync: SyncEngine,
-        didChangeStore: @escaping @MainActor () async -> Void = {}
+        didChangeStore: @escaping @MainActor () async -> Void = {},
+        didRemove: @escaping @MainActor (RemovalResult) -> Void = { _ in }
     ) {
         self.subscriptions = subscriptions
         self.messages = messages
@@ -85,6 +88,7 @@ final class SubscriptionManager {
         self.makeAPI = makeAPI
         self.sync = sync
         self.didChangeStore = didChangeStore
+        self.didRemove = didRemove
     }
 
     // MARK: - Servers
@@ -142,7 +146,7 @@ final class SubscriptionManager {
     /// Deletes the server, its topics and messages, and its Keychain item.
     func removeServer(id: UUID) async throws {
         guard let server = try await subscriptions.server(id: id) else { return }
-        try await subscriptions.deleteServer(id: id)
+        didRemove(try await subscriptions.deleteServer(id: id))
         if let url = try? NtfyServerURL(server.baseURL) {
             try? credentials.clear(for: url)
         }
@@ -182,7 +186,7 @@ final class SubscriptionManager {
 
     func unsubscribe(id: UUID) async throws {
         guard let subscription = try await subscriptions.subscription(id: id) else { return }
-        try await subscriptions.deleteSubscription(id: id)
+        didRemove(try await subscriptions.deleteSubscription(id: id))
         await sync.reconnect(serverID: subscription.serverID)
         await didChangeStore()
     }
