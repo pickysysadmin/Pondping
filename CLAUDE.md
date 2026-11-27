@@ -66,6 +66,8 @@ scripts/run-tests.sh unit mac    # unit tests, macOS
 scripts/run-tests.sh             # UI tests, iPhone
 scripts/run-tests.sh ui both     # UI tests, iPhone then iPad
 scripts/run-tests.sh all both    # everything, before a release
+GENTLE=1 scripts/run-tests.sh    # slower and cooler: stays under ~80% CPU
+scripts/bench-tests.sh           # measure CPU and wall time per mode
 ```
 
 **Be gentle with the machine.** It's a fanless MacBook Air with four performance cores.
@@ -77,8 +79,10 @@ processes.
 - For a raw `xcodebuild test`, do the same by hand. Shut down every other simulator,
   pre-boot with `xcrun simctl bootstatus <udid> -b`, pass `-parallel-testing-enabled NO`
   for a run of one or a few tests, and shut the simulator down afterwards.
-- **Ask Eric before a second heavy run in a row**, such as a full UI suite, a screenshot
-  capture, or several targeted runs back to back.
+- **Never run two test runs at the same time**: no iPhone, iPad and Mac runs in
+  parallel, and no second run started while one is going. Runs one after another are
+  fine, as many as you need. Use `GENTLE=1` to keep a run under about 80% CPU
+  (`docs/notes/04-gentle-test-runs.md`).
 - Run macOS UI tests (`scripts/run-tests.sh ui mac`) only with Eric at the machine. "Timed
   out while enabling automation mode" means nobody answered the permission prompt. Ask
   whether he's there before writing macOS off.

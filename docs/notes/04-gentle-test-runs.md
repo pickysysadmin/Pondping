@@ -1,0 +1,67 @@
+# Gentle test runs (`GENTLE=1`)
+
+Measured on 2026-11-26 on the fanless MacBook Air (4 performance and 6 efficiency
+cores), after Eric asked whether tests could be held under about 80% CPU.
+
+## Why there's no hard cap
+
+macOS has no cgroups. `nice` only changes priority: with nothing else wanting the CPU,
+a niced process still takes all of it. `cpulimit`-style tools pause and resume the process
+many times a second, which XCUITest reads as an app that has stopped responding. The lever
+that does work is **background priority** (`taskpolicy`). On Apple silicon it mostly keeps
+work on the efficiency cores, so it runs slower and cooler.
+
+## What `GENTLE=1` does
+
+In `scripts/run-tests.sh` (rule 7):
+
+- `xcodebuild` runs under `taskpolicy -c utility` with `-jobs 3`. The compile uses three
+  cores rather than ten, and the compiler processes inherit the clamp.
+- One worker, so there's no simulator clone.
+- A watcher marks the booted simulator's processes as background (`taskpolicy -b -p`)
+  every 3 s. That's needed because the simulator isn't a child of `xcodebuild`
+  (CoreSimulator launches it), and its ~185 processes don't inherit a mark on
+  `launchd_sim`.
+
+Two things the watcher has to get right. Both made the first two gentle runs fail:
+
+1. **Leave alone the processes a UI test talks to:** accessibility, `testmanagerd`, the
+   runner, the app, SpringBoard and backboardd. With everything marked, the accessibility
+   server starved and the runner failed with *"Timed out waiting for AX loaded
+   notification"*.
+2. **Skip PIDs still named `xpcproxy`.** `launchd_sim` starts every process as `xpcproxy`,
+   which then execs the real program under the same PID, and a mark survives the exec.
+   Marking at first sight therefore marked the runner too, and it crashed in
+   `XCTWaiter handleStalledWait`. The watcher now waits a pass, and explicitly unmarks
+   (`-B`) the exempt processes.
+
+## Results
+
+`scripts/bench-tests.sh` runs the iPhone UI suite (4 tests) once per mode. Each run starts
+from a clean build with nothing booted, with a 2-minute cool-down between runs. "CPU" is
+total user + sys as a share of all 10 cores, sampled every 2 s.
+
+| Mode | Wall time | Average | Median | p90 | Over 80% for |
+|---|---|---|---|---|---|
+| default (2 workers) | 140 s | 94% | 100% | 100% | 90% of the run |
+| `WORKERS=1` | 109 s | 74% | 74% | 100% | 34% |
+| `GENTLE=1` | 288 s | 64% | 62% | 68% | 3% |
+
+In the gentle run, the build and setup took about 144 s (about 35 s at normal priority)
+and the tests about 128 s (69 s with one worker).
+
+A second `WORKERS=1` run came out at 106 s, with an average of 55% and over 80% for 38%
+of the run. So single runs vary by 10–20 points with the machine's state. Treat the
+table as the shape, not exact figures.
+
+## What it means
+
+- **`GENTLE=1` meets the target.** It's under 80% almost the whole time (the 3% is the
+  peak at the start, before the watcher's first pass and while `xcodebuild` starts up). It
+  takes about 2.5 times as long as one worker.
+- **Two workers is worse than one for a suite this size**: slower *and* hotter. Cloning
+  the simulator costs more than four tests gain from running in parallel. It may pay off
+  once #17 grows the UI suite.
+- The mode is opt-in. Unit tests (`GENTLE=1 scripts/run-tests.sh unit`) get only the
+  build clamp and the watcher, with no parallel workers to drop. macOS runs get only the
+  build clamp, since there's no simulator.

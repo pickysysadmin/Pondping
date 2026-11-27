@@ -45,6 +45,23 @@
 #   scripts/run-tests.sh ui mac          # UI tests, macOS (Eric must be present)
 #   REPEAT=5 scripts/run-tests.sh ui     # repeat, keeping every bundle
 #   WORKERS=1 scripts/run-tests.sh ui    # UI tests with no simulator clones
+#   GENTLE=1 scripts/run-tests.sh ui     # slower, cooler: see rule 7
+#
+#   7. GENTLE=1 trades speed for heat. macOS has no hard CPU cap (no cgroups,
+#      and `nice` only reorders work, it doesn't limit it), so this lowers
+#      priority instead, which on Apple silicon mostly moves work onto the six
+#      efficiency cores:
+#        - xcodebuild runs under `taskpolicy -c utility` with `-jobs 3`, so the
+#          compile uses three cores rather than ten, and its children inherit
+#          the clamp.
+#        - The simulator isn't a child of xcodebuild (CoreSimulator launches
+#          it), and its daemons don't inherit a mark on `launchd_sim`. So a
+#          watcher marks every new descendant of the booted `launchd_sim` with
+#          `taskpolicy -b` every few seconds, except the ones a UI test talks
+#          to (accessibility, testmanagerd, the runner, the app, SpringBoard,
+#          backboardd). Marking those too failed the runner on an AX timeout.
+#        - One worker, so there's no clone.
+#      Measured on 2026-11-26: see docs/notes/04-gentle-test-runs.md.
 #
 set -u
 cd "$(dirname "$0")/.."
@@ -53,6 +70,8 @@ TARGETS="${1:-ui}"
 DEVICES="${2:-iphone}"
 REPEAT="${REPEAT:-1}"
 WORKERS="${WORKERS:-2}"
+GENTLE="${GENTLE:-0}"
+[[ "$GENTLE" == "1" ]] && WORKERS=1
 
 # `both` is iPhone then iPad, the two destinations that between them run every
 # UI test in the target. macOS stays opt-in: UI tests there need someone signed
@@ -120,6 +139,62 @@ shutdown_sim() {
   xcrun simctl shutdown "$SIM" >/dev/null 2>&1
 }
 
+# GENTLE=1: marks every process the booted simulator runs as background
+# priority, until it's killed. Each PID is marked once. New ones (the app, the
+# test runner, a daemon started on demand) are picked up on the next pass.
+SIM_WATCHER=""
+start_sim_watcher() {
+  [[ "$GENTLE" != "1" || -z "$SIM" ]] && return 0
+  (
+    typeset -A marked
+    local root pid
+    while true; do
+      root="$(pgrep -f "launchd_sim.*$SIM" | head -1)"
+      if [[ -n "$root" ]]; then
+        # The whole tree, not only direct children, since some daemons fork
+        # helpers. One `ps` per pass rather than a `pgrep` per process, so the
+        # watcher doesn't become load of its own.
+        for pid in $(ps -A -o pid=,ppid= | awk -v root="$root" '
+            { parent[$1] = $2 }
+            END {
+              for (p in parent) {
+                q = p
+                while (q != "" && q != root && q != 1 && q != 0) q = parent[q]
+                if (q == root) print p
+              }
+              print root
+            }'); do
+          if [[ -z "${marked[$pid]-}" ]]; then
+            local name="$(ps -o comm= -p "$pid" 2>/dev/null)"
+            # launchd_sim starts each process as `xpcproxy`, which then execs
+            # the real program under the same PID, and a mark survives the
+            # exec. So a PID still named xpcproxy is left for the next pass.
+            [[ "$name" == *xpcproxy* || -z "$name" ]] && continue
+            # The processes a UI test talks to stay at normal priority. With
+            # everything marked, the accessibility server starved and the
+            # runner failed with "Timed out waiting for AX loaded
+            # notification" (2026-11-26).
+            if [[ "$name" == *(Accessibility|accessibility|testmanagerd|XCTest|-Runner|Pondping.app|backboardd|SpringBoard)* ]]; then
+              taskpolicy -B -p "$pid" 2>/dev/null
+            else
+              taskpolicy -b -p "$pid" 2>/dev/null
+            fi
+            marked[$pid]=1
+          fi
+        done
+      fi
+      sleep 3
+    done
+  ) &
+  SIM_WATCHER=$!
+}
+
+stop_sim_watcher() {
+  [[ -n "$SIM_WATCHER" ]] && kill "$SIM_WATCHER" 2>/dev/null
+  SIM_WATCHER=""
+}
+trap stop_sim_watcher EXIT INT TERM
+
 # Reports what actually ran, read from the bundle rather than from stdout,
 # because stdout drops the odd result line and that looks exactly like a
 # skipped test.
@@ -152,8 +227,14 @@ run_one() { # target, parallel(yes/no), label
     flags=(-parallel-testing-enabled NO)
   fi
 
+  local wrapper=()
+  if [[ "$GENTLE" == "1" ]]; then
+    wrapper=(taskpolicy -c utility)
+    flags+=(-jobs 3)
+  fi
+
   print "\n=== $target on $DEVICE  ->  $bundle"
-  xcodebuild test -scheme Pondping -destination "$DESTINATION" \
+  "${wrapper[@]}" xcodebuild test -scheme Pondping -destination "$DESTINATION" \
     -only-testing:"$target" "${flags[@]}" \
     -resultBundlePath "$bundle" > "$RESULTS/${label}.log" 2>&1
   # `rc`, not `status`: zsh makes `status` a read-only alias for `$?`.
@@ -174,6 +255,7 @@ overall=0
 for DEVICE in ${=DEVICES}; do
   resolve_device "$DEVICE"
   preboot
+  start_sim_watcher
   for i in $(seq 1 "$REPEAT"); do
     stamp="$(date +%Y%m%d-%H%M%S)-$DEVICE-$i"
     case "$TARGETS" in
@@ -183,6 +265,7 @@ for DEVICE in ${=DEVICES}; do
             run_one PondpingUITests yes "ui-$stamp"   || overall=1 ;;
     esac
   done
+  stop_sim_watcher
   shutdown_sim
 done
 
