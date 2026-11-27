@@ -5,17 +5,200 @@
 
 import SwiftUI
 
-/// Pane 2, the message list for the selected scope.
+/// Pane 2, the message list (#7). Adapted from Pondscroll's `ArticleListView`.
 ///
-/// **A stand-in until #7.** #5 needs the detail column to exist, to show which
-/// scope is selected, and to own the Unread/All filter so `ReadingSession` has
-/// something to restore. #7 replaces the body with the real list and keeps the
-/// signature, so `RootView` doesn't change.
+/// Top to bottom: the scope's title, its unread count, an optional search
+/// field, then date-grouped rows. A floating bar at the bottom has mark all
+/// read, the Unread/All filter, search and the text options.
+///
+/// Nothing here reads a `ModelContext`: everything comes from
+/// `MessageListModel` over `MessageStore`.
 struct MessageListView: View {
 
     @Environment(AppEnvironment.self) private var environment
+    @Environment(\.scenePhase) private var scenePhase
+
     let scope: MessageScope
-    @Binding var readFilter: ReadFilter
+    /// The detail column's stack, owned by `RootView` so a scope change can
+    /// pop it. Watched here: a push is how the list learns the sticky message.
+    @Binding var path: [MessageID]
+    /// A message a launch restore wants opened, pushed from here because the
+    /// destination for `MessageID` is declared here (Pondscroll's
+    /// `pendingArticleID`, see `RootView`).
+    @Binding var pendingMessageID: MessageID?
+
+    @State private var isSearching = false
+    @State private var isConfirmingMarkAll = false
+    @FocusState private var isSearchFocused: Bool
+    @ScaledMetric(relativeTo: .body) private var dynamicTypeScale: Double = 1
+    /// The `List`'s own selection on the Mac, cleared when the detail pops.
+    /// Without it a Mac `List` keeps a selection nobody can clear, and
+    /// clicking the row just read does nothing (Pondscroll).
+    @State private var selectedRow: MessageID?
+    /// Whether this view instance has loaded. Per view, not the model's
+    /// `hasLoaded`: sync reloads the model in the background (`AppEnvironment`),
+    /// and a UI-test fixture seeded around that left an iPhone's first Pane 2
+    /// showing a half-seeded count. A pop back from the detail keeps the
+    /// instance, so it still doesn't load twice.
+    @State private var hasLoadedHere = false
+
+    private var model: MessageListModel { environment.messageList }
+
+    private var typography: ListTypography {
+        var typography = ListTypography.default
+        typography.dynamicTypeScale = dynamicTypeScale
+        return typography
+    }
+
+    var body: some View {
+        @Bindable var model = environment.messageList
+
+        list(searchText: $model.searchText)
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(Palette.background)
+            .accessibilityIdentifier("messages.root")
+            .navigationTitle(title)
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            .listSectionSpacing(Spacing.tight)
+            #endif
+            .navigationDestination(for: MessageID.self) { id in
+                MessageDetailView(messageID: id, path: $path)
+            }
+            // Sync reloads the list itself after it writes (`AppEnvironment`),
+            // so nothing here reloads afterwards.
+            .refreshable {
+                await environment.sync.refresh()
+            }
+            // Overlay first, bar second, so the empty state can't paint over
+            // the bar or take it out of the accessibility tree (Pondscroll).
+            .overlay {
+                emptyState.allowsHitTesting(false)
+            }
+            .safeAreaInset(edge: .bottom) {
+                bottomBar
+            }
+            .confirmationDialog(
+                "Mark all as read?",
+                isPresented: $isConfirmingMarkAll,
+                titleVisibility: .visible
+            ) {
+                Button("Mark \(model.scopeUnreadCount) as Read", role: .destructive) {
+                    Task { await markAllRead() }
+                }
+                .accessibilityIdentifier("messages.markAllRead.confirm")
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Every unread message in \(title) is marked read. The search field doesn't narrow this.")
+            }
+            .task(id: scope) {
+                // Pushing the detail is a disappearance for this pane, so the
+                // task reruns on the way back. The guard stops that from
+                // reloading a scope that hasn't moved (Pondscroll).
+                if model.setScope(scope) || !hasLoadedHere {
+                    hasLoadedHere = true
+                    await model.load()
+                }
+                restorePendingMessage()
+            }
+            .onChange(of: pendingMessageID) { _, _ in
+                restorePendingMessage()
+            }
+            .onChange(of: path) { _, newPath in
+                if let opened = newPath.last {
+                    model.open(opened)
+                } else {
+                    selectedRow = nil
+                }
+                Task { await reload() }
+            }
+            .onChange(of: model.searchText) {
+                model.searchTextChanged()
+            }
+            .onChange(of: scenePhase) { _, phase in
+                // A list left open across midnight has a TODAY that isn't.
+                guard phase == .active else { return }
+                Task { await model.load() }
+            }
+    }
+
+    // MARK: - The list
+
+    /// macOS needs a selection binding and iOS mustn't have one: on iOS it
+    /// takes the tap for selection and the `NavigationLink` never fires
+    /// (Pondscroll, verified on all three platforms).
+    @ViewBuilder
+    private func list(searchText: Binding<String>) -> some View {
+        #if os(macOS)
+        List(selection: $selectedRow) {
+            listContent(searchText: searchText)
+        }
+        #else
+        List {
+            listContent(searchText: searchText)
+        }
+        #endif
+    }
+
+    @ViewBuilder
+    private func listContent(searchText: Binding<String>) -> some View {
+        headerSection(searchText: searchText)
+
+        ForEach(model.groups) { group in
+            Section {
+                ForEach(group.rows) { row in
+                    rowView(row)
+                }
+            } header: {
+                Text(group.title)
+                    .font(typography.dateHeader)
+                    .foregroundStyle(Palette.tertiaryText)
+                    .textCase(nil)
+                    .listRowInsets(Self.groupHeaderInsets)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("messages.group")
+            }
+        }
+    }
+
+    private func headerSection(searchText: Binding<String>) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: Spacing.tight) {
+                // Labelled explicitly: AppKit reports an empty label for a
+                // `Text` that carries only an identifier (#5).
+                Text(title)
+                    .font(typography.listTitle)
+                    .foregroundStyle(Palette.primaryText)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .accessibilityLabel(title)
+                    .accessibilityIdentifier("messages.title")
+                Text(subtitle)
+                    .font(typography.listSubtitle)
+                    .foregroundStyle(Palette.secondaryText)
+                    .accessibilityLabel(subtitle)
+                    .accessibilityIdentifier("messages.subtitle")
+
+                if isSearching {
+                    searchField(text: searchText)
+                        .padding(.top, Spacing.small)
+                }
+            }
+            .listRowInsets(Self.headerInsets)
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+            .selectionDisabled()
+        }
+    }
+
+    // MARK: - Metrics
+
+    /// One vertical rhythm with a shared leading edge, as in Pondscroll: a
+    /// plain `List`'s default insets are built for settings, not a feed.
+    private static let headerInsets = EdgeInsets(top: Spacing.small, leading: Spacing.large, bottom: Spacing.tight, trailing: Spacing.large)
+    private static let groupHeaderInsets = EdgeInsets(top: Spacing.small, leading: Spacing.large, bottom: Spacing.tight, trailing: Spacing.large)
+    private static let rowInsets = EdgeInsets(top: Spacing.small, leading: Spacing.large, bottom: Spacing.small, trailing: Spacing.large)
 
     private var title: String {
         switch scope {
@@ -24,48 +207,326 @@ struct MessageListView: View {
         }
     }
 
-    private var unreadCount: Int {
-        switch scope {
-        case .all: environment.sidebar.totalUnread
-        case .subscription(let id): environment.sidebar.topic(id: id)?.unreadCount ?? 0
+    /// `N unread` normally, the match count while a search is active.
+    /// `NavigationTests` reads the unread form.
+    private var subtitle: String {
+        if isSearching, model.query.normalizedSearchText != nil {
+            return model.matchCount == 1 ? "1 match" : "\(model.matchCount) matches"
+        }
+        return model.scopeUnreadCount == 1 ? "1 unread" : "\(model.scopeUnreadCount) unread"
+    }
+
+    private func searchField(text: Binding<String>) -> some View {
+        HStack(spacing: Spacing.small) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(Palette.tertiaryText)
+            TextField("Search", text: text)
+                .textFieldStyle(.plain)
+                .foregroundStyle(Palette.primaryText)
+                .focused($isSearchFocused)
+                .submitLabel(.search)
+                .accessibilityIdentifier("messages.search.field")
+                #if os(iOS)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                #endif
+            if !text.wrappedValue.isEmpty {
+                Button {
+                    text.wrappedValue = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(Palette.tertiaryText)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+                .accessibilityIdentifier("messages.search.clear")
+            }
+        }
+        .padding(.horizontal, Spacing.medium)
+        .padding(.vertical, Spacing.small)
+        .background(Palette.selection, in: .rect(cornerRadius: Metrics.cornerRadius * 2))
+        .accessibilityElement(children: .contain)
+    }
+
+    // MARK: - Rows
+
+    private func rowView(_ row: MessageRow) -> some View {
+        let message = row.message
+        return NavigationLink(value: message.id) {
+            VStack(alignment: .leading, spacing: Spacing.tight) {
+                HStack(alignment: .firstTextBaseline, spacing: Spacing.small) {
+                    if scope == .all {
+                        Text(topicTitle(for: message).localizedUppercase)
+                            .font(typography.messageSource)
+                            .foregroundStyle(Palette.secondaryText)
+                            .lineLimit(1)
+                    }
+                    PriorityBadge(priority: message.priority, font: typography.messageTag)
+                    Spacer(minLength: Spacing.small)
+                    Text(message.time, format: .dateTime.hour().minute())
+                        .font(typography.messageTime)
+                        .foregroundStyle(Palette.secondaryText)
+                        .monospacedDigit()
+                        .fixedSize()
+                }
+
+                Text(row.headline)
+                    .font(typography.messageTitle)
+                    .fontWeight(message.isRead ? .regular : .semibold)
+                    .foregroundStyle(message.isRead ? Palette.secondaryText : Palette.primaryText)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if let preview = row.preview {
+                    Text(preview)
+                        .font(typography.messagePreview)
+                        .foregroundStyle(Palette.secondaryText)
+                        .lineLimit(2)
+                }
+
+                if !row.tagWords.isEmpty {
+                    Text(row.tagWords.joined(separator: " · "))
+                        .font(typography.messageTag)
+                        .foregroundStyle(Palette.tertiaryText)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(.rect)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(accessibilityLabel(for: row))
+        }
+        .listRowInsets(Self.rowInsets)
+        .listRowSeparator(.hidden)
+        // The sticky message stays highlighted on return from the detail.
+        .listRowBackground(message.id == model.stickyMessageID ? Palette.selection : Color.clear)
+        .accessibilityIdentifier("messages.row.\(message.ntfyID)")
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            Button {
+                Task { await toggleRead(message) }
+            } label: {
+                Label(message.isRead ? "Unread" : "Read",
+                      systemImage: message.isRead ? "circle" : "checkmark.circle")
+            }
+            .tint(Palette.accent)
+        }
+        // A Mac trackpad has no swipe worth relying on, and neither a keyboard
+        // nor XCUITest reaches a custom accessibility action.
+        .contextMenu {
+            Button(message.isRead ? "Mark as Unread" : "Mark as Read") {
+                Task { await toggleRead(message) }
+            }
+        }
+        .accessibilityAction(named: message.isRead ? "Mark as unread" : "Mark as read") {
+            Task { await toggleRead(message) }
         }
     }
 
-    private var subtitle: String {
-        unreadCount == 1 ? "1 unread" : "\(unreadCount) unread"
+    private func topicTitle(for message: MessageSnapshot) -> String {
+        environment.sidebar.topic(id: message.subscriptionID)?.title ?? "Unknown topic"
+    }
+
+    private func accessibilityLabel(for row: MessageRow) -> String {
+        let message = row.message
+        var parts: [String] = []
+        if scope == .all { parts.append(topicTitle(for: message)) }
+        if let priority = PriorityBadge.spokenName(message.priority) { parts.append(priority) }
+        parts.append(message.time.formatted(date: .omitted, time: .shortened))
+        parts.append(row.headline)
+        if let preview = row.preview { parts.append(preview) }
+        parts.append(message.isRead ? "read" : "unread")
+        return parts.joined(separator: ", ")
+    }
+
+    // MARK: - Bottom bar
+
+    private var bottomBar: some View {
+        HStack(spacing: Spacing.small) {
+            Button {
+                isConfirmingMarkAll = true
+            } label: {
+                Image(systemName: "checkmark.circle")
+                    .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .disabled(model.scopeUnreadCount == 0)
+            .foregroundStyle(model.scopeUnreadCount == 0 ? Palette.tertiaryText : Palette.secondaryText)
+            .accessibilityLabel("Mark all as read")
+            .accessibilityIdentifier("messages.bar.markAllRead")
+
+            Spacer(minLength: 0)
+
+            // A segmented picker rather than Pondscroll's two icon buttons, so
+            // the control #5's tests address (`messages.filter`) stays.
+            Picker("Show", selection: Binding(
+                get: { model.readFilter },
+                set: { filter in
+                    model.setReadFilter(filter)
+                    Task { await model.load() }
+                }
+            )) {
+                Text("Unread").tag(ReadFilter.unread)
+                Text("All").tag(ReadFilter.all)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            .accessibilityIdentifier("messages.filter")
+
+            Spacer(minLength: 0)
+
+            Button {
+                toggleSearch()
+            } label: {
+                Image(systemName: "magnifyingglass")
+                    .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(isSearching ? Palette.accent : Palette.secondaryText)
+            .accessibilityLabel(isSearching ? "Hide search" : "Search")
+            .accessibilityIdentifier("messages.bar.search")
+
+            // Opens the text options #9 builds. Shown now so the bar has its
+            // final shape, and disabled so it doesn't open an empty popover.
+            Button {} label: {
+                Image(systemName: "textformat.size")
+                    .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .disabled(true)
+            .foregroundStyle(Palette.tertiaryText)
+            .accessibilityLabel("Text options")
+            .accessibilityIdentifier("messages.bar.typography")
+        }
+        .font(.title3)
+        .padding(.horizontal, Spacing.large)
+        .glassEffect(.regular, in: .capsule)
+        .padding(.horizontal, Spacing.large)
+        .padding(.bottom, Spacing.small)
+        // No identifier on this container: it would overwrite every child's
+        // (Pondscroll).
+    }
+
+    // MARK: - Empty states
+
+    /// Plain `Text`s, not `ContentUnavailableView`, which merges its children
+    /// into one element and drops identifiers (#5).
+    @ViewBuilder
+    private var emptyState: some View {
+        if let failure = model.failure {
+            emptyMessage("Couldn't read the store", detail: failure, systemImage: "exclamationmark.triangle")
+        } else if model.hasLoaded, model.groups.isEmpty {
+            if model.query.normalizedSearchText != nil {
+                emptyMessage("No results", detail: "Nothing here matches “\(model.searchText)”.", systemImage: "magnifyingglass")
+            } else if model.readFilter == .unread {
+                emptyMessage("No unread messages", detail: "Everything here has been read.", systemImage: "checkmark.circle")
+            } else {
+                emptyMessage("Nothing here yet", detail: "Messages appear as they're published.", systemImage: "tray")
+            }
+        }
+    }
+
+    private func emptyMessage(_ title: String, detail: String, systemImage: String) -> some View {
+        VStack(spacing: Spacing.small) {
+            Image(systemName: systemImage)
+                .font(.largeTitle)
+                .foregroundStyle(Palette.tertiaryText)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.headline)
+                .foregroundStyle(Palette.primaryText)
+            Text(detail)
+                .font(.subheadline)
+                .foregroundStyle(Palette.secondaryText)
+                .multilineTextAlignment(.center)
+        }
+        .padding(Spacing.section)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title). \(detail)")
+        .accessibilityIdentifier("messages.empty")
+    }
+
+    // MARK: - Actions
+
+    /// Pushes the message a launch restore left waiting, once.
+    private func restorePendingMessage() {
+        guard let pending = pendingMessageID else { return }
+        pendingMessageID = nil
+        path = [pending]
+    }
+
+    private func toggleSearch() {
+        isSearching.toggle()
+        if isSearching {
+            isSearchFocused = true
+        } else {
+            isSearchFocused = false
+            model.searchText = ""
+        }
+    }
+
+    /// Each read-state change reloads the sidebar too, so its counts follow
+    /// (#5).
+    private func toggleRead(_ message: MessageSnapshot) async {
+        await model.toggleRead(message)
+        await environment.sidebar.load()
+    }
+
+    private func markAllRead() async {
+        await model.markAllRead()
+        await environment.sidebar.load()
+    }
+
+    private func reload() async {
+        await model.load()
+        await environment.sidebar.load()
+    }
+}
+
+/// ntfy's priorities 1–5, drawn only when they aren't the default 3, the way
+/// ntfy's own apps do.
+struct PriorityBadge: View {
+
+    let priority: Int
+    let font: Font
+
+    static func spokenName(_ priority: Int) -> String? {
+        switch priority {
+        case 5: "urgent priority"
+        case 4: "high priority"
+        case 2: "low priority"
+        case 1: "minimum priority"
+        default: nil
+        }
     }
 
     var body: some View {
-        // Plain `Text`s rather than `ContentUnavailableView`, which merges its
-        // label and description into one element and drops the identifiers
-        // the UI tests look for. Labelled explicitly, because AppKit reports an
-        // empty label for a `Text` carrying only an identifier.
-        VStack(spacing: Spacing.small) {
-            Text(title)
-                .font(ListTypography.default.listTitle)
-                .foregroundStyle(Palette.primaryText)
-                .accessibilityLabel(title)
-                .accessibilityIdentifier("messages.title")
-            Text(subtitle)
-                .font(ListTypography.default.listSubtitle)
-                .foregroundStyle(Palette.secondaryText)
-                .accessibilityLabel(subtitle)
-                .accessibilityIdentifier("messages.subtitle")
+        if let symbol {
+            Image(systemName: symbol)
+                .font(font)
+                .foregroundStyle(color)
+                .accessibilityLabel(Self.spokenName(priority) ?? "")
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("messages.root")
-        .background(Palette.background)
-        .navigationTitle(title)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Picker("Show", selection: $readFilter) {
-                    Text("Unread").tag(ReadFilter.unread)
-                    Text("All").tag(ReadFilter.all)
-                }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("messages.filter")
-            }
+    }
+
+    private var symbol: String? {
+        switch priority {
+        case 5: "exclamationmark.2"
+        case 4: "exclamationmark"
+        case 2: "arrow.down"
+        case 1: "arrow.down.to.line"
+        default: nil
+        }
+    }
+
+    private var color: Color {
+        switch priority {
+        case 5: Palette.urgent
+        case 4: Palette.high
+        default: Palette.tertiaryText
         }
     }
 }

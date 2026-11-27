@@ -89,6 +89,12 @@ nonisolated enum Palette {
         dark: Color(red: 0.93, green: 0.35, blue: 0.25)
     )
 
+    /// ntfy priority 5 and 4 on a message (#7). The system's red and orange,
+    /// which already adapt to dark mode and Increase Contrast, so the badge
+    /// reads as a warning rather than as the accent.
+    static let urgent = Color.red
+    static let high = Color.orange
+
     /// Hairlines between date groups.
     static let separator = Color.adaptive(
         light: Color(red: 0.85, green: 0.85, blue: 0.87),

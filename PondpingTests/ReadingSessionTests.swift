@@ -86,4 +86,28 @@ struct ReadingSessionTests {
 
         #expect(session.load() == .empty)
     }
+
+    @Test("The open message round trips, and garbage restores nothing (#7)")
+    func openMessageRoundTrips() {
+        let (session, storage) = store()
+        let id = MessageID(subscriptionID: UUID(), ntfyID: "AbC123")
+        session.setOpenMessageID(id)
+        #expect(session.load().openMessageID == id)
+
+        session.setOpenMessageID(nil)
+        #expect(session.load().openMessageID == nil)
+
+        for garbage in ["", "not-a-uuid/abc", "\(UUID().uuidString)/", "\(UUID().uuidString)"] {
+            storage.setString(garbage, forKey: "ca.pickysysadmin.Pondping.session.openMessage")
+            #expect(session.load().openMessageID == nil, "\(garbage)")
+        }
+    }
+
+    @Test("Clearing forgets the open message too")
+    func clearForgetsOpenMessage() {
+        let (session, _) = store()
+        session.setOpenMessageID(MessageID(subscriptionID: UUID(), ntfyID: "m1"))
+        session.clear()
+        #expect(session.load().openMessageID == nil)
+    }
 }

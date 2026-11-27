@@ -1,0 +1,177 @@
+# Message list, detail and markdown (#7)
+
+These decisions were made on 2026-11-26 while replacing Pane 2's stand-in.
+
+## What's there
+
+| File | Contents |
+|------|----------|
+| `Features/Messages/MessageListModel.swift` | `MessageListModel` (load, filter, debounced search, sticky message, toggle read, mark all read), `MessageGroup` and `MessageGrouping`. Adapted from Pondscroll's `ArticleListModel` and `ArticleGroup` |
+| `Features/Messages/MessageListView.swift` | Pane 2: header, date groups, rows, swipe and context menu, the bottom bar, empty states. `PriorityBadge` |
+| `Features/Messages/MessageDetailView.swift` | The detail: header, body, click URL, action buttons, the attachment slot, Copy and Mark as Read/Unread. `Clipboard` |
+| `Features/Messages/MarkdownDocument.swift` | The markdown parse: `MarkdownBlock`, `MarkdownListItem`, `MarkdownDocument.blocks(from:)` and `plainText(_:)` |
+| `Features/Messages/MarkdownView.swift` | Draws the block tree |
+| `Features/Messages/MessageText.swift` | `EmojiTags`, `PlainText.linkified`, `MessageRow` (what a row shows, computed once per load), and `NtfyAction.httpRequest()` / `isShown` |
+| `Resources/EmojiAliases.json` | gemoji's `alias → emoji` table (1,855 entries, 41 KB) |
+
+`MessageQuery` gained `searchText`, `ReadingSession` gained `openMessageID`, and
+`SidebarModel` keeps a `topicsByID` map for the rows' topic names.
+
+## Markdown: Foundation's parser and a block tree, no dependency
+
+The issue asked for a dependency-free renderer first. It's enough, so there's no package.
+
+- `AttributedString(markdown:, interpretedSyntax: .full)` is CommonMark with GitHub's
+  tables and strikethrough. Each run carries a `presentationIntent`, which is the run's
+  path of blocks from innermost to outermost, each with a stable `identity`.
+- **Foundation puts no newline between blocks.** `## Summary\n\nAll done` parses to
+  the characters `SummaryAll done`. A single `Text` also ignores `presentationIntent`,
+  so it would run every heading, list item and code block together.
+- So `MarkdownDocument` walks the runs outermost-first and folds them into a tree by
+  identity: a run whose identity matches the last child at a level joins that child.
+  The result is a `MarkdownBlock` tree (heading, paragraph, code, quote, list,
+  rule, table). `MarkdownView` draws each block as its own SwiftUI view.
+- Inline styles stay as `AttributedString`, which `Text` already draws: emphasis,
+  strong, inline code, strikethrough and links. Links open through `openURL`.
+
+**Trade-offs:**
+
+- **Selection stops at a block's edge.** `.textSelection(.enabled)` works per `Text`,
+  and SwiftUI can't extend one selection across views. The toolbar's Copy button
+  copies the whole title and body for that reason.
+- **No syntax highlighting** in code blocks. The language hint is kept in the model for
+  later.
+- **Soft line breaks are spaces**, as CommonMark (and ntfy's web app) treat them.
+  A publisher who wants line breaks in markdown needs two spaces, a backslash, or a
+  blank line. Plain-text messages keep every newline.
+- **HTML in markdown is shown as text**, because Foundation doesn't interpret it.
+  That's the safe answer anyway.
+- Pondscroll renders articles in a web view. A web view for a two-line notification
+  would cost a process and a layout pass per message, and would mean sanitising
+  publisher HTML. The native path is cheaper and can't run script.
+
+**Images are never fetched.** A markdown image is a URL the publisher chose, and
+loading it tells that host when the message was read. The alt text stays as a link to
+the image (or the URL itself if there's no alt text), so the reader can open it
+deliberately. Message `icon` URLs aren't fetched either, as #5 decided.
+
+**When markdown is rendered:** only when the message is `text/markdown`
+(`Message.isMarkdown`). Everything else is plain text, with its URLs linked by
+`NSDataDetector`, so a publisher's literal `*` or `#` survives. The issue also
+mentioned a per-topic "always render markdown" setting. That needs a new
+`Subscription` column, which means a V2 schema with a migration stage, and a toggle in
+the topic menu, so it was **deferred**. It's noted on #9.
+
+## The list
+
+- **Copied from Pondscroll:** the header (title, count, inline search field), the
+  uppercase date groups (`TODAY`, `YESTERDAY`, `MONDAY, JULY 13, 2026`) with one
+  formatter per list, the shared row insets, the glass bottom bar, the
+  `List(selection:)` on macOS only, the load token, the debounced search, and the
+  sticky message.
+- **Rows:** the topic (Unread view only), the priority badge, the time, then the
+  headline (emoji tags in front of the title), a two-line body preview and the other
+  tags. A message with no title uses its body as the headline, as ntfy's apps do.
+  `MessageRow` works these out once per load, because a markdown preview means a
+  parse, and a list redraws often.
+- **Priority:** a badge only for priorities other than the default 3. ‼ (red) for 5,
+  ! (orange) for 4, and a down arrow for 2 and 1. `Palette.urgent` and `Palette.high`
+  are the system red and orange.
+- **Emoji tags:** gemoji's alias table, the one ntfy-ios ships as
+  `ntfy/Assets/emojis.json`, cut down to `alias → emoji`. It's matched case-insensitively.
+- **Search:** the bar's magnifying glass opens a field in the list header, as in
+  Pondscroll. The issue said `.searchable`. Pondscroll is the model for layout, and
+  `.searchable` would put a second search UI in the navigation bar on iOS and the
+  toolbar on the Mac. Matching ignores case and diacritics and covers the title and
+  body, within the selected scope. The store filters in memory after the scope and
+  read predicate (an optional `title` in a `#Predicate` is something SwiftData has
+  failed to translate at run time), and applies the limit after the search.
+- **Unread/All** is a segmented picker in the bar, not Pondscroll's two icon buttons,
+  so the control #5's tests use (`messages.filter`) stays. The filter moved from
+  `RootView`'s state into `MessageListModel`, which reads it from the session at init,
+  so the first load already uses it (Pondscroll's reason).
+- **Mark all read** asks first. Its cutoff is the newest message in the scope when the
+  list last loaded, never `.now` (#4). It also **clears the sticky message**: the
+  sticky row is a last chance to mark one message unread, and "mark everything read"
+  means the reader is done, so Unread should be empty.
+- **The font button** is in the bar, disabled, until #9 gives it something to open.
+- **Reloads:** sync's `didChangeStore` now reloads the list after the sidebar, so
+  messages that arrive, are deleted or are cleared show up in both panes. The list also
+  has `.refreshable { sync.refresh() }` and regroups on `scenePhase == .active` (for
+  a list left open past midnight).
+
+**Pane 2 loads once per view instance**, not once per model. Sync reloads the model in
+the background, so the model's `hasLoaded` could be true before Pane 2 appeared. The
+UI-test fixture seeds the store directly while sync starts alongside it, and an iPhone
+tapped Unread mid-seed and showed "27 unread" for 38. The view's own `hasLoadedHere`
+fixes that, and the seed now reloads the sidebar and the list when it finishes. A pop
+back from the detail keeps the view instance, so it still doesn't load twice.
+
+## The detail
+
+- The detail stack has a `path: [MessageID]`, owned by `RootView`. Pondscroll's
+  `restoringScope` token and `pendingMessageID` are back, as #5 said they would be.
+  `ReadingSession.openMessageID` is written from `path`, and a cold launch restores
+  the scope and then the open message. A message gone since then is forgotten.
+  **There's no restore without a stored scope**, because at the launch state a waiting
+  message would be pushed onto whichever topic the reader chose next.
+- **Opening marks read.** The list keeps the message as the sticky row.
+- **Deleted while open (#6):** the detail reloads whenever the list's `revision`
+  changes (every list load), and if the message is gone it pops itself.
+- **Click URL:** a bordered button showing the host.
+- **Actions:**
+  - `view` opens its URL.
+  - `copy` copies its value.
+  - `http` **asks first**, naming the method and host ("Sends a PUT request to
+    home.example."). It's sent with an ephemeral `URLSession`, with the publisher's
+    method (POST by default), headers and body, and **never the server's
+    credentials**. Only `http` and `https` URLs are sent. The result shows under the
+    buttons. This is the only new way the app sends anything off the device, and it
+    only happens when the reader taps and then confirms.
+  - `broadcast` (Android-only) and unknown kinds get no button.
+- **The attachment slot** shows the name and size, without fetching anything. #10
+  fills it.
+- Its fonts are new `ListTypography` roles (`detailTitle`, `detailBody`,
+  `detailCode`, `detailHeading(level:)`), so the detail follows the list's size until
+  #9 decides whether it gets its own setting, as Pondscroll's reader has.
+
+## Tests
+
+- `MarkdownDocumentTests` covers the acceptance criteria (headings, nested lists, code,
+  links), plus inline styles, autolinks in lists, images, quotes, rules, tables, the
+  preview text and degenerate input.
+- `MessageTextTests` covers the emoji table, tag splitting, rows, linkified plain text,
+  action requests and confirmation, copy text, and date groups.
+- `MessageListModelTests` covers the filter and its persistence, the sticky message,
+  search, toggle, the mark-all cutoff, sticky clearing, and the revision.
+  `MessageSearchStoreTests` checks that the limit applies after the search.
+- `ReadingSessionTests` round-trips the open message and rejects garbage.
+- `MessageFlowTests` (UI) opens a message (read on open, still listed when you come
+  back), toggles All and Unread, and marks all read through the confirmation. It's
+  green on iPhone and iPad.
+
+**UI-test changes.** `messages.root` is now a `List`, and UIKit doesn't report a
+collection view as hittable, so `UITest.showSidebar` and the relaunch test check
+`messages.title` instead. `UITest.goBack` closes the detail: it presses `BackButton` on
+iOS and types ⌘[ on the Mac. `UITest.waitForText` waits for a label or value.
+
+The macOS UI suite wasn't run this session, because it needs Eric at the machine to
+grant automation. `MessageFlowTests` uses `tapOrClick`, `filterSegment` and ⌘[ so it
+should run there unchanged. If it doesn't, the likely places are the confirmation
+dialog's button and the `List(selection:)` row click.
+
+## For later issues
+
+- **#8:** the sticky message and `ReadingSession.openMessageID` are in place. The
+  last-read marker can live in `MessageListModel` next to `stickyMessageID`, drawn as
+  a row or divider between groups. `markAllRead` already moves
+  `Subscription.lastReadMessageID`.
+- **#9:** the bar's font button (`messages.bar.typography`) is disabled. Enable it and
+  open the text options there, as Pondscroll's `typographyControls` do. Decide whether
+  the detail keeps following `ListTypography` (its `detail*` roles) or gets its own
+  setting. The deferred per-topic "always render markdown" switch fits here too, with
+  a V2 schema.
+- **#10:** `MessageDetailView.attachmentSection` is the slot. It shows the name and
+  size and fetches nothing.
+- **#17:** `MessageRow` parses markdown once per load. A 500-row list of long markdown
+  bodies is the place to measure first.

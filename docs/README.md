@@ -25,6 +25,7 @@ outline is eric/Pondping#1.
 | `03-app-shell.md` | App shell (#5): split view, sidebar sections, sort and hide-read, empty states, the reading session, Settings on each platform, UI-test helpers, and what #6, #7 and #9 inherit |
 | `04-gentle-test-runs.md` | `GENTLE=1` test runs: why there's no hard CPU cap on macOS, how the simulator watcher works, and the benchmark results |
 | `05-sync.md` | Servers, subscriptions and sync (#6): the sync engine, one stream per server, catch-up order, deletes, clears and updates, error classes, the add-server and subscribe flows, ATS, and what #7, #10, #12 and #13 inherit |
+| `06-messages.md` | Message list, detail and markdown (#7): the block-tree markdown renderer and its trade-offs, no image fetching, rows and emoji tags, search, sticky and mark-all, the detail path and restore, action buttons (http asks first), and what #8, #9, #10 and #17 inherit |
 
 ## Conventions
 

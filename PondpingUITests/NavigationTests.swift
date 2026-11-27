@@ -64,10 +64,14 @@ nonisolated final class NavigationTests: XCTestCase {
 
         let second = UITest.launch(extra: [UITest.keepSettings])
         XCTAssertTrue(UITest.waitForPane2(title: "Unread", in: second, timeout: 20))
-        // On a phone the restored selection is what pushes Pane 2, so the
-        // list being hittable there means the scope came back, not the default.
+        // On a phone the restored selection is what pushes Pane 2, so its
+        // title being hittable there means the scope came back, not the
+        // default. The title, not `messages.root`: since #7 that's a `List`,
+        // and a collection view isn't reported hittable straight after launch.
         if UITest.isCompact {
-            XCTAssertTrue(UITest.element("messages.root", in: second).isHittable)
+            let heading = UITest.element("messages.title", in: second)
+            let onScreen = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: heading)
+            XCTAssertEqual(XCTWaiter.wait(for: [onScreen], timeout: 10), .completed)
         }
         XCTAssertTrue(UITest.isChosen(UITest.filterSegment("All", in: second)), "the All filter should be restored")
 

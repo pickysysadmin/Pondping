@@ -78,6 +78,9 @@ final class AppEnvironment {
     let readingSession: ReadingSessionStore
     let sidebarPreferences: SidebarPreferences
     let sidebar: SidebarModel
+    /// Pane 2 (#7). Here rather than in the view, so sync can reload it with
+    /// the sidebar after every write.
+    let messageList: MessageListModel
     let credentials: any NtfyCredentialStoring
     let sync: SyncEngine
     let subscriptionManager: SubscriptionManager
@@ -127,10 +130,13 @@ final class AppEnvironment {
         let storage = UserDefaultsSettingsStore(
             defaults: defaults ?? Self.settingsDefaults(scratch: uiTesting || Self.isHostingTests)
         )
-        self.readingSession = ReadingSessionStore(storage: storage)
+        let readingSession = ReadingSessionStore(storage: storage)
+        self.readingSession = readingSession
         self.sidebarPreferences = SidebarPreferences(storage: storage)
         let sidebar = SidebarModel(subscriptions: store, messages: store)
         self.sidebar = sidebar
+        let messageList = MessageListModel(messages: store, session: readingSession)
+        self.messageList = messageList
 
         // A test run gets neither the Keychain nor the network. The Keychain
         // outlives installs and is shared by every launch on a simulator
@@ -146,7 +152,12 @@ final class AppEnvironment {
         }
         let makeAPI = offline ? OfflineNtfyAPI.factory : NtfyClient.factory
         self.credentials = credentials
-        let reload: @MainActor () async -> Void = { await sidebar.load() }
+        // The list reloads with the sidebar, so a message that arrives, is
+        // deleted or is cleared elsewhere shows up in both panes (#6, #7).
+        let reload: @MainActor () async -> Void = {
+            await sidebar.load()
+            await messageList.load()
+        }
         let sync = SyncEngine(
             subscriptions: store,
             messages: store,
@@ -185,5 +196,10 @@ final class AppEnvironment {
     func seedUITestFixtureIfRequested() async {
         guard isUITesting, UITestFixture.isRequested else { return }
         await UITestFixture.seed(into: store)
+        // The seed writes the store directly, not through sync, so nothing
+        // else reloads the panes after it. A sync that started alongside it
+        // can have drawn them half-seeded (#7).
+        await sidebar.load()
+        await messageList.load()
     }
 }

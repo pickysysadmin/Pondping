@@ -29,6 +29,9 @@ enum UITest {
         static let renamedTopic = "backups-7Qx2"
         static let renamedTitle = "Backups"
         static let renamedUnread = 18
+        /// The renamed topic's newest message, unread and markdown
+        /// (`UITestFixture.messageID(topicIndex: 0, index: 0)`).
+        static let newestRenamedMessage = "fx0m0"
     }
 
     // MARK: - Launch
@@ -78,7 +81,9 @@ enum UITest {
             NSPredicate(format: "identifier IN {'sidebar.root', 'messages.root'}")
         )
         _ = anyPane.firstMatch.waitForExistence(timeout: 20)
-        let pane2 = element("messages.root", in: app)
+        // The title, not `messages.root`: since #7 that's a `List`, and
+        // UIKit doesn't report a collection view as hittable.
+        let pane2 = element("messages.title", in: app)
         guard pane2.exists, pane2.isHittable else { return }
         app.navigationBars.buttons.element(boundBy: 0).tapOrClick()
         _ = element("sidebar.root", in: app).waitForExistence(timeout: 10)
@@ -126,6 +131,40 @@ enum UITest {
     @MainActor
     static func isChosen(_ segment: XCUIElement) -> Bool {
         segment.isSelected || (segment.value as? Int) == 1
+    }
+
+    /// Closes the message detail (#7). ⌘[ on the Mac. On iOS, the
+    /// navigation bar's back button, which UIKit identifies as `BackButton`
+    /// on both the phone's stack and the iPad's detail column.
+    @MainActor
+    static func goBack(in app: XCUIApplication) {
+        #if os(macOS)
+        app.typeKey("[", modifierFlags: .command)
+        #else
+        let back = app.navigationBars.buttons["BackButton"].firstMatch
+        if back.waitForExistence(timeout: 5) {
+            back.tapOrClick()
+        } else {
+            app.navigationBars.buttons.element(boundBy: 0).tapOrClick()
+        }
+        #endif
+        let gone = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"),
+            object: element("detail.root", in: app)
+        )
+        _ = XCTWaiter.wait(for: [gone], timeout: 10)
+    }
+
+    /// Waits for an element's text (`XCUIElement.text`) to become `expected`.
+    @MainActor
+    static func waitForText(_ expected: String, of element: XCUIElement, timeout: TimeInterval = 10) -> Bool {
+        let predicate = NSPredicate(format: "label == %@ OR value == %@", expected, expected)
+        let found = XCTNSPredicateExpectation(predicate: predicate, object: element)
+        guard XCTWaiter.wait(for: [found], timeout: timeout) == .completed else {
+            print("[Pondping UI test] wanted '\(expected)', saw '\(element.text)'")
+            return false
+        }
+        return true
     }
 
     /// Opens Settings: the gear on iOS and iPadOS, ⌘, on the Mac.

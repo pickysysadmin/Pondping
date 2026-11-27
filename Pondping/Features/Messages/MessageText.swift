@@ -1,0 +1,153 @@
+//
+//  MessageText.swift
+//  Pondping
+//
+
+import Foundation
+
+/// ntfy's tag convention (#7): a tag that's an emoji shortcode is drawn as the
+/// emoji in front of the title, and every other tag is shown as a word.
+///
+/// The table is gemoji's alias list, the same one ntfy's web app and ntfy-ios
+/// (`ntfy/Assets/emojis.json`) use, so `warning` becomes ⚠️ everywhere. It's
+/// bundled as `EmojiAliases.json`, cut down to `alias → emoji`. See
+/// ACKNOWLEDGEMENTS.md.
+nonisolated enum EmojiTags {
+
+    struct Split: Equatable, Sendable {
+        /// In the order the tags arrived, joined with no separator.
+        var emoji: String
+        var words: [String]
+    }
+
+    /// Loaded once, on first use. About 1,900 entries and 41 KB.
+    static let table: [String: String] = {
+        guard let url = Bundle.main.url(forResource: "EmojiAliases", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let table = try? JSONDecoder().decode([String: String].self, from: data)
+        else { return [:] }
+        return table
+    }()
+
+    static func split(_ tags: [String], table: [String: String] = EmojiTags.table) -> Split {
+        var split = Split(emoji: "", words: [])
+        for tag in tags {
+            if let emoji = table[tag.lowercased()] {
+                split.emoji += emoji
+            } else if !tag.isEmpty {
+                split.words.append(tag)
+            }
+        }
+        return split
+    }
+}
+
+/// Plain-text bodies (not `text/markdown`, #7) with their URLs made tappable.
+///
+/// Every ntfy client links bare URLs in plain text, and a monitoring message's
+/// whole point is often the link in it. Done with `NSDataDetector` rather than
+/// by parsing as markdown, which would eat `*`, `_` and `#` the publisher
+/// meant literally.
+nonisolated enum PlainText {
+
+    private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+
+    static func linkified(_ text: String) -> AttributedString {
+        var attributed = AttributedString(text)
+        guard let detector else { return attributed }
+        let whole = NSRange(text.startIndex..., in: text)
+        for match in detector.matches(in: text, range: whole) {
+            guard let url = match.url,
+                  let range = Range(match.range, in: text),
+                  let lower = AttributedString.Index(range.lowerBound, within: attributed),
+                  let upper = AttributedString.Index(range.upperBound, within: attributed)
+            else { continue }
+            attributed[lower..<upper].link = url
+        }
+        return attributed
+    }
+}
+
+/// What a row shows, worked out once per load rather than on every draw
+/// (#7). A markdown preview means a parse, and a list redraws often.
+nonisolated struct MessageRow: Identifiable, Hashable, Sendable {
+    let message: MessageSnapshot
+    /// The title with its emoji in front, or the first line of the body when
+    /// the message has no title (ntfy's own fallback).
+    let headline: String
+    /// The body as one line of plain text, or nil when the headline already
+    /// is the body.
+    let preview: String?
+    let tagWords: [String]
+
+    var id: MessageID { message.id }
+    var time: Date { message.time }
+
+    init(_ message: MessageSnapshot, table: [String: String] = EmojiTags.table) {
+        self.message = message
+        let tags = EmojiTags.split(message.tags, table: table)
+        tagWords = tags.words
+
+        let body = message.isMarkdown
+            ? MarkdownDocument.plainText(MarkdownDocument.blocks(from: message.body))
+            : message.body
+        let flattened = body
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+
+        let title = message.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let base: String
+        if title.isEmpty {
+            base = flattened.isEmpty ? "Untitled" : flattened
+            preview = nil
+        } else {
+            base = title
+            preview = flattened.isEmpty ? nil : flattened
+        }
+        headline = tags.emoji.isEmpty ? base : "\(tags.emoji) \(base)"
+    }
+}
+
+// MARK: - Actions
+
+nonisolated extension NtfyAction {
+
+    /// The buttons Pondping shows. `broadcast` is an Android intent, and an
+    /// unknown kind is from a newer server, so neither gets a button.
+    var isShown: Bool {
+        switch kind {
+        case .view, .copy: true
+        case .http: url.flatMap(URL.init(string:))?.isWebURL == true
+        case .broadcast, .unknown: false
+        }
+    }
+
+    /// The request an `http` action sends, built the way ntfy documents it:
+    /// **POST** unless a method is given, the publisher's headers and body as
+    /// is, and nothing of Pondping's own. In particular the server's
+    /// credentials are never attached. The action's URL can be any host.
+    func httpRequest() -> URLRequest? {
+        guard kind == .http, let string = url, let url = URL(string: string), url.isWebURL else { return nil }
+        var request = URLRequest(url: url)
+        let method = method?.trimmingCharacters(in: .whitespaces).uppercased() ?? ""
+        request.httpMethod = method.isEmpty ? "POST" : method
+        for (field, value) in headers {
+            request.setValue(value, forHTTPHeaderField: field)
+        }
+        if let body, !body.isEmpty {
+            request.httpBody = Data(body.utf8)
+        }
+        return request
+    }
+}
+
+nonisolated extension URL {
+    /// `http` or `https`. A `view` action can open other schemes through the
+    /// system, but an `http` action is sent by Pondping itself.
+    var isWebURL: Bool {
+        guard let scheme = scheme?.lowercased() else { return false }
+        return scheme == "http" || scheme == "https"
+    }
+}

@@ -28,8 +28,23 @@ struct RootView: View {
     /// Pane 1 is the root of the collapsed stack. Belt and braces alongside
     /// the nil launch selection, which alone wasn't enough in Pondscroll.
     @State private var compactColumn = NavigationSplitViewColumn.sidebar
-    @State private var readFilter = ReadFilter.unread
     @State private var sheet: RootSheet?
+    /// The detail column's stack: at most the open message (#7). Owned here
+    /// so a scope change can pop it, and watched by Pane 2 for its sticky
+    /// message.
+    @State private var path: [MessageID] = []
+    /// The scope a restore is assigning, consumed by the `onChange` it
+    /// triggers (Pondscroll). That `onChange` empties `path`, which would
+    /// undo the restore's own push. `onChange` runs on the next update, not at
+    /// the assignment, so a token the handler consumes is right whenever it
+    /// runs, where a flag cleared on return might be cleared too early.
+    @State private var restoringScope: MessageScope?
+    /// The message a restore wants open, handed to Pane 2 to push. Assigning
+    /// `path` at launch is unreliable: the `MessageID` destination is declared
+    /// inside `MessageListView`, which a collapsed split view doesn't build
+    /// until the selection points at it, and a path element with no
+    /// destination is dropped silently (Pondscroll).
+    @State private var pendingMessageID: MessageID?
 
     var body: some View {
         NavigationSplitView(
@@ -46,22 +61,33 @@ struct RootView: View {
                 max: Metrics.sidebarMaxWidth
             )
         } detail: {
-            // The stack is here now so #7's message detail can push onto it.
-            // When #7 adds a path, it also needs Pondscroll's `restoringScope`
-            // token: a scope change pops the path, and the restore's own
-            // assignment must not pop what the restore just pushed.
-            NavigationStack {
-                MessageListView(scope: selection ?? .all, readFilter: $readFilter)
+            NavigationStack(path: $path) {
+                MessageListView(
+                    scope: selection ?? .all,
+                    path: $path,
+                    pendingMessageID: $pendingMessageID
+                )
             }
         }
         .navigationSplitViewStyle(.balanced)
         // Written as they change, because a cold launch is the only time
         // they're read back (see `ReadingSession`).
         .onChange(of: selection) { _, selection in
+            // A restore's own assignment: let it through without popping.
+            if let restoringScope, restoringScope == selection {
+                self.restoringScope = nil
+                return
+            }
+            // Otherwise the detail would go on showing a message from the
+            // old scope.
+            path.removeAll()
             environment.readingSession.setScope(selection)
         }
-        .onChange(of: readFilter) { _, readFilter in
-            environment.readingSession.setReadFilter(readFilter)
+        // Written from `path` so every route in and out counts: a row tap,
+        // swipe-back, a restore, a scope change, and a sync deleting the
+        // open message.
+        .onChange(of: path) { _, path in
+            environment.readingSession.setOpenMessageID(path.last)
         }
         .sheet(item: $sheet) { sheet in
             switch sheet {
@@ -97,28 +123,38 @@ struct RootView: View {
             await environment.sidebar.load()
             // After the load, because a restored topic has to be checked
             // against what's in the store.
-            restoreSession()
+            await restoreSession()
             if scenePhase == .active {
                 await environment.sync.startLive()
             }
         }
     }
 
-    /// Puts back the scope and filter the app was last showing.
+    /// Puts back the scope and the open message the app was last showing.
+    /// Pane 2's filter is restored by `MessageListModel` itself.
     ///
     /// A subscription deleted since (#6) is forgotten rather than restored,
     /// because selecting it would point Pane 2 at a topic that isn't there.
-    private func restoreSession() {
+    /// A message deleted or pruned since is forgotten for the same reason.
+    private func restoreSession() async {
         let session = environment.readingSession.load()
-        if let filter = session.readFilter {
-            readFilter = filter
-        }
+        // No scope means the launch state, where a phone shows Pane 1 with
+        // nothing pushed. A message left waiting there would be pushed onto
+        // whichever topic the reader picks next, so it isn't restored.
         guard let scope = session.scope else { return }
-        if environment.sidebar.contains(scope) {
-            selection = scope
-        } else {
+        guard environment.sidebar.contains(scope) else {
             environment.readingSession.setScope(nil)
+            environment.readingSession.setOpenMessageID(nil)
+            return
         }
+        restoringScope = scope
+        selection = scope
+        guard let id = session.openMessageID else { return }
+        guard (try? await environment.store.message(id: id)) != nil else {
+            environment.readingSession.setOpenMessageID(nil)
+            return
+        }
+        pendingMessageID = id
     }
 }
 

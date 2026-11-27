@@ -1,0 +1,61 @@
+//
+//  MessageFlowTests.swift
+//  PondpingUITests
+//
+
+import XCTest
+
+/// Pane 2 on the seeded fixture (#7): open a message, mark all read, and
+/// toggle the unread filter.
+nonisolated final class MessageFlowTests: XCTestCase {
+
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    /// #7's acceptance test.
+    @MainActor
+    func testOpenAMessageThenMarkAllReadAndToggleTheFilter() {
+        let app = UITest.launch()
+        let topic = UITest.Fixture.renamedTopic
+        XCTAssertTrue(UITest.select("sidebar.topic.\(topic)", expectingTitle: UITest.Fixture.renamedTitle, in: app))
+        let subtitle = UITest.element("messages.subtitle", in: app)
+        XCTAssertEqual(subtitle.text, "\(UITest.Fixture.renamedUnread) unread")
+
+        // Open the newest message, a markdown one, and check it renders.
+        let newest = UITest.element("messages.row.\(UITest.Fixture.newestRenamedMessage)", in: app)
+        XCTAssertTrue(newest.waitForExistence(timeout: 10))
+        newest.tapOrClick()
+        XCTAssertTrue(UITest.element("detail.root", in: app).waitForExistence(timeout: 10), "the detail should open")
+        XCTAssertTrue(UITest.element("detail.body", in: app).waitForExistence(timeout: 5))
+
+        // Opening marked it read, and on the way back it's still listed
+        // under Unread as the sticky message.
+        UITest.goBack(in: app)
+        XCTAssertTrue(UITest.waitForText("\(UITest.Fixture.renamedUnread - 1) unread", of: subtitle))
+        XCTAssertTrue(newest.waitForExistence(timeout: 5), "the message just read stays visible")
+
+        // All, then back to Unread.
+        let all = UITest.filterSegment("All", in: app)
+        all.tapOrClick()
+        XCTAssertTrue(UITest.isChosen(all))
+        UITest.filterSegment("Unread", in: app).tapOrClick()
+        XCTAssertTrue(UITest.isChosen(UITest.filterSegment("Unread", in: app)))
+
+        // Mark all read, through the confirmation.
+        UITest.element("messages.bar.markAllRead", in: app).tapOrClick()
+        let confirm = app.buttons.matching(
+            NSPredicate(format: "label BEGINSWITH 'Mark ' AND label ENDSWITH 'as Read'")
+        ).firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "mark all read should ask first")
+        confirm.tapOrClick()
+        XCTAssertTrue(UITest.waitForText("0 unread", of: subtitle))
+        XCTAssertTrue(UITest.element("messages.empty", in: app).waitForExistence(timeout: 5),
+                      "Unread is empty once everything is read")
+
+        // All still has every message.
+        all.tapOrClick()
+        XCTAssertTrue(UITest.element("messages.row.\(UITest.Fixture.newestRenamedMessage)", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(UITest.element("messages.empty", in: app).exists)
+    }
+}

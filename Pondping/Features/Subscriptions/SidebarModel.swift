@@ -107,6 +107,10 @@ final class SidebarModel {
             let counts = try await messages.unreadCounts()
 
             sections = Self.build(servers: servers, subscriptions: subscriptionSnapshots, counts: counts)
+            topicsByID = Dictionary(
+                sections.flatMap(\.topics).map { ($0.id, $0) },
+                uniquingKeysWith: { first, _ in first }
+            )
             totalUnread = counts.total
             serverCount = servers.count
             subscriptionCount = subscriptionSnapshots.count
@@ -117,13 +121,15 @@ final class SidebarModel {
         hasLoaded = true
     }
 
-    /// The row for a subscription, for Pane 2's title.
+    /// The row for a subscription, for Pane 2's title and each message row's
+    /// topic in the Unread view (#7).
     func topic(id: UUID) -> TopicRow? {
-        for section in sections {
-            if let row = section.topics.first(where: { $0.id == id }) { return row }
-        }
-        return nil
+        topicsByID[id]
     }
+
+    /// Built in `load()` alongside `sections`, because Pane 2 looks a topic up
+    /// for every row it draws.
+    private(set) var topicsByID: [UUID: TopicRow] = [:]
 
     /// Whether a restored scope still names something. A subscription can be
     /// deleted between launches (#6), and restoring onto it would select a

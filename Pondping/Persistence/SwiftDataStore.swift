@@ -224,10 +224,23 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
             },
             sortBy: [SortDescriptor(\.time, order: .reverse)]
         )
-        if let limit = query.limit {
-            descriptor.fetchLimit = limit
+        guard let search = query.normalizedSearchText else {
+            if let limit = query.limit {
+                descriptor.fetchLimit = limit
+            }
+            return try modelContext.fetch(descriptor).map(\.snapshot)
         }
-        return try modelContext.fetch(descriptor).map(\.snapshot)
+        // In memory, after the fetch (#7). `title` is optional, and
+        // `localizedStandardContains` through an optional in a `#Predicate`
+        // is the kind of expression SwiftData has failed to translate at run
+        // time rather than at compile time. A topic's stored messages are
+        // bounded by retention (#11), and Pondscroll searches the same way.
+        let matches = try modelContext.fetch(descriptor).lazy.filter { message in
+            message.body.localizedStandardContains(search)
+                || (message.title?.localizedStandardContains(search) ?? false)
+        }
+        let limited = query.limit.map { Array(matches.prefix($0)) } ?? Array(matches)
+        return limited.map(\.snapshot)
     }
 
     func message(id: MessageID) throws -> MessageSnapshot? {

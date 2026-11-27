@@ -122,4 +122,30 @@ nonisolated struct ListTypography: Equatable, Sendable {
     var messageTime: Font { metadataFont() }
     /// The message title in the list.
     var messageTitle: Font { font(3) }
+    /// The body's first lines beneath a row's title (#7).
+    var messagePreview: Font { font(-2) }
+    /// Text tags and the priority label on a row (#7).
+    var messageTag: Font { metadataFont(.medium) }
+
+    // MARK: Message detail (#7)
+    //
+    // The detail follows the list's size and family until #9 decides whether
+    // it gets a setting of its own, as Pondscroll's reader does.
+
+    /// The message's title at the top of the detail.
+    var detailTitle: Font { font(7, .bold) }
+    /// Body paragraphs, list items and table cells.
+    var detailBody: Font { font(0) }
+    /// Code blocks: monospaced, a step down so a wide line wraps less.
+    var detailCode: Font {
+        .system(size: (fontSize - 2) * dynamicTypeScale, design: .monospaced)
+    }
+
+    /// Markdown headings: `#` is the size of the detail's title less one step,
+    /// and each level after it a step smaller, down to body size and bold.
+    func detailHeading(level: Int) -> Font {
+        let offsets: [Double] = [6, 4, 2, 1, 0, 0]
+        let index = min(max(level, 1), offsets.count) - 1
+        return font(offsets[index], level <= 2 ? .bold : .semibold)
+    }
 }

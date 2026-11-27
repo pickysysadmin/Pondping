@@ -108,8 +108,19 @@ nonisolated enum MessageScope: Sendable, Hashable {
 nonisolated struct MessageQuery: Sendable, Hashable {
     var scope: MessageScope = .all
     var unreadOnly: Bool = false
-    /// Newest first, as the list shows them.
+    /// Matched against the title and body, ignoring case and diacritics
+    /// (ntfy-ios PR 60, #7). Blank means no search.
+    var searchText: String?
+    /// Newest first, as the list shows them. Applied after the search, so a
+    /// match that sorts late isn't cut before the search sees it.
     var limit: Int?
+
+    /// The search with its whitespace trimmed, or nil when there's nothing to
+    /// search for.
+    var normalizedSearchText: String? {
+        let trimmed = searchText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? nil : trimmed
+    }
 }
 
 nonisolated struct UnreadCounts: Sendable, Equatable {

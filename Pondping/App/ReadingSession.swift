@@ -17,14 +17,17 @@ import Foundation
 /// has no sync anyway (#20). It goes through `SettingsStoring` so a test can
 /// hold it in memory and a UI-test run gets its own scratch suite.
 ///
-/// Pondscroll also stores the open article. Pondping's message detail arrives
-/// in #7, which adds that field here if it pushes a detail view.
+/// The open message joined in #7, as Pondscroll stores its open article.
+/// The sticky message isn't stored: restoring the open message pushes it again,
+/// and opening it is what makes it sticky.
 nonisolated struct ReadingSession: Sendable, Equatable {
     /// Pane 1's selection. Nil means the launch state, where no row is
     /// selected and the detail column falls back to Unread.
     var scope: MessageScope?
     /// Pane 2's Unread/All filter.
     var readFilter: ReadFilter?
+    /// The message the detail view had open (#7).
+    var openMessageID: MessageID?
 
     static let empty = ReadingSession()
 }
@@ -45,6 +48,7 @@ nonisolated struct ReadingSessionStore: Sendable {
     private enum Key {
         static let scope = "ca.pickysysadmin.Pondping.session.scope"
         static let readFilter = "ca.pickysysadmin.Pondping.session.readFilter"
+        static let openMessage = "ca.pickysysadmin.Pondping.session.openMessage"
     }
 
     private let storage: any SettingsStoring
@@ -56,7 +60,8 @@ nonisolated struct ReadingSessionStore: Sendable {
     func load() -> ReadingSession {
         ReadingSession(
             scope: storage.string(forKey: Key.scope).flatMap(Self.scope(from:)),
-            readFilter: storage.string(forKey: Key.readFilter).flatMap(ReadFilter.init(rawValue:))
+            readFilter: storage.string(forKey: Key.readFilter).flatMap(ReadFilter.init(rawValue:)),
+            openMessageID: storage.string(forKey: Key.openMessage).flatMap(Self.messageID(from:))
         )
     }
 
@@ -68,10 +73,15 @@ nonisolated struct ReadingSessionStore: Sendable {
         storage.setString(filter.rawValue, forKey: Key.readFilter)
     }
 
+    func setOpenMessageID(_ id: MessageID?) {
+        storage.setString(id.map(Self.string(from:)), forKey: Key.openMessage)
+    }
+
     /// For when what the session names stops existing, such as a deleted
     /// subscription (#6).
     func clear() {
         setScope(nil)
+        setOpenMessageID(nil)
         storage.setString(nil, forKey: Key.readFilter)
     }
 
@@ -97,5 +107,18 @@ nonisolated struct ReadingSessionStore: Sendable {
               let id = UUID(uuidString: String(string.dropFirst(prefix.count)))
         else { return nil }
         return .subscription(id)
+    }
+
+    /// `<subscription uuid>/<ntfy id>`. A slash can't appear in either half:
+    /// a UUID string has none, and ntfy ids are `[A-Za-z0-9]`.
+    static func string(from id: MessageID) -> String {
+        "\(id.subscriptionID.uuidString)/\(id.ntfyID)"
+    }
+
+    static func messageID(from string: String) -> MessageID? {
+        let parts = string.split(separator: "/", maxSplits: 1)
+        guard parts.count == 2, let subscription = UUID(uuidString: String(parts[0])), !parts[1].isEmpty
+        else { return nil }
+        return MessageID(subscriptionID: subscription, ntfyID: String(parts[1]))
     }
 }
