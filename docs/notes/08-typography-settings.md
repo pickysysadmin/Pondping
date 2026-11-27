@@ -84,6 +84,14 @@ is a copy.
   - Mark Read When Opened off, which leaves the unread count alone
 - `UITestSupport` gained Pondscroll's `scrollTo`, `openTypography` and
   `dismissPopover`, plus `flip` and `isOn` for form toggles.
+- **Mac UI tests: launches can come up with no window.** The first Mac run failed 13 of
+  14 tests at `sidebar.root`, with only the menu bar in the hierarchy: the app had been
+  quit with its window closed, and macOS restored that on every launch. `UITest.launch`
+  now passes `-ApplePersistenceIgnoreState YES` and, if no window appears within 10
+  seconds, presses ⌘N, both as in Pondscroll's `StoreScreenshotTests`. Even with the
+  flag, about half of launches needed ⌘N, and #8's code did too, so it isn't something
+  #9 caused. After the change: 14 passed, with 3 skipped (the two live-server tests and
+  the iPad-only scroll-marker test).
 
 ## For later issues
 
@@ -92,6 +100,7 @@ is a copy.
   Retention goes on `AppSettings`.
 - **#12, #13:** `SettingsView.notificationsSection` is the slot.
 - **#16:** check that the detail's "AA" toolbar button and the popovers look right in the
-  Mac's unified toolbar. The Mac UI tests for `SettingsTests` haven't run yet.
+  Mac's unified toolbar. Also check by hand whether a normal launch (not under
+  XCUITest) ever opens with no window. If it does, the app needs to open one itself.
 - **#17:** VoiceOver reads the size as "Text size 17". Check the steppers with the rotor.
   Check the largest accessibility sizes times a 28-point setting.

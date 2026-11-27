@@ -49,7 +49,23 @@ enum UITest {
     static func launch(_ arguments: [String] = seeded, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments += arguments + extra
+        #if os(macOS)
+        // Window restoration is per app, not per launch: once Pondping quits
+        // with its window closed, every later launch comes back with no window,
+        // and the whole suite fails at "sidebar.root" (#9's Mac run). Each test
+        // starts from the scene's default window instead.
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
+        #endif
         app.launch()
+        #if os(macOS)
+        // And when a window still doesn't come up (a third of #9's second Mac
+        // run did, with the flag), ask for one, as Pondscroll does. ⌘N is the
+        // `WindowGroup`'s own New Window command.
+        if !app.windows.firstMatch.waitForExistence(timeout: 10) {
+            app.typeKey("n", modifierFlags: .command)
+            XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10), "Pondping opened no window")
+        }
+        #endif
         return app
     }
 
