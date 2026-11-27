@@ -7,11 +7,10 @@ import Foundation
 import Observation
 import SwiftData
 
-/// Owns the `ModelContainer` and the one `SwiftDataStore` over it (#4).
+/// Owns the `ModelContainer`, the one `SwiftDataStore` over it (#4), and the
+/// view models and settings that hang off it (#5).
 ///
-/// Pondscroll's `AppEnvironment` is the model. This one starts with only the
-/// persistence half. #5 and #6 add the view models and sync that hang off the
-/// store.
+/// Pondscroll's `AppEnvironment` is the model. #6 adds sync.
 @MainActor
 @Observable
 final class AppEnvironment {
@@ -19,6 +18,13 @@ final class AppEnvironment {
     /// Passed by the UI test runner. Swaps in an in-memory container so a run
     /// can't touch the store on the device, or the extension's view of it.
     static let uiTestingArgument = "-PondpingUITesting"
+
+    /// Where a UI-test run (and the unit-test host) keeps its settings and
+    /// reading session, instead of `.standard`. Wiped at launch, so every run
+    /// starts at the defaults, unless `keepUITestingSettingsArgument` is passed
+    /// for the second launch of a restore test.
+    static let uiTestingDefaultsSuite = "ca.pickysysadmin.Pondping.uitests"
+    static let keepUITestingSettingsArgument = "-PondpingUITestKeepSettings"
 
     /// True when this process is the unit-test host rather than the app. The
     /// unit tests run inside the app, so `@main` builds an environment first.
@@ -31,6 +37,9 @@ final class AppEnvironment {
     let container: ModelContainer
     let store: SwiftDataStore
     let isUITesting: Bool
+    let readingSession: ReadingSessionStore
+    let sidebarPreferences: SidebarPreferences
+    let sidebar: SidebarModel
 
     /// Set when the App Group store couldn't be opened and an in-memory one was
     /// substituted. Surfaced rather than swallowed: running on a store that
@@ -38,7 +47,7 @@ final class AppEnvironment {
     /// it.
     let startupFailure: String?
 
-    init(location: PondpingSchema.Location? = nil) {
+    init(location: PondpingSchema.Location? = nil, defaults: UserDefaults? = nil) {
         let uiTesting = ProcessInfo.processInfo.arguments.contains(Self.uiTestingArgument)
         self.isUITesting = uiTesting
 
@@ -57,7 +66,28 @@ final class AppEnvironment {
         }
         self.container = built
         self.startupFailure = failure
-        self.store = SwiftDataStore(modelContainer: built)
+        let store = SwiftDataStore(modelContainer: built)
+        self.store = store
+
+        let storage = UserDefaultsSettingsStore(
+            defaults: defaults ?? Self.settingsDefaults(scratch: uiTesting || Self.isHostingTests)
+        )
+        self.readingSession = ReadingSessionStore(storage: storage)
+        self.sidebarPreferences = SidebarPreferences(storage: storage)
+        self.sidebar = SidebarModel(subscriptions: store, messages: store)
+    }
+
+    /// `.standard` for the app. A test run gets the scratch suite, emptied
+    /// first, so it can neither read the developer's own sort and selection
+    /// nor leave its own behind.
+    private static func settingsDefaults(scratch: Bool) -> UserDefaults {
+        guard scratch, let suite = UserDefaults(suiteName: uiTestingDefaultsSuite) else {
+            return .standard
+        }
+        if !ProcessInfo.processInfo.arguments.contains(keepUITestingSettingsArgument) {
+            suite.removePersistentDomain(forName: uiTestingDefaultsSuite)
+        }
+        return suite
     }
 
     /// Seeds the UI-test corpus when the runner asked for it.

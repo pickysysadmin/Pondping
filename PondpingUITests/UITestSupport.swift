@@ -1,0 +1,164 @@
+//
+//  UITestSupport.swift
+//  PondpingUITests
+//
+
+import XCTest
+#if canImport(UIKit)
+import UIKit
+#endif
+
+/// Shared launch and query helpers for the UI-test target (#5). Adapted from
+/// Pondscroll's `UITestSupport`.
+///
+/// Every test launches with `-PondpingUITesting` (an in-memory store and a
+/// wiped scratch defaults suite), and the ones that need content add
+/// `-PondpingUITestFixture`. No test here touches the network.
+enum UITest {
+
+    static let base = ["-PondpingUITesting"]
+    static let seeded = base + ["-PondpingUITestFixture"]
+    /// The second launch of a restore test: keeps what the first one wrote.
+    static let keepSettings = "-PondpingUITestKeepSettings"
+
+    /// The corpus's shape, mirrored from `UITestFixture` in the app, which
+    /// `UITestFixtureTests` pins.
+    enum Fixture {
+        static let unreadCount = 38
+        /// Renamed from `backups-7Qx2`, with 18 unread.
+        static let renamedTopic = "backups-7Qx2"
+        static let renamedTitle = "Backups"
+        static let renamedUnread = 18
+    }
+
+    // MARK: - Launch
+
+    @MainActor
+    static func launch(_ arguments: [String] = seeded, extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments += arguments + extra
+        app.launch()
+        return app
+    }
+
+    /// iPhone collapses the split into a stack, so only one column is on
+    /// screen at a time. iPad and Mac show both.
+    @MainActor
+    static var isCompact: Bool {
+        #if canImport(UIKit)
+        UIDevice.current.userInterfaceIdiom == .phone
+        #else
+        false
+        #endif
+    }
+
+    // MARK: - Queries
+
+    /// `descendants(matching: .any)`, always. A plain `app.buttons[…]` misses a
+    /// control whose element type differs between UIKit and AppKit.
+    @MainActor
+    static func element(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)[identifier].firstMatch
+    }
+
+    // MARK: - Navigation
+
+    /// Brings Pane 1 back on a phone, where Pane 2 covers it. A no-op on iPad
+    /// and Mac, which show both.
+    ///
+    /// **It goes back only when Pane 2 is on screen**, not whenever the
+    /// sidebar looks unhittable. Right after launch the sidebar isn't hittable
+    /// yet, and the first navigation-bar button on Pane 1 is the Settings gear,
+    /// so "go back if the sidebar isn't hittable" opened Settings and sent the
+    /// next tap into the sheet.
+    @MainActor
+    static func showSidebar(in app: XCUIApplication) {
+        guard isCompact else { return }
+        let anyPane = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier IN {'sidebar.root', 'messages.root'}")
+        )
+        _ = anyPane.firstMatch.waitForExistence(timeout: 20)
+        let pane2 = element("messages.root", in: app)
+        guard pane2.exists, pane2.isHittable else { return }
+        app.navigationBars.buttons.element(boundBy: 0).tapOrClick()
+        _ = element("sidebar.root", in: app).waitForExistence(timeout: 10)
+    }
+
+    /// Selects a sidebar row and waits for Pane 2 to show it.
+    @discardableResult
+    @MainActor
+    static func select(_ rowIdentifier: String, expectingTitle title: String, in app: XCUIApplication) -> Bool {
+        showSidebar(in: app)
+        let row = element(rowIdentifier, in: app)
+        guard row.waitForExistence(timeout: 20) else { return false }
+        row.tapOrClick()
+        return waitForPane2(title: title, in: app)
+    }
+
+    @MainActor
+    static func waitForPane2(title: String, in app: XCUIApplication, timeout: TimeInterval = 10) -> Bool {
+        let heading = element("messages.title", in: app)
+        let predicate = NSPredicate(format: "label == %@", title)
+        let found = XCTNSPredicateExpectation(predicate: predicate, object: heading)
+        guard XCTWaiter.wait(for: [found], timeout: timeout) == .completed else {
+            // The tree, so a failure says what *was* on screen.
+            print("[Pondping UI test] Pane 2 never showed '\(title)':\n\(app.debugDescription)")
+            return false
+        }
+        return true
+    }
+
+    /// Opens Settings: the gear on iOS and iPadOS, ⌘, on the Mac.
+    @discardableResult
+    @MainActor
+    static func openSettings(in app: XCUIApplication) -> Bool {
+        #if os(macOS)
+        app.typeKey(",", modifierFlags: .command)
+        #else
+        showSidebar(in: app)
+        // `.firstMatch`: a toolbar button's identifier matches both the button
+        // and its image.
+        let gear = app.buttons["sidebar.settings"].firstMatch
+        guard gear.waitForExistence(timeout: 10) else { return false }
+        gear.tapOrClick()
+        #endif
+        return element("settings.root", in: app).waitForExistence(timeout: 10)
+    }
+
+    /// Closes Settings. macOS uses the window's close button rather than ⌘W,
+    /// which closes whichever window is key and once closed the main window
+    /// in Pondscroll.
+    @discardableResult
+    @MainActor
+    static func closeSettings(in app: XCUIApplication) -> Bool {
+        #if os(macOS)
+        let window = app.windows["Settings"]
+        if window.exists {
+            window.buttons[XCUIIdentifierCloseWindow].click()
+        }
+        #else
+        let done = app.buttons["settings.done"].firstMatch
+        if done.exists { done.tapOrClick() }
+        #endif
+        let gone = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"),
+            object: element("settings.root", in: app)
+        )
+        return XCTWaiter.wait(for: [gone], timeout: 10) == .completed
+    }
+}
+
+extension XCUIElement {
+    /// The one way this target presses a control: a click on macOS and a tap
+    /// everywhere else. Since macOS 27, `tap()` on the Mac is a touch event
+    /// the app's controls ignore, so the press is silently lost (Pondscroll
+    /// #83).
+    @MainActor
+    func tapOrClick() {
+        #if os(macOS)
+        click()
+        #else
+        tap()
+        #endif
+    }
+}

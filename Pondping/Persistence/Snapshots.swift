@@ -47,6 +47,11 @@ nonisolated struct SubscriptionSnapshot: Sendable, Identifiable, Hashable {
     let lastReadAt: Date?
     let retentionOverrideDays: Int?
     let isMuted: Bool
+    /// When the newest message ever received arrived, by the server's clock.
+    /// The sidebar's "recent activity" sort reads it (#5). It's the sync
+    /// marker's time, not the newest stored row's, so a prune doesn't move a
+    /// topic down the list.
+    let newestMessageTime: Date?
 
     /// What the sidebar shows: the rename if there is one (ntfy-ios PR 50).
     var displayName: String { customDisplayName ?? topic }
@@ -157,7 +162,8 @@ nonisolated extension Subscription {
             lastReadMessageID: lastReadMessageID,
             lastReadAt: lastReadAt,
             retentionOverrideDays: retentionOverrideDays,
-            isMuted: isMuted
+            isMuted: isMuted,
+            newestMessageTime: newestMessageTime
         )
     }
 }

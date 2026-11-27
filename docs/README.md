@@ -22,6 +22,7 @@ outline is eric/Pondping#1.
 | `00-architecture.md` | **Start here.** Principles, stack, identifiers, code layout, data flow, the push relay design, and the project setup decisions |
 | `01-ntfy-client.md` | The ntfy API client (#3): message model, URL normalisation, the topic hash, credentials, streaming and reconnects, and what #4, #6 and #12 inherit |
 | `02-persistence.md` | SwiftData persistence (#4): models, the App Group store, the `since=` marker, upsert, mark-all-read, prune, the UI-test fixture, and what #5, #6, #8, #10, #11 and #12 inherit |
+| `03-app-shell.md` | App shell (#5): split view, sidebar sections, sort and hide-read, empty states, the reading session, Settings on each platform, UI-test helpers, and what #6, #7 and #9 inherit |
 
 ## Conventions
 
