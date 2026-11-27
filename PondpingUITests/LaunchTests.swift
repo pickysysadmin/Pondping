@@ -33,6 +33,6 @@ nonisolated final class LaunchTests: XCTestCase {
         let app = UITest.launch(UITest.base)
         let empty = UITest.element("sidebar.empty", in: app)
         XCTAssertTrue(empty.waitForExistence(timeout: 20))
-        XCTAssertTrue(empty.label.contains("No servers yet"), empty.label)
+        XCTAssertTrue(empty.text.contains("No servers yet"), empty.text)
     }
 }

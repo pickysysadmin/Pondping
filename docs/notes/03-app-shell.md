@@ -77,6 +77,14 @@ every press, because `tap()` is dropped on macOS 27.
 sidebar isn't hittable yet, and the first navigation-bar button on Pane 1 is the Settings
 gear, so "go back whenever the sidebar isn't hittable" opened Settings by accident.
 
+**On macOS, read text with `XCUIElement.text`, not `.label`.** AppKit reports a
+`StaticText`'s words as its `value` and leaves the label empty, even with
+`.accessibilityLabel` set. UIKit uses `label`. `text` returns whichever is set. A segmented
+`Picker` is a `RadioGroup` on the Mac, so use `UITest.filterSegment` and `UITest.isChosen`
+(a radio button reports selection as a value of 1). The empty-state row has an explicit
+label because `.combine` alone came through empty. The UI suite is green on iPhone, iPad and
+Mac.
+
 `ContentUnavailableView` merges its label and description into one accessibility element,
 which drops the identifiers inside it. Pane 2's stand-in uses plain `Text`s for that
 reason.

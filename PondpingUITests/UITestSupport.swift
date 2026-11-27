@@ -98,7 +98,9 @@ enum UITest {
     @MainActor
     static func waitForPane2(title: String, in app: XCUIApplication, timeout: TimeInterval = 10) -> Bool {
         let heading = element("messages.title", in: app)
-        let predicate = NSPredicate(format: "label == %@", title)
+        // `value` as well as `label`: AppKit reports a `StaticText`'s words as
+        // its value and leaves the label empty, even with `.accessibilityLabel`.
+        let predicate = NSPredicate(format: "label == %@ OR value == %@", title, title)
         let found = XCTNSPredicateExpectation(predicate: predicate, object: heading)
         guard XCTWaiter.wait(for: [found], timeout: timeout) == .completed else {
             // The tree, so a failure says what *was* on screen.
@@ -106,6 +108,24 @@ enum UITest {
             return false
         }
         return true
+    }
+
+    /// A segment of Pane 2's Unread/All picker. UIKit exposes segments as
+    /// buttons; AppKit's segmented control is a `RadioGroup` of radio buttons.
+    @MainActor
+    static func filterSegment(_ name: String, in app: XCUIApplication) -> XCUIElement {
+        #if os(macOS)
+        app.radioButtons[name].firstMatch
+        #else
+        app.buttons[name].firstMatch
+        #endif
+    }
+
+    /// Whether a segment is the chosen one. A radio button reports it as a
+    /// value of 1 rather than through `isSelected`.
+    @MainActor
+    static func isChosen(_ segment: XCUIElement) -> Bool {
+        segment.isSelected || (segment.value as? Int) == 1
     }
 
     /// Opens Settings: the gear on iOS and iPadOS, ⌘, on the Mac.
@@ -149,6 +169,15 @@ enum UITest {
 }
 
 extension XCUIElement {
+    /// What the element says, on either platform. UIKit puts a `Text`'s words
+    /// in `label`; AppKit puts a `StaticText`'s in `value` and leaves the label
+    /// empty (seen on macOS 27, #5).
+    @MainActor
+    var text: String {
+        if !label.isEmpty { return label }
+        return (value as? String) ?? ""
+    }
+
     /// The one way this target presses a control: a click on macOS and a tap
     /// everywhere else. Since macOS 27, `tap()` on the Mac is a touch event
     /// the app's controls ignore, so the press is silently lost (Pondscroll

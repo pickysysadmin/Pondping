@@ -208,7 +208,10 @@ struct SubscriptionSidebarView: View {
                 .foregroundStyle(Palette.secondaryText)
         }
         .padding(.vertical, Spacing.tight)
-        .accessibilityElement(children: .combine)
+        // An explicit label rather than `.combine` alone, which AppKit can
+        // report as empty.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title). \(detail)")
         .accessibilityIdentifier("sidebar.empty")
         .selectionDisabled()
     }

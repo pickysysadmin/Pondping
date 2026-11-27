@@ -23,7 +23,7 @@ nonisolated final class NavigationTests: XCTestCase {
             "selecting Unread should show it in Pane 2"
         )
         XCTAssertEqual(
-            UITest.element("messages.subtitle", in: app).label,
+            UITest.element("messages.subtitle", in: app).text,
             "\(UITest.Fixture.unreadCount) unread"
         )
 
@@ -36,7 +36,7 @@ nonisolated final class NavigationTests: XCTestCase {
             "selecting a topic should show its local name in Pane 2"
         )
         XCTAssertEqual(
-            UITest.element("messages.subtitle", in: app).label,
+            UITest.element("messages.subtitle", in: app).text,
             "\(UITest.Fixture.renamedUnread) unread"
         )
 
@@ -56,10 +56,10 @@ nonisolated final class NavigationTests: XCTestCase {
     func testRelaunchRestoresTheScopeAndFilter() {
         let first = UITest.launch()
         XCTAssertTrue(UITest.select("sidebar.row.all", expectingTitle: "Unread", in: first))
-        let all = first.buttons["All"].firstMatch
+        let all = UITest.filterSegment("All", in: first)
         XCTAssertTrue(all.waitForExistence(timeout: 10))
         all.tapOrClick()
-        XCTAssertTrue(all.isSelected)
+        XCTAssertTrue(UITest.isChosen(all))
         first.terminate()
 
         let second = UITest.launch(extra: [UITest.keepSettings])
@@ -69,7 +69,7 @@ nonisolated final class NavigationTests: XCTestCase {
         if UITest.isCompact {
             XCTAssertTrue(UITest.element("messages.root", in: second).isHittable)
         }
-        XCTAssertTrue(second.buttons["All"].firstMatch.isSelected, "the All filter should be restored")
+        XCTAssertTrue(UITest.isChosen(UITest.filterSegment("All", in: second)), "the All filter should be restored")
 
         XCTAssertTrue(UITest.select(
             "sidebar.topic.\(UITest.Fixture.renamedTopic)",
