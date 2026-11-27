@@ -178,9 +178,24 @@ xcodebuild test -scheme Pondping -destination 'platform=macOS' \
 
 xcodebuild passes each `TEST_RUNNER_<NAME>` variable to the test runner as `<NAME>`.
 
-It passed on 2026-11-26 on the Mac, against Eric's self-hosted server with a token. The
-catch-up fetched the topic's cache, the header read "Live", and the published message
-arrived on the stream.
+There are two tests, and each publishes one low-priority message:
+
+- `testPublishedMessageArrivesLive`: the published message arrives on the stream,
+  without a refresh.
+- `testMissedMessageArrivesAfterRelaunch`: it subscribes, quits the app, publishes,
+  and relaunches. The topic comes back from disk, and the missed message is fetched.
+  - The launches share state through `-PondpingLiveStore`. That's a store file in the
+    app's own Caches folder (never the App Group), plus the Keychain under the
+    test-only service `ca.pickysysadmin.Pondping.ntfy.uitest`.
+  - `-PondpingLiveStoreReset` wipes both. The first launch passes it, and so does the
+    teardown, which then relaunches on the persistent store to prove it's empty and
+    resets once more to remove the empty file that launch made.
+  - `KeychainCredentialStore.clearAll()` exists for that reset, and its unit test
+    checks it leaves other services alone.
+
+Both passed on 2026-11-26 on the Mac, against Eric's self-hosted server with a token.
+The relaunch test checks the message arrives, not which `since=` value fetched it, so
+the marker itself is covered by `SyncEngineTests.relaunchCatchUp`.
 
 **The server header is one accessibility element**, labelled "host, Live" with the
 identifier `sidebar.server.<host>`. The first live run couldn't find the dot by its own

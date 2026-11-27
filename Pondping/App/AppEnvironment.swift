@@ -33,6 +33,37 @@ final class AppEnvironment {
     /// stay out of the Keychain, so a live run leaves nothing behind.
     static let liveNetworkArgument = "-PondpingLiveNetwork"
 
+    /// With `liveNetworkArgument`, keeps the store and the credentials across
+    /// launches, so `LiveServerTests` can quit the app, publish, and relaunch
+    /// (#6). The store is a file in this app's own Caches folder, never the App
+    /// Group. Credentials go to the Keychain under `liveTestKeychainService`,
+    /// apart from the app's real items.
+    static let liveStoreArgument = "-PondpingLiveStore"
+    /// Deletes that store file and the test Keychain items before opening
+    /// anything. Works with or without `liveStoreArgument`: the first launch
+    /// of a relaunch test passes both, and the cleanup launch passes only
+    /// this, so it wipes everything and runs in memory, leaving no file.
+    static let liveStoreResetArgument = "-PondpingLiveStoreReset"
+    static let liveTestKeychainService = "ca.pickysysadmin.Pondping.ntfy.uitest"
+
+    private static var liveStoreFile: URL {
+        URL.cachesDirectory.appending(path: "PondpingLiveTest", directoryHint: .isDirectory)
+            .appending(path: "Pondping.store")
+    }
+
+    private static func resetLiveStore(keychain: KeychainCredentialStore) {
+        try? FileManager.default.removeItem(at: liveStoreFile.deletingLastPathComponent())
+        try? keychain.clearAll()
+    }
+
+    /// Makes sure the live-test store's folder exists, which
+    /// `ModelConfiguration(url:)` doesn't do itself.
+    private static func prepareLiveStore() -> URL {
+        let file = liveStoreFile
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        return file
+    }
+
     /// True when this process is the unit-test host rather than the app. The
     /// unit tests run inside the app, so `@main` builds an environment first.
     /// It must not open the real App Group store, or the tests would share it
@@ -58,10 +89,24 @@ final class AppEnvironment {
     let startupFailure: String?
 
     init(location: PondpingSchema.Location? = nil, defaults: UserDefaults? = nil) {
-        let uiTesting = ProcessInfo.processInfo.arguments.contains(Self.uiTestingArgument)
+        let arguments = ProcessInfo.processInfo.arguments
+        let uiTesting = arguments.contains(Self.uiTestingArgument)
         self.isUITesting = uiTesting
+        let liveNetwork = uiTesting && arguments.contains(Self.liveNetworkArgument)
+        let liveStore = liveNetwork && arguments.contains(Self.liveStoreArgument)
+        let liveKeychain = KeychainCredentialStore(service: Self.liveTestKeychainService)
+        if liveNetwork && arguments.contains(Self.liveStoreResetArgument) {
+            Self.resetLiveStore(keychain: liveKeychain)
+        }
 
-        let wanted = location ?? ((uiTesting || Self.isHostingTests) ? .inMemory : .appGroup)
+        let wanted: PondpingSchema.Location
+        if let location {
+            wanted = location
+        } else if liveStore {
+            wanted = .file(Self.prepareLiveStore())
+        } else {
+            wanted = (uiTesting || Self.isHostingTests) ? .inMemory : .appGroup
+        }
         var failure: String?
         let built: ModelContainer
         do {
@@ -91,12 +136,14 @@ final class AppEnvironment {
         // outlives installs and is shared by every launch on a simulator
         // (Pondscroll), and the UI-test fixture subscribes to ntfy.sh, which
         // a real client would stream from on every run.
-        let liveNetwork = uiTesting && ProcessInfo.processInfo.arguments.contains(Self.liveNetworkArgument)
         let offline = (uiTesting && !liveNetwork) || Self.isHostingTests
-        let ephemeralCredentials = uiTesting || Self.isHostingTests
-        let credentials: any NtfyCredentialStoring = ephemeralCredentials
-            ? EphemeralCredentialStore()
-            : KeychainCredentialStore()
+        let credentials: any NtfyCredentialStoring = if liveStore {
+            liveKeychain
+        } else if uiTesting || Self.isHostingTests {
+            EphemeralCredentialStore()
+        } else {
+            KeychainCredentialStore()
+        }
         let makeAPI = offline ? OfflineNtfyAPI.factory : NtfyClient.factory
         self.credentials = credentials
         let reload: @MainActor () async -> Void = { await sidebar.load() }

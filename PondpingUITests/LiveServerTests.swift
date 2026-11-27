@@ -24,8 +24,10 @@ import XCTest
 ///
 /// The app runs with `-PondpingLiveNetwork`: a real `NtfyClient`, but the
 /// in-memory store and the ephemeral credential store of any UI-test launch,
-/// so nothing is left in the Keychain or on disk. It **publishes one message**
-/// to the topic, so point it at a topic that can take a test message.
+/// so nothing is left in the Keychain or on disk. The relaunch test keeps a
+/// store and a test Keychain item between its launches, and removes both at
+/// the end. **Each test publishes one message** to the topic, so point it at
+/// a topic that can take test messages.
 nonisolated final class LiveServerTests: XCTestCase {
 
     private struct Config {
@@ -60,19 +62,96 @@ nonisolated final class LiveServerTests: XCTestCase {
 
     @MainActor
     func testPublishedMessageArrivesLive() async throws {
+        let config = try Self.requireConfig()
+        let app = UITest.launch(UITest.base, extra: [Self.liveNetwork])
+        let row = addServerAndSubscribe(config, in: app)
+        await waitForLive(config, in: app)
+        // Give the first catch-up time to land, so the count is settled.
+        let before = await settledUnreadCount(of: row)
+
+        // Live before publishing, so the message can only come by the stream:
+        // nothing polls again once the first catch-up is done.
+        try await publish(config, note: "live delivery")
+
+        let arrived = await eventually(timeout: 20) { Self.unreadCount(in: row.text) == before + 1 }
+        XCTAssertTrue(
+            arrived,
+            "the published message should arrive live: unread went from \(before) to \(Self.unreadCount(in: row.text))"
+        )
+    }
+
+    /// #6's second acceptance check: a message published while the app isn't
+    /// running is fetched when it starts again.
+    ///
+    /// The app keeps a real store file and Keychain item between the launches
+    /// (`-PondpingLiveStore`, in its own Caches folder and under a test-only
+    /// Keychain service), so the relaunch finds the subscription and its
+    /// `since=` marker the way the shipping app would. The first launch resets
+    /// both, and a last launch resets them again, so nothing is left behind.
+    @MainActor
+    func testMissedMessageArrivesAfterRelaunch() async throws {
+        let config = try Self.requireConfig()
+        let persistent = [Self.liveNetwork, Self.liveStore]
+        addTeardownBlock { @MainActor in
+            // Wipe the store file and the test Keychain item. A reset-only
+            // launch runs in memory, so it makes no new file.
+            UITest.launch(UITest.base, extra: [Self.liveNetwork, Self.liveStoreReset]).terminate()
+            // Prove the wipe: on the persistent store again, there's nothing.
+            let check = UITest.launch(UITest.base, extra: persistent)
+            XCTAssertTrue(
+                UITest.element("sidebar.empty.addServer", in: check).waitForExistence(timeout: 10),
+                "after the reset, the persistent store should be empty"
+            )
+            check.terminate()
+            // That launch made an empty store file. Remove it too.
+            UITest.launch(UITest.base, extra: [Self.liveNetwork, Self.liveStoreReset]).terminate()
+        }
+
+        // First launch: subscribe and let it catch up.
+        let first = UITest.launch(UITest.base, extra: persistent + [Self.liveStoreReset])
+        let firstRow = addServerAndSubscribe(config, in: first)
+        await waitForLive(config, in: first)
+        let before = await settledUnreadCount(of: firstRow)
+        first.terminate()
+
+        // Published while nothing is listening.
+        try await publish(config, note: "relaunch catch-up")
+
+        // Relaunch. Nothing is added: the topic comes back from the store.
+        let second = UITest.launch(UITest.base, extra: persistent)
+        let row = UITest.element("sidebar.topic.\(config.topic)", in: second)
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "the subscription should survive the relaunch")
+        let arrived = await eventually(timeout: 30) { Self.unreadCount(in: row.text) == before + 1 }
+        XCTAssertTrue(
+            arrived,
+            "the missed message should be fetched after the relaunch: unread went from \(before) to \(Self.unreadCount(in: row.text))"
+        )
+        // And it got there over a working connection, with the stored token.
+        await waitForLive(config, in: second)
+        second.terminate()
+    }
+
+    // MARK: - Flow
+
+    nonisolated private static let liveNetwork = "-PondpingLiveNetwork"
+    nonisolated private static let liveStore = "-PondpingLiveStore"
+    nonisolated private static let liveStoreReset = "-PondpingLiveStoreReset"
+
+    private static func requireConfig() throws -> Config {
         guard let config = Config(ProcessInfo.processInfo.environment) else {
             throw XCTSkip("No live server configured (PONDPING_LIVE_SERVER, PONDPING_LIVE_TOPIC).")
         }
-        let app = UITest.launch(UITest.base, extra: ["-PondpingLiveNetwork"])
+        return config
+    }
 
-        // Add the server through the real sheet.
+    /// Adds the server and subscribes, through the real sheets, from an empty
+    /// store. Returns the topic's sidebar row.
+    @MainActor
+    private func addServerAndSubscribe(_ config: Config, in app: XCUIApplication) -> XCUIElement {
         let addServer = UITest.element("sidebar.empty.addServer", in: app)
-        XCTAssertTrue(addServer.waitForExistence(timeout: 10))
+        XCTAssertTrue(addServer.waitForExistence(timeout: 10), "the app should start with no servers")
         addServer.tapOrClick()
-        let address = UITest.element("addServer.address", in: app)
-        XCTAssertTrue(address.waitForExistence(timeout: 5))
-        address.tapOrClick()
-        address.typeText(config.server)
+        type(config.server, into: "addServer.address", app: app)
 
         if let token = config.token {
             choose("Access Token", in: "addServer.auth", app: app)
@@ -84,7 +163,6 @@ nonisolated final class LiveServerTests: XCTestCase {
         }
         UITest.element("addServer.add", in: app).tapOrClick()
 
-        // Subscribe.
         let subscribe = UITest.element("sidebar.empty.subscribe", in: app)
         if !subscribe.waitForExistence(timeout: 20) {
             let problem = UITest.element("addServer.problem", in: app)
@@ -99,41 +177,34 @@ nonisolated final class LiveServerTests: XCTestCase {
             let error = UITest.element("subscribe.error", in: app)
             XCTFail("the topic wasn't added: \(error.exists ? error.text : "no error shown")")
         }
+        return row
+    }
 
-        // Live before publishing, so the message can only come by the stream:
-        // nothing polls again once the first catch-up is done.
+    /// Waits for the server's header to read "<host>, Live".
+    @MainActor
+    private func waitForLive(_ config: Config, in app: XCUIApplication) async {
         // As the sidebar shows it: the host, plus the port when one was given.
         let components = URLComponents(string: config.server)
         let bareHost = components?.host ?? config.server
         let host = components?.port.map { "\(bareHost):\($0)" } ?? bareHost
-        let connection = UITest.element("sidebar.server.\(host)", in: app)
-        let wentLive = await eventually(timeout: 20) { connection.exists && connection.text == "\(host), Live" }
+        let header = UITest.element("sidebar.server.\(host)", in: app)
+        let wentLive = await eventually(timeout: 20) { header.exists && header.text == "\(host), Live" }
         if !wentLive {
             print("[LiveServerTests] sidebar:\n\(UITest.element("sidebar.root", in: app).debugDescription)")
         }
         XCTAssertTrue(
             wentLive,
-            "the server's stream should go live, got '\(connection.exists ? connection.text : "no indicator")'"
-        )
-        // Give the first catch-up time to land, so the count is settled.
-        let before = await settledUnreadCount(of: row)
-
-        try await publish(config)
-
-        let arrived = await eventually(timeout: 20) { Self.unreadCount(in: row.text) == before + 1 }
-        XCTAssertTrue(
-            arrived,
-            "the published message should arrive live: unread went from \(before) to \(Self.unreadCount(in: row.text))"
+            "the server's stream should go live, got '\(header.exists ? header.text : "no header")'"
         )
     }
 
     // MARK: - Helpers
 
     /// Sends one message, the way `curl -d … <server>/<topic>` would.
-    private func publish(_ config: Config) async throws {
+    private func publish(_ config: Config, note: String) async throws {
         var request = URLRequest(url: URL(string: "\(config.server)/\(config.topic)")!)
         request.httpMethod = "POST"
-        request.httpBody = Data("Pondping live delivery test \(UUID().uuidString.prefix(8)). Safe to ignore.".utf8)
+        request.httpBody = Data("Pondping \(note) test \(UUID().uuidString.prefix(8)). Safe to ignore.".utf8)
         request.setValue("Pondping test", forHTTPHeaderField: "Title")
         request.setValue("low", forHTTPHeaderField: "Priority")
         if let authorization = config.authorization {

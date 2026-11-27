@@ -166,4 +166,16 @@ nonisolated struct KeychainCredentialStore: NtfyCredentialStoring {
             throw CredentialStoreError.keychain(status)
         }
     }
+
+    /// Deletes every item under this store's service. Only the live UI tests'
+    /// own service is ever cleared this way (#6). The app's real service is
+    /// cleared one server at a time.
+    func clearAll() throws {
+        var query = baseQuery(for: NtfyServer.ntfySH)
+        query.removeValue(forKey: kSecAttrAccount as String)
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw CredentialStoreError.keychain(status)
+        }
+    }
 }

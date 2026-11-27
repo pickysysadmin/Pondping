@@ -89,6 +89,32 @@ struct NtfyCredentialStoreTests {
         try store.clear(for: server)
     }
 
+    @Test("Clearing all removes every server's entry under its own service, and no other service's")
+    func clearAllIsScopedToItsService() throws {
+        // Its own service, so clearing all can't touch the other tests' items.
+        let store = KeychainCredentialStore(service: "ca.pickysysadmin.Pondping.tests.clearAll")
+        let other = makeStore()
+        let first = makeServer()
+        let second = makeServer()
+        let bystander = makeServer()
+        do {
+            try store.save(basic, for: first)
+            try store.save(.token("tk_two"), for: second)
+            try other.save(basic, for: bystander)
+        } catch {
+            try skipIfUnentitled(error)
+            return
+        }
+        defer { try? other.clear(for: bystander) }
+
+        try store.clearAll()
+
+        #expect(try store.load(for: first) == nil)
+        #expect(try store.load(for: second) == nil)
+        #expect(try other.load(for: bystander) == basic)
+        try store.clearAll()
+    }
+
     @Test("Loading a server that was never saved returns nil, not an error")
     func missingEntryLoadsAsNil() throws {
         do {
