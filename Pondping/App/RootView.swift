@@ -93,12 +93,19 @@ struct RootView: View {
             if let request { handleOpen(request.id) }
         }
         .sheet(item: $sheet) { sheet in
-            switch sheet {
-            case .settings: SettingsSheet()
-            case .addServer: AddServerView()
-            case .subscribe(let serverID): SubscribeView(initialServerID: serverID)
-            case .rename(let subscriptionID): RenameTopicView(subscriptionID: subscriptionID)
+            Group {
+                switch sheet {
+                case .settings: SettingsSheet()
+                case .addServer: AddServerView()
+                case .subscribe(let serverID): SubscribeView(initialServerID: serverID)
+                case .rename(let subscriptionID): RenameTopicView(subscriptionID: subscriptionID)
+                }
             }
+            // Repeated from `PondpingApp` on purpose (Pondscroll):
+            // `preferredColorScheme` is a preference that travels up to its
+            // host, and a sheet is hosted apart from the window. Without this
+            // the app behind Settings changed theme and the sheet didn't (#9).
+            .preferredColorScheme(environment.settings.theme.colorScheme)
         }
         // An unsubscribed or removed topic mustn't stay selected, or Pane 2
         // would go on showing a topic that isn't there (#6).

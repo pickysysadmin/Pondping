@@ -1,0 +1,142 @@
+//
+//  SettingsTests.swift
+//  PondpingUITests
+//
+
+import XCTest
+
+/// The settings sheet and the text options (#9): every section is there,
+/// font changes apply live, and choices survive a relaunch.
+nonisolated final class SettingsTests: XCTestCase {
+
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    /// #9's "UI test of the settings sheet": each section's controls, the
+    /// fixture's servers, and the Acknowledgements credit to ntfy-ios.
+    @MainActor
+    func testSettingsShowsEverySection() {
+        let app = UITest.launch()
+        XCTAssertTrue(UITest.openSettings(in: app), "Settings should open")
+
+        for identifier in [
+            "settings.server.ntfy.sh",
+            "settings.servers.add",
+            "settings.appearance.theme",
+            "type.list.size",
+            "type.body.size",
+            "settings.messageOrder",
+            "settings.reading.marksReadOnOpen",
+            "settings.reading.rendersMarkdown",
+            "settings.notifications.placeholder",
+            "settings.storage.placeholder",
+            "settings.about.version",
+            "settings.about.acknowledgements",
+        ] {
+            XCTAssertTrue(UITest.scrollTo(identifier, in: app), "\(identifier) should be in Settings")
+        }
+
+        UITest.element("settings.about.acknowledgements", in: app).tapOrClick()
+        XCTAssertTrue(UITest.element("acknowledgements.ntfy-ios", in: app).waitForExistence(timeout: 10),
+                      "Acknowledgements should credit ntfy-ios")
+        app.buttons["acknowledgements.done"].firstMatch.tapOrClick()
+        XCTAssertTrue(UITest.element("acknowledgements.root", in: app).waitForNonExistence(timeout: 10))
+        XCTAssertTrue(UITest.closeSettings(in: app), "Settings should close")
+    }
+
+    /// The list's "AA" popover changes the rows while it's open, and the size
+    /// is still there after a relaunch.
+    @MainActor
+    func testListTextSizeAppliesLiveAndPersists() {
+        let app = UITest.launch()
+        XCTAssertTrue(UITest.select("sidebar.topic.\(UITest.Fixture.renamedTopic)",
+                                    expectingTitle: UITest.Fixture.renamedTitle, in: app))
+        let title = UITest.element("messages.title", in: app)
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        let before = title.frame.height
+
+        XCTAssertTrue(UITest.openTypography("messages.bar.typography", in: app, expecting: "type.list.larger"))
+        let larger = UITest.element("type.list.larger", in: app)
+        for _ in 0..<4 { larger.tapOrClick() }
+        XCTAssertTrue(UITest.waitForText("21", of: UITest.element("type.list.size", in: app)))
+
+        // Live: the list's title grew behind the popover.
+        let grew = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in title.frame.height > before }, object: nil
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [grew], timeout: 5), .completed,
+                       "the list title should grow while the popover is open (\(before) → \(title.frame.height))")
+        XCTAssertTrue(UITest.dismissPopover("type.list.larger", in: app))
+
+        app.terminate()
+        let relaunched = UITest.launch(extra: [UITest.keepSettings])
+        XCTAssertTrue(UITest.select("sidebar.topic.\(UITest.Fixture.renamedTopic)",
+                                    expectingTitle: UITest.Fixture.renamedTitle, in: relaunched))
+        XCTAssertTrue(UITest.openTypography("messages.bar.typography", in: relaunched, expecting: "type.list.size"))
+        XCTAssertTrue(UITest.waitForText("21", of: UITest.element("type.list.size", in: relaunched)),
+                      "the list's size should survive a relaunch")
+        // The body's size is a separate setting and didn't move.
+        UITest.dismissPopover("type.list.size", in: relaunched)
+        XCTAssertTrue(UITest.openSettings(in: relaunched))
+        XCTAssertTrue(UITest.scrollTo("type.body.size", in: relaunched))
+        XCTAssertTrue(UITest.waitForText("17", of: UITest.element("type.body.size", in: relaunched)))
+    }
+
+    /// The theme and a Reading toggle survive a relaunch.
+    @MainActor
+    func testThemeAndReadingChoicesPersist() {
+        let app = UITest.launch()
+        XCTAssertTrue(UITest.openSettings(in: app))
+        let dark = UITest.filterSegment("Dark", in: app)
+        XCTAssertTrue(dark.waitForExistence(timeout: 10))
+        dark.tapOrClick()
+        XCTAssertTrue(UITest.isChosen(dark))
+
+        XCTAssertTrue(UITest.scrollTo("settings.reading.rendersMarkdown", in: app))
+        XCTAssertTrue(UITest.isOn("settings.reading.rendersMarkdown", in: app))
+        UITest.flip("settings.reading.rendersMarkdown", in: app)
+        let off = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in !UITest.isOn("settings.reading.rendersMarkdown", in: app) }, object: nil
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [off], timeout: 5), .completed, "Render Markdown should switch off")
+
+        app.terminate()
+        let relaunched = UITest.launch(extra: [UITest.keepSettings])
+        XCTAssertTrue(UITest.openSettings(in: relaunched))
+        let darkAgain = UITest.filterSegment("Dark", in: relaunched)
+        XCTAssertTrue(darkAgain.waitForExistence(timeout: 10))
+        XCTAssertTrue(UITest.isChosen(darkAgain), "the theme should survive a relaunch")
+        XCTAssertTrue(UITest.scrollTo("settings.reading.rendersMarkdown", in: relaunched))
+        XCTAssertFalse(UITest.isOn("settings.reading.rendersMarkdown", in: relaunched),
+                       "Render Markdown should stay off after a relaunch")
+    }
+
+    /// With Mark Read When Opened off, opening a message leaves the count.
+    @MainActor
+    func testOpeningWithoutMarkingRead() {
+        let app = UITest.launch()
+        XCTAssertTrue(UITest.openSettings(in: app))
+        XCTAssertTrue(UITest.scrollTo("settings.reading.marksReadOnOpen", in: app))
+        UITest.flip("settings.reading.marksReadOnOpen", in: app)
+        let off = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in !UITest.isOn("settings.reading.marksReadOnOpen", in: app) }, object: nil
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [off], timeout: 5), .completed)
+        XCTAssertTrue(UITest.closeSettings(in: app))
+
+        XCTAssertTrue(UITest.select("sidebar.topic.\(UITest.Fixture.renamedTopic)",
+                                    expectingTitle: UITest.Fixture.renamedTitle, in: app))
+        let newest = UITest.element("messages.row.\(UITest.Fixture.newestRenamedMessage)", in: app)
+        XCTAssertTrue(newest.waitForExistence(timeout: 10))
+        newest.tapOrClick()
+        XCTAssertTrue(UITest.element("detail.root", in: app).waitForExistence(timeout: 10))
+        XCTAssertTrue(UITest.goBack(in: app))
+        let subtitle = UITest.element("messages.subtitle", in: app)
+        XCTAssertTrue(UITest.waitForText("\(UITest.Fixture.renamedUnread) unread", of: subtitle),
+                      "opening shouldn't mark the message read")
+        // The read would land a moment after the open, so give it the chance.
+        XCTAssertFalse(UITest.waitForText("\(UITest.Fixture.renamedUnread - 1) unread", of: subtitle, timeout: 2),
+                       "opening shouldn't mark the message read")
+    }
+}

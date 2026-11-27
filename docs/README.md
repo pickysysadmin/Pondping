@@ -27,6 +27,7 @@ outline is eric/Pondping#1.
 | `05-sync.md` | Servers, subscriptions and sync (#6): the sync engine, one stream per server, catch-up order, deletes, clears and updates, error classes, the add-server and subscribe flows, ATS, and what #7, #10, #12 and #13 inherit |
 | `06-messages.md` | Message list, detail and markdown (#7): the block-tree markdown renderer and its trade-offs, no image fetching, rows and emoji tags, search, sticky and mark-all, the detail path and restore, action buttons (http asks first), and what #8, #9, #10 and #17 inherit |
 | `07-last-read.md` | Last-read marker (#8): `lastReadAt` as the marker's server time, forward-only advancing, what counts as seen, visits and the frozen divider, landing, the deep link for #13, message order, and what #9, #11, #13, #16 and #17 inherit |
+| `08-typography-settings.md` | Typography and appearance settings (#9): `AppSettings` replacing the sidebar and message preferences, separate list and body type, Dynamic Type, the "AA" popovers, theme, Mark Read When Opened, Render Markdown, the Settings sections and Acknowledgements, and what #10, #11, #12, #13, #16 and #17 inherit |
 
 ## Conventions
 

@@ -52,8 +52,10 @@ struct MessageListView: View {
 
     private var model: MessageListModel { environment.messageList }
 
+    /// The list's size and family (#9) times Dynamic Type. Reading
+    /// `environment.settings` here is what makes a change apply live.
     private var typography: ListTypography {
-        var typography = ListTypography.default
+        var typography = environment.settings.listTypography
         typography.dynamicTypeScale = dynamicTypeScale
         return typography
     }
@@ -121,7 +123,7 @@ struct MessageListView: View {
                 performScroll(request, proxy: proxy)
             }
             .modifier(ScrollSettleTracking(model: model))
-            .onChange(of: environment.messagePreferences.order) {
+            .onChange(of: environment.settings.messageOrder) {
                 model.requestLanding()
                 Task { await model.load() }
             }
@@ -469,18 +471,8 @@ struct MessageListView: View {
             .accessibilityLabel(isSearching ? "Hide search" : "Search")
             .accessibilityIdentifier("messages.bar.search")
 
-            // Opens the text options #9 builds. Shown now so the bar has its
-            // final shape, and disabled so it doesn't open an empty popover.
-            Button {} label: {
-                Image(systemName: "textformat.size")
-                    .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
-                    .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .disabled(true)
-            .foregroundStyle(Palette.tertiaryText)
-            .accessibilityLabel("Text options")
-            .accessibilityIdentifier("messages.bar.typography")
+            // The list's own size and family (#9). The detail has its own.
+            TypographyButton(target: .list, identifier: "messages.bar.typography")
         }
         .font(.title3)
         .padding(.horizontal, Spacing.large)

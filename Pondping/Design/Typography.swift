@@ -70,7 +70,8 @@ nonisolated enum Typography {
 // MARK: - Message list (Pane 2)
 
 /// The message list's type scale, derived from the size and family the user
-/// chooses in #9. Copied from Pondscroll's `ListTypography` (#5).
+/// chooses (#9). The detail uses it too, from the body's own pair. Copied
+/// from Pondscroll's `ListTypography` (#5).
 ///
 /// **Offsets from the base, not multiples of it.** The default scale is the
 /// one the text styles give (body 17, title3 20, subheadline 15, caption 12),
@@ -79,8 +80,9 @@ nonisolated enum Typography {
 /// range and swamp the rows it heads.
 nonisolated struct ListTypography: Equatable, Sendable {
 
-    /// The base the offsets are measured from. #9 moves it into the settings,
-    /// as Pondscroll's `AppSettings.defaultListFontSize`.
+    /// The base the offsets are measured from, and where the metadata rate is
+    /// anchored. Equal to `AppSettings.defaultFontSize`, the size the user
+    /// starts at (#9).
     static let defaultFontSize: Double = 17
 
     var fontSize: Double
@@ -129,8 +131,9 @@ nonisolated struct ListTypography: Equatable, Sendable {
 
     // MARK: Message detail (#7)
     //
-    // The detail follows the list's size and family until #9 decides whether
-    // it gets a setting of its own, as Pondscroll's reader does.
+    // The detail builds its own `ListTypography` from the body's size and
+    // family (`AppSettings.bodyTypography`, #9), so these roles follow that
+    // setting, not the list's.
 
     /// The message's title at the top of the detail.
     var detailTitle: Font { font(7, .bold) }

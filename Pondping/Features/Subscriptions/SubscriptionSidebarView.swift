@@ -38,12 +38,12 @@ struct SubscriptionSidebarView: View {
 
     private var model: SidebarModel { environment.sidebar }
     private var sync: SyncEngine { environment.sync }
-    private var preferences: SidebarPreferences { environment.sidebarPreferences }
+    private var settings: AppSettings { environment.settings }
 
     private var visibleSections: [SidebarModel.ServerSection] {
         model.visibleSections(
-            sort: preferences.sort,
-            hidingRead: preferences.hidesRead,
+            sort: settings.sidebarSort,
+            hidingRead: settings.hidesReadTopics,
             pinning: selection
         )
     }
@@ -179,15 +179,15 @@ struct SubscriptionSidebarView: View {
     /// Sort and hide-read in one menu, the way Mail and Reminders offer view
     /// options, rather than two toolbar buttons competing with the gear.
     private var optionsMenu: some View {
-        @Bindable var preferences = environment.sidebarPreferences
+        @Bindable var settings = environment.settings
         return Menu {
-            Picker("Sort By", selection: $preferences.sort) {
+            Picker("Sort By", selection: $settings.sidebarSort) {
                 ForEach(SidebarSort.allCases) { sort in
                     Text(sort.displayName).tag(sort)
                 }
             }
             .accessibilityIdentifier("sidebar.sort")
-            Toggle("Hide Read Topics", isOn: $preferences.hidesRead)
+            Toggle("Hide Read Topics", isOn: $settings.hidesReadTopics)
                 .accessibilityIdentifier("sidebar.hideRead")
         } label: {
             Label("View Options", systemImage: "line.3.horizontal.decrease")

@@ -122,7 +122,7 @@ final class MessageListModel {
     private let now: @Sendable () -> Date
     private let searchDelay: Duration
     private let session: ReadingSessionStore?
-    private let preferences: MessagePreferences?
+    private let settings: AppSettings?
 
     // MARK: Inputs
 
@@ -144,7 +144,7 @@ final class MessageListModel {
     /// Bumped by every load that finishes. The detail view watches it to
     /// notice a sync deleting the message it shows (#6).
     private(set) var revision = 0
-    /// The order `groups` is in, read from the preferences at each load.
+    /// The order `groups` is in, read from the settings at each load.
     private(set) var order: MessageOrder = .newestFirst
 
     // MARK: Last-read marker (#8)
@@ -203,14 +203,14 @@ final class MessageListModel {
     init(
         messages: any MessageStore,
         session: ReadingSessionStore? = nil,
-        preferences: MessagePreferences? = nil,
+        settings: AppSettings? = nil,
         calendar: Calendar = .current,
         now: @escaping @Sendable () -> Date = { .now },
         searchDelay: Duration = MessageListModel.searchDebounce
     ) {
         self.messages = messages
         self.session = session
-        self.preferences = preferences
+        self.settings = settings
         self.calendar = calendar
         self.now = now
         self.searchDelay = searchDelay
@@ -416,7 +416,7 @@ final class MessageListModel {
             // The first load, or the first since a visit ended.
             beginVisit()
         }
-        let order = preferences?.order ?? .newestFirst
+        let order = settings?.messageOrder ?? .newestFirst
         // A deep link's message is listed even under Unread when it's been
         // read already, so there's a row to land on. It's about to be opened,
         // which would make it the sticky message anyway.

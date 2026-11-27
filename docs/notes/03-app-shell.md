@@ -106,4 +106,4 @@ to the launch state.
   `RootView` and add the open message to `ReadingSession`. Reload the sidebar after read
   state changes.
 - **#9**: `ListTypography.defaultFontSize` moves into the settings. Consider folding
-  `SidebarPreferences` into a single `AppSettings`.
+  `SidebarPreferences` into a single `AppSettings`. (Done: see `08-typography-settings.md`.)

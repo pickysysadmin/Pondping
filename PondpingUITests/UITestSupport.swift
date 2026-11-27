@@ -204,6 +204,100 @@ enum UITest {
         return element("settings.root", in: app).waitForExistence(timeout: 10)
     }
 
+    // MARK: - Scrolling and popovers (#9, from Pondscroll)
+
+    /// One scroll gesture. `swipeUp()` on an AppKit application fails ("Unable
+    /// to find hit point"), so the Mac scrolls a scroll view by wheel delta.
+    @MainActor
+    static func scroll(_ element: XCUIElement, towardsEnd: Bool) {
+        #if os(macOS)
+        element.scroll(byDeltaX: 0, deltaY: towardsEnd ? -180 : 180)
+        #else
+        if towardsEnd { element.swipeUp() } else { element.swipeDown() }
+        #endif
+    }
+
+    /// Scrolls until an identifier resolves, or gives up. A `Form` is lazy in
+    /// both directions, so a row out of view doesn't exist at all. Searches
+    /// down, then back up past the start. On the Mac every scroll view is
+    /// scrolled, because the main window and the Settings window can both be
+    /// up and which comes back first isn't fixed.
+    @MainActor
+    static func scrollTo(_ identifier: String, in app: XCUIApplication, attempts: Int = 8) -> Bool {
+        let target = element(identifier, in: app)
+        if target.exists { return true }
+        for towardsEnd in [true, false] {
+            for _ in 0..<(towardsEnd ? attempts : attempts * 2) {
+                #if os(macOS)
+                let scrollables = app.scrollViews.allElementsBoundByIndex
+                #else
+                let scrollables = [app as XCUIElement]
+                #endif
+                for scrollable in scrollables { scroll(scrollable, towardsEnd: towardsEnd) }
+                if target.exists { return true }
+            }
+        }
+        return target.exists
+    }
+
+    /// Opens a typography popover by its button, and waits for `control`.
+    /// `.firstMatch`: a toolbar button's identifier matches its image too.
+    @discardableResult
+    @MainActor
+    static func openTypography(_ identifier: String, in app: XCUIApplication, expecting control: String) -> Bool {
+        let button = app.buttons[identifier].firstMatch
+        guard button.waitForExistence(timeout: 10) else { return false }
+        button.tapOrClick()
+        return element(control, in: app).waitForExistence(timeout: 10)
+    }
+
+    /// Closes an open popover and waits until it's gone, because a popover
+    /// still up swallows the next tap. iOS taps UIKit's dismiss region by name
+    /// (Pondscroll found a fixed point could land on content instead).
+    @discardableResult
+    @MainActor
+    static func dismissPopover(_ control: String, in app: XCUIApplication) -> Bool {
+        let target = element(control, in: app)
+        for _ in 0..<3 {
+            guard target.exists else { return true }
+            #if os(macOS)
+            app.typeKey(.escape, modifierFlags: [])
+            #else
+            let dismissRegion = app.otherElements["PopoverDismissRegion"]
+            if dismissRegion.exists {
+                dismissRegion.tapOrClick()
+            } else {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+            }
+            #endif
+            if target.waitForNonExistence(timeout: 2) { return true }
+        }
+        return !target.exists
+    }
+
+    /// Flips a `Toggle` in a `Form`. iOS reports it as a switch, and the
+    /// switch itself (not the row's label) takes the tap. The Mac draws a
+    /// checkbox or a switch.
+    @MainActor
+    static func flip(_ identifier: String, in app: XCUIApplication) {
+        #if os(macOS)
+        element(identifier, in: app).click()
+        #else
+        let toggle = app.switches[identifier].firstMatch
+        let knob = toggle.switches.firstMatch
+        (knob.exists ? knob : toggle).tap()
+        #endif
+    }
+
+    /// A toggle's state: "1" or "0" on both platforms (`value` as a number on
+    /// the Mac, a string on iOS).
+    @MainActor
+    static func isOn(_ identifier: String, in app: XCUIApplication) -> Bool {
+        let value = element(identifier, in: app).value
+        if let number = value as? Int { return number == 1 }
+        return (value as? String) == "1"
+    }
+
     /// Closes Settings. macOS uses the window's close button rather than ⌘W,
     /// which closes whichever window is key and once closed the main window
     /// in Pondscroll.

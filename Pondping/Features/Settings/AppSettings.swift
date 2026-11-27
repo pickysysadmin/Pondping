@@ -1,0 +1,253 @@
+//
+//  AppSettings.swift
+//  Pondping
+//
+
+import SwiftUI
+
+// MARK: - Appearance
+
+/// The three-way theme picker in Settings (#9). Copied from Pondscroll.
+///
+/// Applied with one `preferredColorScheme` per window (`PondpingApp`). Nothing
+/// that draws a message reads it: the palette's colours follow
+/// `\.colorScheme`, so they come along on their own.
+nonisolated enum AppTheme: String, CaseIterable, Identifiable, Sendable {
+    case automatic
+    case light
+    case dark
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .automatic: "Automatic"
+        case .light: "Light"
+        case .dark: "Dark"
+        }
+    }
+
+    /// Nil means "follow the system", which is what `preferredColorScheme`
+    /// wants for the automatic case.
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .automatic: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+}
+
+// MARK: - Settings
+
+/// Every persisted user setting (#9). Adapted from Pondscroll's `AppSettings`.
+///
+/// **One owner instead of two.** #5's `SidebarPreferences` and #8's
+/// `MessagePreferences` were folded in here, as Pondscroll did, keeping their
+/// keys, so a development install keeps its sort, hide-read and order.
+///
+/// **Local only.** There's no iCloud mirror, by decision (#20), so Pondscroll's
+/// `CloudSettingsSyncing` and its key lists didn't come across. Credentials
+/// live in the Keychain (`NtfyCredentialStore`) and never pass through here.
+///
+/// **The list and the message body have separate type settings.** A dense list
+/// of headlines and a long message are read at different sizes, and changing
+/// one mustn't move the other (Pondscroll's list and reader). The list's pair
+/// is set from Pane 2's bar, and the body's from the detail's toolbar. Both
+/// are in Settings, under Appearance.
+@MainActor
+@Observable
+final class AppSettings {
+
+    /// Body size, the base `ListTypography`'s offsets are measured from.
+    nonisolated static let defaultFontSize: Double = 17
+    /// Small enough to be dense, large enough to be an accessibility setting in
+    /// its own right. Dynamic Type multiplies whatever is chosen here
+    /// (`ListTypography.dynamicTypeScale`), so the range is before scaling.
+    nonisolated static let fontSizeRange: ClosedRange<Double> = 12...28
+    nonisolated static let fontSizeStep: Double = 1
+
+    nonisolated enum Key {
+        static let listFontSize = "ca.pickysysadmin.Pondping.list.fontSize"
+        static let listFontFamily = "ca.pickysysadmin.Pondping.list.fontFamily"
+        static let bodyFontSize = "ca.pickysysadmin.Pondping.body.fontSize"
+        static let bodyFontFamily = "ca.pickysysadmin.Pondping.body.fontFamily"
+        static let theme = "ca.pickysysadmin.Pondping.appearance.theme"
+        // The next three are #5's and #8's keys, unchanged.
+        static let sidebarSort = "ca.pickysysadmin.Pondping.sidebar.sort"
+        static let hidesRead = "ca.pickysysadmin.Pondping.sidebar.hidesRead"
+        static let messageOrder = "ca.pickysysadmin.Pondping.messages.order"
+        static let marksReadOnOpen = "ca.pickysysadmin.Pondping.reading.marksReadOnOpen"
+        static let rendersMarkdown = "ca.pickysysadmin.Pondping.reading.rendersMarkdown"
+    }
+
+    private let storage: any SettingsStoring
+
+    // MARK: List typography (Pane 2)
+
+    /// Clamped on write, so a stored value from a build with a wider range, or
+    /// a caller that steps past the end, can't produce unreadable text. The
+    /// re-entrant assignment runs `didSet` again and stores the clamped value.
+    var listFontSize: Double = AppSettings.defaultFontSize {
+        didSet {
+            let clamped = Self.clamp(listFontSize)
+            guard clamped == listFontSize else {
+                listFontSize = clamped
+                return
+            }
+            storage.setDouble(listFontSize, forKey: Key.listFontSize)
+        }
+    }
+
+    var listFontFamily: AppFontFamily = .system {
+        didSet { storage.setString(listFontFamily.rawValue, forKey: Key.listFontFamily) }
+    }
+
+    /// What Pane 2 builds its fonts from. The view fills in the Dynamic Type
+    /// scale, because this object has no environment to read it from.
+    var listTypography: ListTypography {
+        ListTypography(fontSize: listFontSize, family: listFontFamily)
+    }
+
+    var canIncreaseListFontSize: Bool { listFontSize < Self.fontSizeRange.upperBound }
+    var canDecreaseListFontSize: Bool { listFontSize > Self.fontSizeRange.lowerBound }
+    var isListTypographyDefault: Bool {
+        listFontSize == Self.defaultFontSize && listFontFamily == .system
+    }
+
+    func increaseListFontSize() { listFontSize += Self.fontSizeStep }
+    func decreaseListFontSize() { listFontSize -= Self.fontSizeStep }
+
+    func resetListTypography() {
+        listFontSize = Self.defaultFontSize
+        listFontFamily = .system
+    }
+
+    // MARK: Body typography (the detail)
+
+    /// The detail's size and family. Same range, step and clamping as the
+    /// list's: two settings, one scale.
+    var bodyFontSize: Double = AppSettings.defaultFontSize {
+        didSet {
+            let clamped = Self.clamp(bodyFontSize)
+            guard clamped == bodyFontSize else {
+                bodyFontSize = clamped
+                return
+            }
+            storage.setDouble(bodyFontSize, forKey: Key.bodyFontSize)
+        }
+    }
+
+    var bodyFontFamily: AppFontFamily = .system {
+        didSet { storage.setString(bodyFontFamily.rawValue, forKey: Key.bodyFontFamily) }
+    }
+
+    /// What the detail builds its fonts from: the same roles as the list's,
+    /// from the body's own pair. The detail's header (topic, time, tags) is
+    /// part of reading the message, so it follows the body too.
+    var bodyTypography: ListTypography {
+        ListTypography(fontSize: bodyFontSize, family: bodyFontFamily)
+    }
+
+    var canIncreaseBodyFontSize: Bool { bodyFontSize < Self.fontSizeRange.upperBound }
+    var canDecreaseBodyFontSize: Bool { bodyFontSize > Self.fontSizeRange.lowerBound }
+    var isBodyTypographyDefault: Bool {
+        bodyFontSize == Self.defaultFontSize && bodyFontFamily == .system
+    }
+
+    func increaseBodyFontSize() { bodyFontSize += Self.fontSizeStep }
+    func decreaseBodyFontSize() { bodyFontSize -= Self.fontSizeStep }
+
+    func resetBodyTypography() {
+        bodyFontSize = Self.defaultFontSize
+        bodyFontFamily = .system
+    }
+
+    // MARK: Appearance
+
+    var theme: AppTheme = .automatic {
+        didSet { storage.setString(theme.rawValue, forKey: Key.theme) }
+    }
+
+    // MARK: Sidebar (#5)
+
+    var sidebarSort: SidebarSort = .recentActivity {
+        didSet { storage.setString(sidebarSort.rawValue, forKey: Key.sidebarSort) }
+    }
+
+    /// Off by default, so a fresh install shows every topic it subscribed to.
+    var hidesReadTopics = false {
+        didSet { storage.setBool(hidesReadTopics, forKey: Key.hidesRead) }
+    }
+
+    // MARK: Reading
+
+    /// Which end of a topic Pane 2 starts from (#8).
+    var messageOrder: MessageOrder = .newestFirst {
+        didSet { storage.setString(messageOrder.rawValue, forKey: Key.messageOrder) }
+    }
+
+    /// Whether opening a message marks it read. On by default, as in #7.
+    ///
+    /// Off, a message stays unread until the detail's toggle, a swipe or
+    /// mark-all says otherwise, for someone who wants the unread view as a
+    /// to-do list. **The last-read marker moves on open either way**: it's a
+    /// position, not read state (#8), and the divider has to follow the
+    /// reader whatever this says.
+    var marksReadOnOpen = true {
+        didSet { storage.setBool(marksReadOnOpen, forKey: Key.marksReadOnOpen) }
+    }
+
+    /// Whether a `text/markdown` body is rendered in the detail. Off, it's
+    /// shown as the publisher sent it, with its links still tappable.
+    ///
+    /// The list's preview is plain text either way: one line of `**` and `#`
+    /// says nothing a reader needs. The per-topic "always render markdown"
+    /// switch #7 deferred needs a V2 schema and is still deferred.
+    var rendersMarkdown = true {
+        didSet { storage.setBool(rendersMarkdown, forKey: Key.rendersMarkdown) }
+    }
+
+    // MARK: Lifecycle
+
+    init(storage: any SettingsStoring) {
+        self.storage = storage
+        // Property observers don't run during `init`, so reading stored values
+        // here doesn't write them straight back out.
+        if let stored = storage.double(forKey: Key.listFontSize) {
+            listFontSize = Self.clamp(stored)
+        }
+        if let family = storage.string(forKey: Key.listFontFamily).flatMap(AppFontFamily.init(rawValue:)) {
+            listFontFamily = family
+        }
+        if let stored = storage.double(forKey: Key.bodyFontSize) {
+            bodyFontSize = Self.clamp(stored)
+        }
+        if let family = storage.string(forKey: Key.bodyFontFamily).flatMap(AppFontFamily.init(rawValue:)) {
+            bodyFontFamily = family
+        }
+        // An unknown raw value, from some later build, leaves the default.
+        if let stored = storage.string(forKey: Key.theme).flatMap(AppTheme.init(rawValue:)) {
+            theme = stored
+        }
+        if let stored = storage.string(forKey: Key.sidebarSort).flatMap(SidebarSort.init(rawValue:)) {
+            sidebarSort = stored
+        }
+        if let stored = storage.bool(forKey: Key.hidesRead) {
+            hidesReadTopics = stored
+        }
+        if let stored = storage.string(forKey: Key.messageOrder).flatMap(MessageOrder.init(rawValue:)) {
+            messageOrder = stored
+        }
+        if let stored = storage.bool(forKey: Key.marksReadOnOpen) {
+            marksReadOnOpen = stored
+        }
+        if let stored = storage.bool(forKey: Key.rendersMarkdown) {
+            rendersMarkdown = stored
+        }
+    }
+
+    nonisolated private static func clamp(_ size: Double) -> Double {
+        min(max(size, fontSizeRange.lowerBound), fontSizeRange.upperBound)
+    }
+}

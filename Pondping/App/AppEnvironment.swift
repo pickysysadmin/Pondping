@@ -76,8 +76,9 @@ final class AppEnvironment {
     let store: SwiftDataStore
     let isUITesting: Bool
     let readingSession: ReadingSessionStore
-    let sidebarPreferences: SidebarPreferences
-    let messagePreferences: MessagePreferences
+    /// Every user setting (#9), stored in the same `UserDefaults` suite as
+    /// the reading session.
+    let settings: AppSettings
     let sidebar: SidebarModel
     /// Pane 2 (#7). Here rather than in the view, so sync can reload it with
     /// the sidebar after every write.
@@ -147,12 +148,11 @@ final class AppEnvironment {
         )
         let readingSession = ReadingSessionStore(storage: storage)
         self.readingSession = readingSession
-        self.sidebarPreferences = SidebarPreferences(storage: storage)
-        let messagePreferences = MessagePreferences(storage: storage)
-        self.messagePreferences = messagePreferences
+        let settings = AppSettings(storage: storage)
+        self.settings = settings
         let sidebar = SidebarModel(subscriptions: store, messages: store)
         self.sidebar = sidebar
-        let messageList = MessageListModel(messages: store, session: readingSession, preferences: messagePreferences)
+        let messageList = MessageListModel(messages: store, session: readingSession, settings: settings)
         self.messageList = messageList
 
         // A test run gets neither the Keychain nor the network. The Keychain

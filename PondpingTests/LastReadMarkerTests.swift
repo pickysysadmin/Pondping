@@ -21,7 +21,7 @@ struct LastReadMarkerTests {
         markerAt marker: Int? = 4,
         order: MessageOrder = .newestFirst,
         filter: ReadFilter = .all
-    ) async throws -> (MessageListModel, SwiftDataStore, SubscriptionSnapshot, MessagePreferences) {
+    ) async throws -> (MessageListModel, SwiftDataStore, SubscriptionSnapshot, AppSettings) {
         let (store, subscription) = try await makeStoreWithSubscription()
         try await store.upsert(Sample.messages(10), subscriptionID: subscription.id, advancesSyncMarker: true)
         if let marker {
@@ -29,17 +29,17 @@ struct LastReadMarkerTests {
             try await store.setRead(read, true)
             try await store.advanceLastRead(to: read)
         }
-        let preferences = MessagePreferences(storage: InMemorySettingsStore())
-        preferences.order = order
+        let settings = AppSettings(storage: InMemorySettingsStore())
+        settings.messageOrder = order
         let model = MessageListModel(
             messages: store,
-            preferences: preferences,
+            settings: settings,
             now: { TestDate.reference.addingTimeInterval(3_600) },
             searchDelay: .zero
         )
         model.setReadFilter(filter)
         model.setScope(.subscription(subscription.id))
-        return (model, store, subscription, preferences)
+        return (model, store, subscription, settings)
     }
 
     private func id(_ subscription: SubscriptionSnapshot, _ index: Int) -> MessageID {
@@ -325,22 +325,14 @@ struct LastReadMarkerTests {
         #expect(fresh.scrollRequest?.target == .top)
     }
 
-    @Test("The order is a stored preference")
-    func orderPersists() {
-        let storage = InMemorySettingsStore()
-        MessagePreferences(storage: storage).order = .oldestFirst
-        #expect(MessagePreferences(storage: storage).order == .oldestFirst)
-        #expect(MessagePreferences(storage: InMemorySettingsStore()).order == .newestFirst)
-    }
-
     @Test("Oldest first keeps the newest messages when the list is cut at the limit")
     func oldestFirstKeepsNewest() async throws {
         let (store, sub) = try await makeStoreWithSubscription()
         let count = MessageListModel.fetchLimit + 5
         try await store.upsert(Sample.messages(count), subscriptionID: sub.id, advancesSyncMarker: true)
-        let preferences = MessagePreferences(storage: InMemorySettingsStore())
-        preferences.order = .oldestFirst
-        let model = MessageListModel(messages: store, preferences: preferences, searchDelay: .zero)
+        let settings = AppSettings(storage: InMemorySettingsStore())
+        settings.messageOrder = .oldestFirst
+        let model = MessageListModel(messages: store, settings: settings, searchDelay: .zero)
         model.setReadFilter(.all)
         model.setScope(.subscription(sub.id))
         await model.load()

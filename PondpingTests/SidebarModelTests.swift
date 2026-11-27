@@ -161,34 +161,3 @@ struct SidebarModelTests {
         #expect(model.emptyState(visibleTopicCount: 0) == .noServers)
     }
 }
-
-/// The sort and hide-read options persist through `SettingsStoring` (#5).
-@Suite("Sidebar preferences")
-@MainActor
-struct SidebarPreferencesTests {
-
-    @Test("Defaults are recent activity with every topic shown")
-    func defaults() {
-        let preferences = SidebarPreferences(storage: InMemorySettingsStore())
-        #expect(preferences.sort == .recentActivity)
-        #expect(preferences.hidesRead == false)
-    }
-
-    @Test("Changes survive a relaunch")
-    func roundTrip() {
-        let storage = InMemorySettingsStore()
-        let first = SidebarPreferences(storage: storage)
-        first.sort = .name
-        first.hidesRead = true
-
-        let second = SidebarPreferences(storage: storage)
-        #expect(second.sort == .name)
-        #expect(second.hidesRead == true)
-    }
-
-    @Test("An unknown stored sort falls back to the default")
-    func unknownSort() {
-        let storage = InMemorySettingsStore(strings: ["ca.pickysysadmin.Pondping.sidebar.sort": "byColour"])
-        #expect(SidebarPreferences(storage: storage).sort == .recentActivity)
-    }
-}

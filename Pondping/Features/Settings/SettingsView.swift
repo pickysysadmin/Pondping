@@ -5,40 +5,229 @@
 
 import SwiftUI
 
-/// The settings pane. A sheet on iOS and iPadOS, and the `Settings` scene on
-/// macOS (⌘,), as in Pondscroll.
+/// The settings pane (#9). A sheet on iOS and iPadOS, and the `Settings` scene
+/// on macOS (⌘,), as in Pondscroll, whose layout this follows: an inset
+/// grouped form, segmented pickers with their names drawn above them, and
+/// grey footers.
 ///
-/// The message order arrived with #8. Appearance arrives with #9, attachments with
-/// #10, retention with #11, and Acknowledgements (with the ntfy-ios MIT
-/// notice) before release.
+/// Every section reads and writes `environment.settings`, except Servers,
+/// which goes through `SubscriptionManager` like the sidebar's server menu.
+/// Notifications and Storage are placeholders that #12 and #13, and #10 and
+/// #11, fill.
 struct SettingsView: View {
 
     @Environment(AppEnvironment.self) private var environment
 
+    @State private var isShowingAddServer = false
+    @State private var isShowingAcknowledgements = false
+    @State private var pendingRemoval: SidebarModel.ServerSection?
+
     var body: some View {
-        @Bindable var messagePreferences = environment.messagePreferences
+        @Bindable var settings = environment.settings
 
         Form {
-            Section {
-                Picker("Message Order", selection: $messagePreferences.order) {
-                    ForEach(MessageOrder.allCases, id: \.self) { order in
-                        Text(order.title).tag(order)
-                    }
-                }
-                .accessibilityIdentifier("settings.messageOrder")
-            } header: {
-                Text("Reading")
-            } footer: {
-                Text("Oldest first reads a topic from the top down, like a thread. Either way, a topic opens where you stopped reading.")
-            }
-
-            Section("About") {
-                LabeledContent("App", value: AppInfo.name)
-            }
+            serversSection
+            appearanceSection($settings)
+            readingSection($settings)
+            notificationsSection
+            storageSection
+            aboutSection
         }
         .formStyle(.grouped)
         .navigationTitle("Settings")
         .accessibilityIdentifier("settings.root")
+        .sheet(isPresented: $isShowingAddServer) {
+            AddServerView()
+                .preferredColorScheme(settings.theme.colorScheme)
+        }
+        .sheet(isPresented: $isShowingAcknowledgements) {
+            AcknowledgementsView()
+                .preferredColorScheme(settings.theme.colorScheme)
+        }
+        .alert(
+            pendingRemoval.map { "Remove \($0.host)?" } ?? "",
+            isPresented: Binding(
+                get: { pendingRemoval != nil },
+                set: { if !$0 { pendingRemoval = nil } }
+            ),
+            presenting: pendingRemoval
+        ) { section in
+            Button("Remove Server", role: .destructive) {
+                Task { try? await environment.subscriptionManager.removeServer(id: section.id) }
+            }
+            .accessibilityIdentifier("settings.servers.confirmRemove")
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            // The sidebar's wording, so the two ways in say the same thing.
+            Text("Its topics and their messages are deleted from this device, along with its sign-in.")
+        }
+    }
+
+    // MARK: - Servers
+
+    /// The servers the sidebar heads its sections with. Topics are added and
+    /// renamed from the sidebar, where they're listed, so this section only
+    /// adds and removes servers.
+    private var serversSection: some View {
+        Section {
+            ForEach(environment.sidebar.sections) { section in
+                HStack {
+                    VStack(alignment: .leading, spacing: Spacing.tight) {
+                        Text(section.host)
+                            .foregroundStyle(Palette.primaryText)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Text(Self.serverDetail(section))
+                            .font(.footnote)
+                            .foregroundStyle(Palette.secondaryText)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("settings.server.\(section.host)")
+                    Spacer(minLength: Spacing.medium)
+                    Button(role: .destructive) {
+                        pendingRemoval = section
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Remove \(section.host)")
+                    .accessibilityIdentifier("settings.server.\(section.host).remove")
+                }
+            }
+
+            Button("Add Server…") { isShowingAddServer = true }
+                .accessibilityIdentifier("settings.servers.add")
+        } header: {
+            Text("Servers")
+        } footer: {
+            Text("Add topics and rename them from the sidebar. Removing a server deletes its topics and messages from this device. Nothing changes on the server.")
+        }
+    }
+
+    nonisolated static func serverDetail(_ section: SidebarModel.ServerSection) -> String {
+        let count = section.topics.count
+        let topics = count == 1 ? "1 topic" : "\(count) topics"
+        return section.lacksInstantPush ? "\(topics) · No instant push" : topics
+    }
+
+    // MARK: - Appearance
+
+    private func appearanceSection(_ settings: Bindable<AppSettings>) -> some View {
+        Group {
+            Section {
+                // A segmented picker in a `Form` hides its label on iOS, so the
+                // name is drawn above it and the label is kept for VoiceOver
+                // only (Pondscroll).
+                VStack(alignment: .leading, spacing: Spacing.small) {
+                    Text("App Theme")
+                        .foregroundStyle(Palette.primaryText)
+                    Picker("App Theme", selection: settings.theme) {
+                        ForEach(AppTheme.allCases) { theme in
+                            Text(theme.displayName).tag(theme)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("settings.appearance.theme")
+                }
+            } header: {
+                Text("Appearance")
+            }
+
+            // One section per setting, each headed by what it sets, rather than
+            // two near-identical blocks in one section that only their order
+            // tells apart.
+            Section {
+                TypographyControls(target: .list, showsTitle: false)
+            } header: {
+                Text(TypographyTarget.list.title)
+            } footer: {
+                Text("Also in the list's bar, behind the text button.")
+            }
+
+            Section {
+                TypographyControls(target: .body, showsTitle: false)
+            } header: {
+                Text(TypographyTarget.body.title)
+            } footer: {
+                Text("The size of a message you've opened. Also in its toolbar, behind the text button. Both sizes grow with the system's text size.")
+            }
+        }
+    }
+
+    // MARK: - Reading
+
+    private func readingSection(_ settings: Bindable<AppSettings>) -> some View {
+        Section {
+            Picker("Message Order", selection: settings.messageOrder) {
+                ForEach(MessageOrder.allCases, id: \.self) { order in
+                    Text(order.title).tag(order)
+                }
+            }
+            .accessibilityIdentifier("settings.messageOrder")
+
+            Toggle("Mark Read When Opened", isOn: settings.marksReadOnOpen)
+                .accessibilityIdentifier("settings.reading.marksReadOnOpen")
+
+            Toggle("Render Markdown", isOn: settings.rendersMarkdown)
+                .accessibilityIdentifier("settings.reading.rendersMarkdown")
+        } header: {
+            Text("Reading")
+        } footer: {
+            Text("Oldest first reads a topic from the top down, like a thread. Either way, a topic opens where you stopped reading. With Mark Read When Opened off, a message stays unread until you mark it. Render Markdown formats messages sent as Markdown; off, they show as sent.")
+        }
+    }
+
+    // MARK: - Placeholders
+
+    /// #12 and #13 fill this: the relay, permission, and per-topic sounds.
+    private var notificationsSection: some View {
+        Section {
+            Text("Not available yet")
+                .foregroundStyle(Palette.secondaryText)
+                .accessibilityIdentifier("settings.notifications.placeholder")
+        } header: {
+            Text("Notifications")
+        } footer: {
+            Text("New messages arrive while Pondping is open. Push notifications come in a later version.")
+        }
+    }
+
+    /// #10 (kept attachments) and #11 (retention) fill this.
+    private var storageSection: some View {
+        Section {
+            Text("Not available yet")
+                .foregroundStyle(Palette.secondaryText)
+                .accessibilityIdentifier("settings.storage.placeholder")
+        } header: {
+            Text("Storage")
+        } footer: {
+            Text("Messages are kept on this device until you delete them. Retention and attachment settings come in a later version.")
+        }
+    }
+
+    // MARK: - About
+
+    private var aboutSection: some View {
+        Section {
+            LabeledContent("Version") {
+                Text(AppVersion.short)
+                    .foregroundStyle(Palette.secondaryText)
+                    .accessibilityIdentifier("settings.about.version")
+            }
+            LabeledContent("Build") {
+                Text(AppVersion.build)
+                    .monospacedDigit()
+                    .foregroundStyle(Palette.secondaryText)
+                    .accessibilityIdentifier("settings.about.build")
+            }
+            Button("Acknowledgements") { isShowingAcknowledgements = true }
+                .accessibilityIdentifier("settings.about.acknowledgements")
+        } header: {
+            Text("About")
+        } footer: {
+            Text("\(AppInfo.name) collects no analytics and keeps your messages on this device.")
+        }
     }
 }
 

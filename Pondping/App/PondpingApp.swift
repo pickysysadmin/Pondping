@@ -19,6 +19,10 @@ struct PondpingApp: App {
         WindowGroup {
             RootView()
                 .environment(environment)
+                // The whole theme setting (#9): the palette follows
+                // `\.colorScheme`. Here rather than in `RootView`, because the
+                // preference travels up to the window's host.
+                .preferredColorScheme(environment.settings.theme.colorScheme)
         }
         #if os(macOS)
         .defaultSize(width: 1100, height: 800)
@@ -31,7 +35,8 @@ struct PondpingApp: App {
         Settings {
             SettingsView()
                 .environment(environment)
-                .frame(minWidth: 520, minHeight: 400)
+                .preferredColorScheme(environment.settings.theme.colorScheme)
+                .frame(minWidth: 520, minHeight: 560)
         }
         #endif
     }

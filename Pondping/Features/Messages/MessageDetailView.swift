@@ -31,8 +31,10 @@ struct MessageDetailView: View {
     @State private var pendingHTTPAction: NtfyAction?
     @State private var actionStatus: String?
 
+    /// The body's size and family (#9), apart from the list's, times
+    /// Dynamic Type.
     private var typography: ListTypography {
-        var typography = ListTypography.default
+        var typography = environment.settings.bodyTypography
         typography.dynamicTypeScale = dynamicTypeScale
         return typography
     }
@@ -145,7 +147,7 @@ struct MessageDetailView: View {
 
     @ViewBuilder
     private func bodyView(_ message: MessageSnapshot) -> some View {
-        if message.isMarkdown {
+        if message.isMarkdown, environment.settings.rendersMarkdown {
             MarkdownView(blocks: blocks, typography: typography)
         } else {
             Text(PlainText.linkified(message.body))
@@ -214,6 +216,8 @@ struct MessageDetailView: View {
     private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
             if let message {
+                TypographyButton(target: .body, identifier: "detail.typography")
+
                 Button {
                     Clipboard.copy(Self.copyText(for: message))
                 } label: {
@@ -251,7 +255,9 @@ struct MessageDetailView: View {
         }
         hasLoaded = true
 
-        if markingRead, !found.isRead {
+        // The marker moves on open whatever this says (#8). Only read state
+        // follows the setting (#9).
+        if markingRead, !found.isRead, environment.settings.marksReadOnOpen {
             try? await environment.store.setRead(found.id, true)
             message = try? await environment.store.message(id: messageID)
             await environment.sidebar.load()
