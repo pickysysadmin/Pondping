@@ -152,13 +152,14 @@ back from the detail keeps the view instance, so it still doesn't load twice.
 
 **UI-test changes.** `messages.root` is now a `List`, and UIKit doesn't report a
 collection view as hittable, so `UITest.showSidebar` and the relaunch test check
-`messages.title` instead. `UITest.goBack` closes the detail: it presses `BackButton` on
-iOS and types ⌘[ on the Mac. `UITest.waitForText` waits for a label or value.
+`messages.title` instead. `UITest.goBack` closes the detail with the navigation's Back button
+(`BackButton` on iOS, the toolbar's `Back` on the Mac) and returns whether the detail
+went away. `UITest.waitForText` waits for a label or value.
 
-The macOS UI suite wasn't run this session, because it needs Eric at the machine to
-grant automation. `MessageFlowTests` uses `tapOrClick`, `filterSegment` and ⌘[ so it
-should run there unchanged. If it doesn't, the likely places are the confirmation
-dialog's button and the `List(selection:)` row click.
+**The UI suite is green on iPhone, iPad and Mac.** The first Mac run found that **⌘[
+does nothing in a SwiftUI `NavigationStack` on macOS 27**. The helper had sent ⌘[ to go
+back, and the detail stayed open. The test now clicks the toolbar's Back button. Binding
+⌘[ (and a menu command) for Mac users is noted on #16.
 
 ## For later issues
 
@@ -173,5 +174,7 @@ dialog's button and the `List(selection:)` row click.
   a V2 schema.
 - **#10:** `MessageDetailView.attachmentSection` is the slot. It shows the name and
   size and fetches nothing.
+- **#16:** ⌘[ doesn't go back from the detail on the Mac. Add a Go Back command
+  (⌘[) that pops `RootView.path`.
 - **#17:** `MessageRow` parses markdown once per load. A 500-row list of long markdown
   bodies is the place to measure first.

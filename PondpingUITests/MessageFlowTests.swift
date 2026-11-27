@@ -31,7 +31,7 @@ nonisolated final class MessageFlowTests: XCTestCase {
 
         // Opening marked it read, and on the way back it's still listed
         // under Unread as the sticky message.
-        UITest.goBack(in: app)
+        XCTAssertTrue(UITest.goBack(in: app), "Back should close the detail")
         XCTAssertTrue(UITest.waitForText("\(UITest.Fixture.renamedUnread - 1) unread", of: subtitle))
         XCTAssertTrue(newest.waitForExistence(timeout: 5), "the message just read stays visible")
 

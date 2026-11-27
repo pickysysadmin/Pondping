@@ -133,26 +133,28 @@ enum UITest {
         segment.isSelected || (segment.value as? Int) == 1
     }
 
-    /// Closes the message detail (#7). ⌘[ on the Mac. On iOS, the
-    /// navigation bar's back button, which UIKit identifies as `BackButton`
-    /// on both the phone's stack and the iPad's detail column.
+    /// Closes the message detail (#7) with the navigation's Back button, and
+    /// says whether the detail actually went away.
+    ///
+    /// On the Mac it's the toolbar's `Back` button. ⌘[ does nothing there:
+    /// SwiftUI's `NavigationStack` doesn't bind it (seen on macOS 27). On iOS
+    /// UIKit identifies the button as `BackButton`, on the phone's stack and
+    /// the iPad's detail column alike.
+    @discardableResult
     @MainActor
-    static func goBack(in app: XCUIApplication) {
+    static func goBack(in app: XCUIApplication) -> Bool {
         #if os(macOS)
-        app.typeKey("[", modifierFlags: .command)
+        let back = app.buttons["Back"].firstMatch
         #else
         let back = app.navigationBars.buttons["BackButton"].firstMatch
-        if back.waitForExistence(timeout: 5) {
-            back.tapOrClick()
-        } else {
-            app.navigationBars.buttons.element(boundBy: 0).tapOrClick()
-        }
         #endif
+        guard back.waitForExistence(timeout: 5) else { return false }
+        back.tapOrClick()
         let gone = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == false"),
             object: element("detail.root", in: app)
         )
-        _ = XCTWaiter.wait(for: [gone], timeout: 10)
+        return XCTWaiter.wait(for: [gone], timeout: 10) == .completed
     }
 
     /// Waits for an element's text (`XCUIElement.text`) to become `expected`.
