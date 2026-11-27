@@ -64,6 +64,10 @@ table as the shape, not exact figures.
   became 1 worker on 2026-11-26. `WORKERS=2` still works. Rerun
   `scripts/bench-tests.sh` when #17 grows the UI suite, and switch back if two workers
   win.
+  For scale: on Pondscroll's 43-test UI suite the same day, two workers took 666 s against
+  1052 s for one (37% faster), at a median of 45% CPU against 14%. Somewhere between 4 and
+  43 tests, parallel starts to pay. `GENTLE=1` took 1107 s there, with a median of 22%,
+  and was over 80% for 1% of the run.
 - The mode is opt-in. Unit tests (`GENTLE=1 scripts/run-tests.sh unit`) get only the
   build clamp and the watcher, with no parallel workers to drop. macOS runs get only the
   build clamp, since there's no simulator.
