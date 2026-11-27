@@ -102,8 +102,15 @@ nonisolated final class LiveServerTests: XCTestCase {
 
         // Live before publishing, so the message can only come by the stream:
         // nothing polls again once the first catch-up is done.
-        let connection = UITest.element("sidebar.connection", in: app)
-        let wentLive = await eventually(timeout: 20) { connection.exists && connection.text == "Live" }
+        // As the sidebar shows it: the host, plus the port when one was given.
+        let components = URLComponents(string: config.server)
+        let bareHost = components?.host ?? config.server
+        let host = components?.port.map { "\(bareHost):\($0)" } ?? bareHost
+        let connection = UITest.element("sidebar.server.\(host)", in: app)
+        let wentLive = await eventually(timeout: 20) { connection.exists && connection.text == "\(host), Live" }
+        if !wentLive {
+            print("[LiveServerTests] sidebar:\n\(UITest.element("sidebar.root", in: app).debugDescription)")
+        }
         XCTAssertTrue(
             wentLive,
             "the server's stream should go live, got '\(connection.exists ? connection.text : "no indicator")'"

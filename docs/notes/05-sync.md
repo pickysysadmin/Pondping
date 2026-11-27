@@ -178,6 +178,15 @@ xcodebuild test -scheme Pondping -destination 'platform=macOS' \
 
 xcodebuild passes each `TEST_RUNNER_<NAME>` variable to the test runner as `<NAME>`.
 
+It passed on 2026-11-26 on the Mac, against Eric's self-hosted server with a token. The
+catch-up fetched the topic's cache, the header read "Live", and the published message
+arrived on the stream.
+
+**The server header is one accessibility element**, labelled "host, Live" with the
+identifier `sidebar.server.<host>`. The first live run couldn't find the dot by its own
+identifier: AppKit had folded it into the host's text, with both identifiers glued
+together. So the grouping is now deliberate, and the same on every platform.
+
 ## For later issues
 
 - **#7**: Pane 2 is still a plain `VStack` stand-in. Give the real list

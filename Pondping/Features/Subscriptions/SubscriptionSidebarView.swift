@@ -291,14 +291,21 @@ struct SubscriptionSidebarView: View {
 
     private func serverHeader(_ section: SidebarModel.ServerSection, state: SyncEngine.ServerState) -> some View {
         HStack(spacing: Spacing.tight) {
-            Text(section.host)
-                .font(Typography.serverName)
-                .foregroundStyle(Palette.secondaryText)
-                .textCase(nil)
-                .lineLimit(1)
-                .accessibilityLabel(section.host)
-                .accessibilityIdentifier("sidebar.server.\(section.id.uuidString)")
-            connectionIndicator(state)
+            // The host and its dot are one accessibility element on purpose,
+            // read as "ntfy.example.com, Live". AppKit merged them anyway,
+            // into one element with both identifiers glued together, so the
+            // dot was unaddressable on the Mac (#6's live test).
+            HStack(spacing: Spacing.tight) {
+                Text(section.host)
+                    .font(Typography.serverName)
+                    .foregroundStyle(Palette.secondaryText)
+                    .textCase(nil)
+                    .lineLimit(1)
+                connectionIndicator(state)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Self.serverHeaderLabel(host: section.host, state: state))
+            .accessibilityIdentifier("sidebar.server.\(section.host)")
             Spacer(minLength: Spacing.small)
             #if !os(macOS)
             Menu {
@@ -324,23 +331,37 @@ struct SubscriptionSidebarView: View {
     }
 
     /// A dot rather than a word, so the header stays one line. The word is in
-    /// the accessibility label, and a problem's words are in the notes row.
+    /// the header's accessibility label, and a problem's words are in the
+    /// notes row.
     @ViewBuilder
     private func connectionIndicator(_ state: SyncEngine.ServerState) -> some View {
-        let (color, label): (Color?, String) = switch state {
-        case .idle: (nil, "")
-        case .connecting: (Palette.tertiaryText, "Connecting")
-        case .live: (.green, "Live")
-        case .reconnecting: (.orange, "Reconnecting")
-        case .failed(let problem): (.red, problem.title)
+        let color: Color? = switch state {
+        case .idle: nil
+        case .connecting: Palette.tertiaryText
+        case .live: .green
+        case .reconnecting: .orange
+        case .failed: .red
         }
         if let color {
             Circle()
                 .fill(color)
                 .frame(width: 7, height: 7)
-                .accessibilityLabel(label)
-                .accessibilityIdentifier("sidebar.connection")
         }
+    }
+
+    nonisolated static func connectionWord(_ state: SyncEngine.ServerState) -> String? {
+        switch state {
+        case .idle: nil
+        case .connecting: "Connecting"
+        case .live: "Live"
+        case .reconnecting: "Reconnecting"
+        case .failed(let problem): problem.title
+        }
+    }
+
+    /// "ntfy.example.com, Live", or just the host while idle.
+    nonisolated static func serverHeaderLabel(host: String, state: SyncEngine.ServerState) -> String {
+        [host, connectionWord(state)].compactMap(\.self).joined(separator: ", ")
     }
 
     /// The server's problem and its no-instant-push label, when it has either.
