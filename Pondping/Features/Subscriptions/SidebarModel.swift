@@ -27,7 +27,7 @@ nonisolated enum SidebarSort: String, CaseIterable, Identifiable, Sendable {
 /// Three different situations that each need a different word. A header over
 /// blank space reads as a load that failed rather than a feed that's caught up.
 nonisolated enum SidebarEmptyState: Equatable, Sendable {
-    /// A fresh install. #6 adds the button that fixes it.
+    /// A fresh install.
     case noServers
     /// Servers, but no topics on any of them.
     case noSubscriptions
@@ -41,7 +41,8 @@ nonisolated enum SidebarEmptyState: Equatable, Sendable {
 /// **No `@Query`.** Everything goes through `SubscriptionStore` and
 /// `MessageStore`, so this file doesn't import SwiftData and views never see a
 /// `ModelContext`. The cost is that reloads are explicit: `load()` runs at
-/// launch, and #6 and #7 call it after a sync or a read-state change.
+/// launch, sync calls it after every write (#6), and #7 after a read-state
+/// change.
 ///
 /// **Sorting and hiding happen at draw time, not in `load()`.** Flipping either
 /// option then costs no store round trip, and every count on screen still comes
@@ -61,7 +62,7 @@ final class SidebarModel {
         let newestMessageTime: Date?
 
         /// The letter on the topic's tile. There's no per-topic icon or emoji
-        /// in ntfy to draw instead; #6 decides whether to store one.
+        /// in ntfy to draw instead, and #6 chose not to add one locally.
         var monogram: String {
             title.first(where: { $0.isLetter || $0.isNumber }).map { String($0).uppercased() } ?? "#"
         }
@@ -71,10 +72,14 @@ final class SidebarModel {
     ///
     /// Pondping can talk to several servers, so each gets a section headed by
     /// its host, where Pondscroll's single FreshRSS host heads the whole
-    /// sidebar. #6 labels ntfy.sh's section as having no instant push.
+    /// sidebar.
     nonisolated struct ServerSection: Identifiable, Hashable, Sendable {
         let id: UUID
         let host: String
+        /// ntfy.sh, or a server not pointed at the relay (#6, #20). Its
+        /// section says so, because otherwise the reader waits for pushes
+        /// that will never come.
+        let lacksInstantPush: Bool
         let topics: [TopicRow]
     }
 
@@ -177,6 +182,7 @@ final class SidebarModel {
             ServerSection(
                 id: server.id,
                 host: (try? NtfyServerURL(server.baseURL))?.displayName ?? server.baseURL,
+                lacksInstantPush: !server.usesRelay || server.ntfyServer?.isNtfySH == true,
                 topics: byServer[server.id] ?? []
             )
         }
@@ -202,7 +208,12 @@ final class SidebarModel {
                 topics = topics.filter { $0.unreadCount > 0 || selection == .subscription($0.id) }
                 guard !topics.isEmpty else { return nil }
             }
-            return ServerSection(id: section.id, host: section.host, topics: sorted(topics, by: sort))
+            return ServerSection(
+                id: section.id,
+                host: section.host,
+                lacksInstantPush: section.lacksInstantPush,
+                topics: sorted(topics, by: sort)
+            )
         }
     }
 

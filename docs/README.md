@@ -24,6 +24,7 @@ outline is eric/Pondping#1.
 | `02-persistence.md` | SwiftData persistence (#4): models, the App Group store, the `since=` marker, upsert, mark-all-read, prune, the UI-test fixture, and what #5, #6, #8, #10, #11 and #12 inherit |
 | `03-app-shell.md` | App shell (#5): split view, sidebar sections, sort and hide-read, empty states, the reading session, Settings on each platform, UI-test helpers, and what #6, #7 and #9 inherit |
 | `04-gentle-test-runs.md` | `GENTLE=1` test runs: why there's no hard CPU cap on macOS, how the simulator watcher works, and the benchmark results |
+| `05-sync.md` | Servers, subscriptions and sync (#6): the sync engine, one stream per server, catch-up order, deletes, clears and updates, error classes, the add-server and subscribe flows, ATS, and what #7, #10, #12 and #13 inherit |
 
 ## Conventions
 

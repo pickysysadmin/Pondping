@@ -72,6 +72,7 @@ Pondping/
   Features/Settings/         the separate settings pane                   (#9–#11)
   Persistence/               SwiftData models and store                   (#4)
   Networking/                ntfy API client, models, credentials         (#3)
+  Sync/                      catch-up polls and live streams              (#6)
   Push/                      APNs registration, code shared with the NSE  (#12, #13)
   Resources/                 PrivacyInfo.xcprivacy and other bundled files
 PondpingTests/               Swift Testing unit tests
@@ -97,9 +98,10 @@ flowchart LR
     NSE -- "poll by message ID" --> Server
 ```
 
-- While the app is open, each subscription keeps a live JSON stream to its server
-  (`GET /<topic>/json`). On launch and on background refresh, it catches up with
-  `?since=<last id>`.
+- While the app is open, each **server** keeps one live JSON stream for all its
+  subscriptions (`GET /<topic1>,<topic2>/json`, #6). When the stream opens, and on
+  pull-to-refresh and background refresh (#13), each subscription catches up with
+  `?since=<last id>`. See `05-sync.md`.
 - Everything a view shows comes from the local store, so the app works offline and
   reading is never blocked on the network.
 

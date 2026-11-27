@@ -13,6 +13,7 @@ import SwiftUI
 struct RootView: View {
 
     @Environment(AppEnvironment.self) private var environment
+    @Environment(\.scenePhase) private var scenePhase
 
     /// Nil at launch, deliberately (Pondscroll). A collapsed split view shows
     /// whichever column the selection points at, so launching with `.all`
@@ -28,15 +29,7 @@ struct RootView: View {
     /// the nil launch selection, which alone wasn't enough in Pondscroll.
     @State private var compactColumn = NavigationSplitViewColumn.sidebar
     @State private var readFilter = ReadFilter.unread
-    @State private var sheet: Sheet?
-
-    /// One sheet slot rather than several `.sheet` modifiers, because stacking
-    /// those on one view is unreliable. #6 adds the add-server and subscribe
-    /// cases here.
-    private enum Sheet: String, Identifiable {
-        case settings
-        var id: String { rawValue }
-    }
+    @State private var sheet: RootSheet?
 
     var body: some View {
         NavigationSplitView(
@@ -45,10 +38,7 @@ struct RootView: View {
         ) {
             SubscriptionSidebarView(
                 selection: $selection,
-                isShowingSettings: Binding(
-                    get: { sheet == .settings },
-                    set: { sheet = $0 ? .settings : nil }
-                )
+                sheet: $sheet
             )
             .navigationSplitViewColumnWidth(
                 min: Metrics.sidebarMinWidth,
@@ -76,6 +66,28 @@ struct RootView: View {
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .settings: SettingsSheet()
+            case .addServer: AddServerView()
+            case .subscribe(let serverID): SubscribeView(initialServerID: serverID)
+            case .rename(let subscriptionID): RenameTopicView(subscriptionID: subscriptionID)
+            }
+        }
+        // An unsubscribed or removed topic mustn't stay selected, or Pane 2
+        // would go on showing a topic that isn't there (#6).
+        .onChange(of: environment.sidebar.sections) {
+            if let selection, !environment.sidebar.contains(selection) {
+                self.selection = nil
+            }
+        }
+        // Live streams only while the app is in front (#6). In the
+        // background iOS suspends the sockets anyway; background refresh and
+        // push are #13 and #12. `.inactive` (Control Centre, the app
+        // switcher, a Mac window losing focus) keeps them: it's brief, and
+        // reconnecting after every glance would poll the server each time.
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .active: Task { await environment.sync.startLive() }
+            case .background: environment.sync.stopLive()
+            default: break
             }
         }
         .task {
@@ -86,6 +98,9 @@ struct RootView: View {
             // After the load, because a restored topic has to be checked
             // against what's in the store.
             restoreSession()
+            if scenePhase == .active {
+                await environment.sync.startLive()
+            }
         }
     }
 
@@ -103,6 +118,25 @@ struct RootView: View {
             selection = scope
         } else {
             environment.readingSession.setScope(nil)
+        }
+    }
+}
+
+/// What the one sheet slot can show. One slot rather than several `.sheet`
+/// modifiers, because stacking those on one view is unreliable (#5).
+enum RootSheet: Identifiable, Hashable {
+    case settings
+    case addServer
+    /// Subscribe, with a server preselected when opened from its section.
+    case subscribe(serverID: UUID?)
+    case rename(subscriptionID: UUID)
+
+    var id: String {
+        switch self {
+        case .settings: "settings"
+        case .addServer: "addServer"
+        case .subscribe(let id): "subscribe.\(id?.uuidString ?? "")"
+        case .rename(let id): "rename.\(id.uuidString)"
         }
     }
 }

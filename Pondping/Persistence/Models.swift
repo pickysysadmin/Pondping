@@ -139,8 +139,10 @@ nonisolated final class Subscription {
 
 /// A received ntfy message.
 ///
-/// Only `message` events are stored. Control events never are, and what
-/// `message_delete` and `message_clear` do to a stored row is #6's decision.
+/// Only `message` events are stored. Control events never are. A
+/// `message_delete` removes the row and a `message_clear` marks it read, and
+/// an update (a new id with this row's `sequenceID`) rewrites it in place
+/// (#6).
 @Model
 nonisolated final class Message {
     /// ntfy ids are random per server, and two servers can mint the same one,

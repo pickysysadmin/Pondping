@@ -1,0 +1,174 @@
+//
+//  SubscriptionManagerTests.swift
+//  PondpingTests
+//
+
+import Foundation
+import Testing
+@testable import Pondping
+
+/// Adding servers and subscribing (#6), against a scripted server.
+@MainActor
+@Suite("Subscription manager")
+struct SubscriptionManagerTests {
+
+    let store: SwiftDataStore
+    let stub = StubNtfyAPI()
+    let credentials = EphemeralCredentialStore()
+    let sync: SyncEngine
+    let manager: SubscriptionManager
+
+    init() throws {
+        store = try makeTestStore()
+        sync = SyncEngine(subscriptions: store, messages: store, credentials: credentials, makeAPI: stub.factory)
+        manager = SubscriptionManager(
+            subscriptions: store, messages: store, credentials: credentials,
+            makeAPI: stub.factory, sync: sync
+        )
+    }
+
+    // MARK: Connection test
+
+    @Test("A connection test normalises the address and reads the server's base-url")
+    func connectionTest() async throws {
+        let check = try await manager.testConnection(address: " NTFY.example.com/ ", auth: .none)
+        #expect(check.url.string == "https://ntfy.example.com")
+        #expect(check.reportedBaseURL == "https://ntfy.example.com")
+        #expect(check.pushWarning == nil)
+        #expect(!check.isNtfySH)
+    }
+
+    @Test("Credentials are checked only when given")
+    func credentialCheck() async throws {
+        stub.verifyHandler = { credentials in
+            if credentials == .basic(username: "eric", password: "wrong") {
+                throw NtfyError.unauthorized(status: 401)
+            }
+        }
+        _ = try await manager.testConnection(address: "ntfy.example.com", auth: .basic(username: "eric", password: "right"))
+
+        await #expect(throws: SyncProblem.unauthorized) {
+            try await manager.testConnection(address: "ntfy.example.com", auth: .basic(username: "eric", password: "wrong"))
+        }
+    }
+
+    @Test("A bad address and an unreachable server are told apart")
+    func connectionFailures() async throws {
+        await #expect(throws: SyncProblem.self) {
+            try await manager.testConnection(address: "https://ntfy.example.com/sub/path", auth: .none)
+        }
+        stub.configHandler = { _ in throw URLError(.cannotFindHost) }
+        await #expect(throws: SyncProblem.unreachable) {
+            try await manager.testConnection(address: "ntfy.example.com", auth: .none)
+        }
+    }
+
+    @Test(
+        "A missing or different base-url warns that push won't route",
+        arguments: [
+            (nil as String?, true),
+            ("https://ntfy.example.com/", false),
+            ("https://push.example.com", true),
+        ]
+    )
+    func pushWarning(reported: String?, warns: Bool) {
+        let check = ConnectionCheck(
+            url: try! NtfyServerURL("https://ntfy.example.com"),
+            auth: .none,
+            reportedBaseURL: reported,
+            isNtfySH: false
+        )
+        #expect((check.pushWarning != nil) == warns)
+    }
+
+    // MARK: Servers
+
+    @Test("Adding a server saves its credentials and base-url; ntfy.sh gets no relay")
+    func addServer() async throws {
+        let check = try await manager.testConnection(address: "private.example.com", auth: .token("tk_1"))
+        let server = try await manager.addServer(check)
+
+        #expect(server.authKind == .token)
+        #expect(server.reportedBaseURL == "https://private.example.com")
+        #expect(server.usesRelay)
+        #expect(try credentials.load(for: check.url) == .token("tk_1"))
+
+        let hosted = try await manager.addServer(try await manager.testConnection(address: "ntfy.sh", auth: .none))
+        #expect(!hosted.usesRelay)
+    }
+
+    @Test("Removing a server deletes its topics and its Keychain item")
+    func removeServer() async throws {
+        let check = try await manager.testConnection(address: "private.example.com", auth: .token("tk_1"))
+        let server = try await manager.addServer(check)
+        _ = try await manager.subscribe(topic: "alerts", serverID: server.id)
+
+        try await manager.removeServer(id: server.id)
+
+        #expect(try await store.servers().isEmpty)
+        #expect(try await store.subscriptions().isEmpty)
+        #expect(try credentials.load(for: check.url) == nil)
+    }
+
+    // MARK: Subscriptions
+
+    @Test("Subscribing fetches the topic's cached messages and applies the display name")
+    func subscribe() async throws {
+        let server = try await manager.addServer(try await manager.testConnection(address: "ntfy.example.com", auth: .none))
+        stub.pollHandler = { poll in poll.since == .all ? [ntfyEvent("cached")] : [] }
+
+        let subscription = try await manager.subscribe(topic: " alerts ", serverID: server.id, displayName: "Alerts")
+
+        #expect(subscription.topic == "alerts")
+        #expect(subscription.displayName == "Alerts")
+        #expect(try await store.lastMessageID(for: subscription.id) == "cached")
+    }
+
+    @Test("A refused topic isn't added; an unreachable server doesn't block it")
+    func subscribeRefused() async throws {
+        let server = try await manager.addServer(try await manager.testConnection(address: "ntfy.example.com", auth: .none))
+
+        stub.pollHandler = { _ in throw NtfyError.unauthorized(status: 403) }
+        await #expect(throws: SyncProblem.forbidden) {
+            try await manager.subscribe(topic: "secret", serverID: server.id)
+        }
+        #expect(try await store.subscriptions().isEmpty)
+
+        stub.pollHandler = { _ in throw URLError(.notConnectedToInternet) }
+        _ = try await manager.subscribe(topic: "later", serverID: server.id)
+        #expect(try await store.subscriptions().map(\.topic) == ["later"])
+    }
+
+    @Test("An invalid topic name is rejected before any request")
+    func invalidTopic() async throws {
+        let server = try await manager.addServer(try await manager.testConnection(address: "ntfy.example.com", auth: .none))
+        await #expect(throws: NtfyError.invalidTopic("no/slashes")) {
+            try await manager.subscribe(topic: "no/slashes", serverID: server.id)
+        }
+        #expect(stub.polls.isEmpty)
+    }
+
+    @Test("Renaming and unsubscribing")
+    func renameAndUnsubscribe() async throws {
+        let server = try await manager.addServer(try await manager.testConnection(address: "ntfy.example.com", auth: .none))
+        let subscription = try await manager.subscribe(topic: "alerts", serverID: server.id)
+
+        try await manager.rename(subscriptionID: subscription.id, to: "  Home  ")
+        #expect(try await store.subscription(id: subscription.id)?.displayName == "Home")
+        try await manager.rename(subscriptionID: subscription.id, to: "")
+        #expect(try await store.subscription(id: subscription.id)?.displayName == "alerts")
+
+        try await manager.unsubscribe(id: subscription.id)
+        #expect(try await store.subscriptions().isEmpty)
+    }
+
+    // MARK: Random names
+
+    @Test("Random topic names are valid, long enough, and differ")
+    func randomNames() {
+        let names = (0..<50).map { _ in SubscriptionManager.randomTopicName() }
+        #expect(names.allSatisfy(NtfyTopic.isValid))
+        #expect(names.allSatisfy { $0.count == SubscriptionManager.randomTopicLength })
+        #expect(Set(names).count == names.count)
+    }
+}

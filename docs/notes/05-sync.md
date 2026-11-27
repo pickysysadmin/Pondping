@@ -1,0 +1,158 @@
+# Servers, subscriptions and sync (#6)
+
+These decisions were made on 2026-11-26 while building `Pondping/Sync/` and the
+add-server and subscribe sheets.
+
+## What's there
+
+| File | Contents |
+|------|----------|
+| `Networking/NtfyAPI.swift` | The `NtfyAPI` seam (poll, config, credential check, live events), `NtfyAPIFactory`, `NtfyClient`'s conformance, and `OfflineNtfyAPI` for test launches |
+| `Networking/NtfyClient.swift` | Adds `verifyCredentials()` (`GET /v1/account`) |
+| `Sync/SyncEngine.swift` | Catch-up polls, one live stream per server, per-server state, per-topic 403 flags, and how events are applied |
+| `Sync/SyncProblem.swift` | Classifies errors as unauthorized (401), forbidden (403), unreachable, TLS, needs-HTTPS or other, with the sidebar's wording |
+| `Features/Subscriptions/SubscriptionManager.swift` | Connection test, add and remove server (with the Keychain), subscribe, unsubscribe, rename, random topic names |
+| `Features/Subscriptions/AddServerView.swift`, `SubscribeView.swift` | The sheets. `SubscribeView.swift` also holds `RenameTopicView` |
+| `Persistence/SwiftDataStore.swift` | Adds `deleteMessages(sequenceIDs:)`, `markRead(sequenceIDs:)`, and handling for updates in `upsert` |
+| `Pondping-Info.plist` | The ATS exception. It sits at the repo root, merged into the generated Info.plist |
+
+## Decisions
+
+**One stream per server, not per subscription.** The issue asks for one stream per
+server on a multi-topic URL (`/a,b,c/json`). The architecture doc said one per
+subscription. The issue won, and the doc is fixed. A multi-topic stream fails as a whole
+when one topic returns 403, so on a 403 `SyncEngine` polls each topic once with
+`since=latest`, flags the refused ones in `topicProblems`, and reopens the stream
+without them. If no single topic is refused, the server is marked failed instead of
+retrying in a loop. A 401 means the credentials were refused, which affects every topic,
+so it fails the server.
+
+**The stream opens before the catch-up runs.** The stream starts at `since=none`, and
+each subscription's catch-up poll runs after the stream's `open` event. A message
+published between the two then lands in one or both, and upsert removes the duplicate.
+The other order leaves a window where a message is in neither. A reconnect after a drop
+doesn't poll again, because `NtfySubscription` already resumes from the last id it saw.
+
+**When sync runs.**
+- `startLive()` runs at launch (from the root view's `.task`) and on `scenePhase ==
+  .active`. A second call while already live does nothing.
+- `stopLive()` runs on `.background`. `.inactive` (Control Centre, the app switcher, a
+  Mac window losing focus) keeps the streams, so a glance doesn't cost a reconnect and
+  a poll.
+- `refresh()` comes from pull-to-refresh on iOS, and from the toolbar button and ⌘R
+  on the Mac. It polls every subscription and reopens any stream that had given up. A
+  second refresh while one is running waits for it instead of polling twice.
+- There's no separate launch refresh. The first `open` triggers the catch-up, which
+  is how missed messages arrive after a relaunch.
+
+**Deletes, clears and updates.**
+- `message_delete` removes the stored rows in that sequence.
+- `message_clear` marks them read. The last-read marker stays where it is, because a
+  clear means the notification was dismissed somewhere else, not that the reader got
+  this far here.
+- A message whose `sequence_id` names a stored row with a different id is an update. It
+  rewrites that row in place under the new id, unread again, and `upsert` reports it as
+  new, so the extension (#12) will show it.
+- Events in a batch apply in arrival order, so a message that's republished after a
+  delete survives.
+- The since marker only moves on `message` events. A poll that ends on a delete repeats
+  the delete next time, which does no harm.
+
+**Error classes.** `SyncProblem` keeps the cases the issue names apart: a refused
+sign-in, a server that can't be reached, and TLS. It adds `forbidden` (403) and
+`insecureConnection` (ATS refused a plain `http://` request). Each case has a title for
+the server's header and a sentence for its footer.
+
+**ATS: local networks only.** `NSAllowsLocalNetworking` is on and
+`NSAllowsArbitraryLoads` isn't. Apple's documentation says that key covers bare
+hostnames, `.local` names, and IPv4 and IPv6 addresses, which since iOS 17 are
+otherwise blocked. So a LAN server on `http://192.168.1.5` or `http://ntfy.local` works,
+and `http://ntfy.example.com` is refused with "Needs HTTPS".
+
+**No trusting self-signed certificates.** A certificate problem gets a clear message,
+but there's no "trust anyway" option. That would need a store of pinned certificates and
+a trust-evaluation delegate shared with the NSE, which is a security decision bigger
+than this issue. Using a certificate from a private CA installed on the device works
+today.
+
+**Add server.**
+- Pressing Add always runs the connection test, so a server can't be saved untested.
+- The test reads `/v1/config` (is the server reachable, is TLS fine, what's its
+  `base-url`). When credentials are given, it then calls `GET /v1/account`, which
+  answers 401 for refused credentials and 200 otherwise. A 404 there (an older server)
+  passes.
+- Editing any field throws away the old result.
+- Credentials are written to the Keychain before the row is created, so a sync that
+  starts as soon as the row appears can already read them.
+- A missing `base-url`, or one that differs from the typed address, shows a warning,
+  because push routes on the server's own `base-url` (#3).
+- `usesRelay` is `!isNtfySH`. No UI sets it yet (see #12 and #13 below).
+
+**Subscribe.**
+- The topic is checked with a poll at `since=latest`. A 401 or 403 stops the
+  subscribe, because a subscription that can never sync is worse than an error now. A
+  network failure doesn't stop it: the topic is added and syncs when the server is
+  back, as ntfy's own apps do.
+- A new subscription's first catch-up uses `since=all`, so it fills with the server's
+  cache.
+
+**Random topic names** are 20 characters from `a-z0-9` (about 103 bits). That's far past
+what brute-forcing the relay's `sha256(base-url/topic)` can reach, and still short
+enough to type into `curl`. The privacy tip is the subscribe sheet's footer.
+
+**No per-topic emoji.** #5 passed this question on. It isn't in #6's scope, and the
+monogram tiles already tell topics apart.
+
+**Tests never touch the network or the Keychain.** A UI-test launch, and the unit-test
+host, get `OfflineNtfyAPI` and `EphemeralCredentialStore`. The fixture subscribes to
+ntfy.sh, which a real client would otherwise stream from on every run.
+`OfflineNtfyAPI` answers every server, reports the typed address as its `base-url`, has
+no messages, and connects its stream at once.
+
+## Tests
+
+`SyncEngineTests` drives `StubNtfyAPI` (`PondpingTests/Support/StubNtfyAPI.swift`). That
+stub is a scripted server with recorded polls and streams the test controls by hand,
+running against an in-memory store. It covers:
+- markers on the first and later polls
+- the catch-up after a relaunch
+- deletes, clears and updates, in arrival order
+- 401, unreachable and TLS failures, and 403 on one topic, both on a poll and on the
+  stream
+- reconnecting
+- stopping, and subscribing while live
+
+`SubscriptionManagerTests` covers the connection test, the push warning, add and
+remove (including the Keychain), subscribing (refused or offline), rename, and random
+names. `ServerFlowTests` (UI) adds a server and subscribes from a fresh install, fills a
+random name, and checks the ntfy.sh label.
+
+`SyncEngine.openStream` creates the event stream synchronously and only consumes it in
+a task, so a test can drive the connection as soon as `startLive()` returns.
+
+`NtfySubscriptionTests.backsOffWhileDown` from #3 flaked twice during this issue. A
+subscription from an earlier test, cancelled while its zero-length sleep was finishing,
+sent one more reconnect into the next test's handler and used up one of that test's
+five scripted failures. The test now counts only requests for its own topic, and
+asserts only the first five delays.
+
+**Not checked by hand yet:** publishing with `curl` to a real self-hosted server and
+watching the message arrive live. `docs/DEV_INSTANCE.md` wasn't on the machine this
+session. macOS UI tests weren't run either, because they need someone at the machine
+to answer the automation prompt.
+
+## For later issues
+
+- **#7**: Pane 2 is still a plain `VStack` stand-in. Give the real list
+  `.refreshable { await environment.sync.refresh() }`. A message the reader has open
+  can disappear when a `message_delete` arrives. Pop the detail if it does. Sync
+  already reloads the sidebar after every write, so the list should reload alongside
+  it.
+- **#10**: `SyncEngine.apply` discards the `RemovalResult` from `deleteMessages`.
+  Delete its attachment files there, as with prune.
+- **#12**: the NSE's single-message upsert also gets update handling (a new id on an
+  existing `sequence_id` comes back from `upsert` as new). Decide whether a
+  self-hosted server can set `usesRelay = false`, and add the switch to the server's
+  options. There's no server detail screen yet, only the section header's menu.
+- **#13**: background refresh calls `environment.sync.refresh()`. It works without
+  live streams. `stopLive()` already runs on `.background`.

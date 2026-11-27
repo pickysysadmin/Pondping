@@ -15,13 +15,29 @@ struct SubscriptionSidebarView: View {
 
     @Environment(AppEnvironment.self) private var environment
     @Binding var selection: MessageScope?
-    /// The gear, on iOS and iPadOS only. macOS reaches Settings through its
-    /// own scene on ⌘,, as in Pondscroll: there `placement: .navigation` lands
-    /// the gear in the window toolbar beside Pane 2's title rather than over
-    /// the sidebar.
-    @Binding var isShowingSettings: Bool
+    /// The root view's one sheet slot: settings (the gear, on iOS and iPadOS
+    /// only), add server, subscribe and rename. macOS reaches Settings
+    /// through its own scene on ⌘,, as in Pondscroll: there
+    /// `placement: .navigation` lands the gear in the window toolbar beside
+    /// Pane 2's title rather than over the sidebar.
+    @Binding var sheet: RootSheet?
+
+    /// A destructive action waiting for its confirmation.
+    @State private var pendingRemoval: PendingRemoval?
+
+    private enum PendingRemoval: Identifiable {
+        case server(id: UUID, host: String)
+        case subscription(id: UUID, title: String)
+
+        var id: UUID {
+            switch self {
+            case .server(let id, _), .subscription(let id, _): id
+            }
+        }
+    }
 
     private var model: SidebarModel { environment.sidebar }
+    private var sync: SyncEngine { environment.sync }
     private var preferences: SidebarPreferences { environment.sidebarPreferences }
 
     private var visibleSections: [SidebarModel.ServerSection] {
@@ -47,6 +63,24 @@ struct SubscriptionSidebarView: View {
             }
         }
         .listStyle(.sidebar)
+        // Pull-to-refresh on iOS and iPadOS. The Mac has the toolbar button
+        // and ⌘R instead, since a sidebar there can't be pulled.
+        .refreshable {
+            await sync.refresh()
+        }
+        .confirmationDialog(
+            removalTitle,
+            isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
+            titleVisibility: .visible,
+            presenting: pendingRemoval
+        ) { removal in
+            Button(removalButton(removal), role: .destructive) {
+                Task { await remove(removal) }
+            }
+            .accessibilityIdentifier("sidebar.confirmRemove")
+        } message: { removal in
+            Text(removalMessage(removal))
+        }
         // No custom list background: the system sidebar material is Liquid
         // Glass, and painting over it would opt the chrome out.
         .accessibilityIdentifier("sidebar.root")
@@ -58,16 +92,85 @@ struct SubscriptionSidebarView: View {
             #if !os(macOS)
             ToolbarItem(placement: .navigation) {
                 Button {
-                    isShowingSettings = true
+                    sheet = .settings
                 } label: {
                     Label("Settings", systemImage: "gearshape")
                 }
                 .accessibilityIdentifier("sidebar.settings")
             }
             #endif
+            #if os(macOS)
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    Task { await sync.refresh() }
+                } label: {
+                    Label("Refresh", systemImage: "arrow.clockwise")
+                }
+                .keyboardShortcut("r", modifiers: .command)
+                .disabled(sync.isRefreshing)
+                .accessibilityIdentifier("sidebar.refresh")
+            }
+            #endif
+            ToolbarItem(placement: .primaryAction) {
+                addMenu
+            }
             ToolbarItem(placement: .primaryAction) {
                 optionsMenu
             }
+        }
+    }
+
+    // MARK: - Adding
+
+    private var addMenu: some View {
+        Menu {
+            Button("Add Server…", systemImage: "server.rack") {
+                sheet = .addServer
+            }
+            .accessibilityIdentifier("sidebar.addServer")
+            Button("Subscribe to Topic…", systemImage: "plus.bubble") {
+                sheet = .subscribe(serverID: nil)
+            }
+            .disabled(model.serverCount == 0)
+            .accessibilityIdentifier("sidebar.subscribe")
+        } label: {
+            Label("Add", systemImage: "plus")
+        }
+        .accessibilityIdentifier("sidebar.add")
+    }
+
+    // MARK: - Removing
+
+    private var removalTitle: String {
+        switch pendingRemoval {
+        case .server(_, let host): "Remove \(host)?"
+        case .subscription(_, let title): "Unsubscribe from \(title)?"
+        case nil: ""
+        }
+    }
+
+    private func removalButton(_ removal: PendingRemoval) -> String {
+        switch removal {
+        case .server: "Remove Server"
+        case .subscription: "Unsubscribe"
+        }
+    }
+
+    private func removalMessage(_ removal: PendingRemoval) -> String {
+        switch removal {
+        case .server:
+            "Its topics and their messages are deleted from this device, along with its sign-in."
+        case .subscription:
+            "Its messages are deleted from this device. The topic itself stays on the server."
+        }
+    }
+
+    private func remove(_ removal: PendingRemoval) async {
+        switch removal {
+        case .server(let id, _):
+            try? await environment.subscriptionManager.removeServer(id: id)
+        case .subscription(let id, _):
+            try? await environment.subscriptionManager.unsubscribe(id: id)
         }
     }
 
@@ -126,8 +229,8 @@ struct SubscriptionSidebarView: View {
         }
     }
 
-    /// The server half of Pondscroll's "host and last sync" line. #6 adds the
-    /// connection state per server.
+    /// The server half of Pondscroll's "host and last sync" line. Each
+    /// server's connection state is on its own section header (#6).
     private var serverStatus: String {
         switch model.serverCount {
         case 0: "No servers"
@@ -161,16 +264,93 @@ struct SubscriptionSidebarView: View {
     }
 
     private func serverSection(_ section: SidebarModel.ServerSection) -> some View {
-        Section {
+        let state = sync.state(for: section.id)
+        return Section {
             ForEach(section.topics) { topic in
                 topicRow(topic)
             }
         } header: {
+            serverHeader(section, state: state)
+        } footer: {
+            serverFooter(section, state: state)
+        }
+    }
+
+    private func serverHeader(_ section: SidebarModel.ServerSection, state: SyncEngine.ServerState) -> some View {
+        HStack(spacing: Spacing.tight) {
             Text(section.host)
                 .font(Typography.serverName)
                 .foregroundStyle(Palette.secondaryText)
                 .textCase(nil)
+                .lineLimit(1)
+                .accessibilityLabel(section.host)
                 .accessibilityIdentifier("sidebar.server.\(section.id.uuidString)")
+            connectionIndicator(state)
+            Spacer(minLength: Spacing.small)
+            Menu {
+                Button("Subscribe to Topic…", systemImage: "plus.bubble") {
+                    sheet = .subscribe(serverID: section.id)
+                }
+                Button("Remove Server…", systemImage: "trash", role: .destructive) {
+                    pendingRemoval = .server(id: section.id, host: section.host)
+                }
+            } label: {
+                Label("\(section.host) options", systemImage: "ellipsis.circle")
+                    .labelStyle(.iconOnly)
+            }
+            .menuStyle(.button)
+            .buttonStyle(.borderless)
+            .fixedSize()
+            .accessibilityIdentifier("sidebar.serverMenu.\(section.host)")
+        }
+    }
+
+    /// A dot rather than a word, so the header stays one line. The word is in
+    /// the accessibility label, and a problem's words are in the footer.
+    @ViewBuilder
+    private func connectionIndicator(_ state: SyncEngine.ServerState) -> some View {
+        let (color, label): (Color?, String) = switch state {
+        case .idle: (nil, "")
+        case .connecting: (Palette.tertiaryText, "Connecting")
+        case .live: (.green, "Live")
+        case .reconnecting: (.orange, "Reconnecting")
+        case .failed(let problem): (.red, problem.title)
+        }
+        if let color {
+            Circle()
+                .fill(color)
+                .frame(width: 7, height: 7)
+                .accessibilityLabel(label)
+                .accessibilityIdentifier("sidebar.connection")
+        }
+    }
+
+    @ViewBuilder
+    private func serverFooter(_ section: SidebarModel.ServerSection, state: SyncEngine.ServerState) -> some View {
+        let problem = state.problem
+        if problem != nil || section.lacksInstantPush {
+            VStack(alignment: .leading, spacing: Spacing.tight) {
+                if let problem {
+                    Label {
+                        Text("\(problem.title). \(problem.detail)")
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle")
+                    }
+                    .foregroundStyle(Palette.accent)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(problem.title). \(problem.detail)")
+                    .accessibilityIdentifier("sidebar.serverProblem")
+                }
+                if section.lacksInstantPush {
+                    Label(AddServerView.noInstantPushText, systemImage: "bolt.slash")
+                        .foregroundStyle(Palette.tertiaryText)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(AddServerView.noInstantPushText)
+                        .accessibilityIdentifier("sidebar.noInstantPush")
+                }
+            }
+            .font(Typography.serverStatus)
+            .textCase(nil)
         }
     }
 
@@ -182,6 +362,7 @@ struct SubscriptionSidebarView: View {
                 font: Typography.topicName,
                 count: topic.unreadCount,
                 isMuted: topic.isMuted,
+                problem: sync.topicProblems[topic.id],
                 // The topic rather than the UUID, so a UI test can name the
                 // row. Two servers with the same topic would share it, which
                 // the fixture never does.
@@ -190,6 +371,23 @@ struct SubscriptionSidebarView: View {
         }
         .accessibilityElement(children: .contain)
         .tag(MessageScope.subscription(topic.id))
+        .contextMenu {
+            Button("Rename…", systemImage: "pencil") {
+                sheet = .rename(subscriptionID: topic.id)
+            }
+            .accessibilityIdentifier("sidebar.rename")
+            Button("Unsubscribe…", systemImage: "minus.circle", role: .destructive) {
+                pendingRemoval = .subscription(id: topic.id, title: topic.title)
+            }
+            .accessibilityIdentifier("sidebar.unsubscribe")
+        }
+        #if os(iOS)
+        .swipeActions(edge: .trailing) {
+            Button("Unsubscribe", systemImage: "minus.circle", role: .destructive) {
+                pendingRemoval = .subscription(id: topic.id, title: topic.title)
+            }
+        }
+        #endif
     }
 
     /// Drawn because a header over blank space reads as a load that failed.
@@ -199,20 +397,35 @@ struct SubscriptionSidebarView: View {
         case .noSubscriptions: ("No subscriptions yet", "Subscribe to a topic to see its notifications here.")
         case .nothingUnread: ("Nothing unread", "Every topic is caught up.")
         }
-        return VStack(alignment: .leading, spacing: Spacing.tight) {
-            Text(title)
-                .font(Typography.topicName)
-                .foregroundStyle(Palette.primaryText)
-            Text(detail)
-                .font(Typography.serverStatus)
-                .foregroundStyle(Palette.secondaryText)
+        return VStack(alignment: .leading, spacing: Spacing.small) {
+            VStack(alignment: .leading, spacing: Spacing.tight) {
+                Text(title)
+                    .font(Typography.topicName)
+                    .foregroundStyle(Palette.primaryText)
+                Text(detail)
+                    .font(Typography.serverStatus)
+                    .foregroundStyle(Palette.secondaryText)
+            }
+            // An explicit label rather than `.combine` alone, which AppKit can
+            // report as empty.
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(title). \(detail)")
+            .accessibilityIdentifier("sidebar.empty")
+
+            switch state {
+            case .noServers:
+                Button("Add Server…") { sheet = .addServer }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("sidebar.empty.addServer")
+            case .noSubscriptions:
+                Button("Subscribe to Topic…") { sheet = .subscribe(serverID: nil) }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("sidebar.empty.subscribe")
+            case .nothingUnread:
+                EmptyView()
+            }
         }
         .padding(.vertical, Spacing.tight)
-        // An explicit label rather than `.combine` alone, which AppKit can
-        // report as empty.
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title). \(detail)")
-        .accessibilityIdentifier("sidebar.empty")
         .selectionDisabled()
     }
 
@@ -223,6 +436,7 @@ struct SubscriptionSidebarView: View {
         font: Font,
         count: Int,
         isMuted: Bool = false,
+        problem: SyncProblem? = nil,
         identifier: String
     ) -> some View {
         HStack(spacing: Spacing.small) {
@@ -238,18 +452,31 @@ struct SubscriptionSidebarView: View {
                     .font(.caption)
                     .foregroundStyle(Palette.tertiaryText)
             }
+            if problem != nil {
+                // A 403 on this topic alone (#6). The rest of the server
+                // syncs, so the header stays green and the row says it.
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(Palette.accent)
+            }
             Spacer(minLength: Spacing.small)
             unreadBadge(count)
         }
         .contentShape(.rect)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Self.accessibilityLabel(title: title, count: count, isMuted: isMuted))
+        .accessibilityLabel(Self.accessibilityLabel(title: title, count: count, isMuted: isMuted, problem: problem))
         .accessibilityIdentifier(identifier)
     }
 
-    nonisolated static func accessibilityLabel(title: String, count: Int, isMuted: Bool) -> String {
+    nonisolated static func accessibilityLabel(
+        title: String,
+        count: Int,
+        isMuted: Bool,
+        problem: SyncProblem? = nil
+    ) -> String {
         var parts = [title]
         if isMuted { parts.append("muted") }
+        if let problem { parts.append(problem.title) }
         if count > 0 { parts.append("\(count) unread") }
         return parts.joined(separator: ", ")
     }
@@ -273,7 +500,8 @@ struct SubscriptionSidebarView: View {
 ///
 /// ntfy has no per-topic icon. Messages can carry an `icon` URL, but drawing
 /// one would mean fetching an arbitrary URL for the sidebar, and #10 owns
-/// downloads. #6 decides whether a topic gets an emoji of its own.
+/// downloads. #6 decided against a local per-topic emoji: it wasn't in its
+/// scope, and the monogram already tells topics apart.
 struct TopicIconView: View {
     let monogram: String
 

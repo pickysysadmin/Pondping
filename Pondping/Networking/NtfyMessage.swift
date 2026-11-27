@@ -177,10 +177,11 @@ nonisolated enum NtfyEvent: Sendable, Hashable, Codable {
     case open
     case keepalive
     case message
-    /// The publisher deleted the message with this `sequence_id` (#6 decides
-    /// what Pondping does with it).
+    /// The publisher deleted the message with this `sequence_id`. Sync
+    /// deletes the stored row (#6).
     case messageDelete
     /// The publisher cleared (dismissed) the message with this `sequence_id`.
+    /// Sync marks the stored row read (#6).
     case messageClear
     /// Only sent to an upstream server. A client sees one if it subscribes to
     /// the upstream itself, so it's modelled rather than treated as unknown.

@@ -198,8 +198,9 @@ nonisolated struct NtfyServer: Sendable, Equatable {
     /// which isn't necessarily what the user typed: they may have used an IP
     /// address, a LAN name, or a different case. `/v1/config` reports that
     /// setting, so it wins when present, and the typed URL is the fallback.
-    /// A mismatch between the two is worth showing in #6, because pushes won't
-    /// arrive until it's fixed.
+    /// The add-server sheet warns about a mismatch between the two
+    /// (`ConnectionCheck.pushWarning`, #6), because pushes won't arrive until
+    /// it's fixed.
     var hashBaseURL: String { config?.baseURL ?? baseURL.string }
 
     func topicHash(_ topic: String) -> String {

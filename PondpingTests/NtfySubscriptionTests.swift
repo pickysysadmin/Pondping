@@ -23,9 +23,9 @@ struct NtfySubscriptionTests {
         var delays: [Duration] { lock.withLock { values } }
     }
 
-    private func makeSubscription(since: NtfySince = .none, log: SleepLog) -> NtfySubscription {
+    private func makeSubscription(since: NtfySince = .none, topic: String = "alerts", log: SleepLog) -> NtfySubscription {
         let client = NtfyClient(server: server, session: StubURLProtocol.makeSession())
-        var subscription = NtfySubscription(client: client, topics: ["alerts"], since: since)
+        var subscription = NtfySubscription(client: client, topics: [topic], since: since)
         subscription.sleep = { log.record($0) }
         return subscription
     }
@@ -131,17 +131,25 @@ struct NtfySubscriptionTests {
     @Test("Failures that never get as far as open back off exponentially")
     func backsOffWhileDown() async throws {
         let counter = LockedCounter()
-        StubURLProtocol.install { _ in
+        StubURLProtocol.install { request in
+            // Counted on this test's own topic only. A subscription from an
+            // earlier test, cancelled while its zero-length sleep was ending,
+            // can still send one reconnect into this handler, and counting it
+            // used up one of the five failures (seen flaking in #6).
+            guard request.path.hasPrefix("/backoff-only/") else { return .status(502) }
             // Five failures, then a server that answers.
-            counter.next() < 5
+            return counter.next() < 5
                 ? .status(502)
                 : .stream([Fixture.line("ntfy-event-open"), Self.messageLine("m1")])
         }
         defer { StubURLProtocol.reset() }
 
         let log = SleepLog()
-        _ = await collect(makeSubscription(log: log), messages: 1)
-        #expect(log.delays == [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(16)])
+        _ = await collect(makeSubscription(topic: "backoff-only", log: log), messages: 1)
+        // The first five only. The stub's stream ends after `m1`, and the
+        // subscription can log its next reconnect (1 s again, since `open`
+        // reset the backoff) before `collect` cancels it.
+        #expect(Array(log.delays.prefix(5)) == [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(16)])
     }
 
     @Test("The backoff doubles, caps at a minute, and never overflows")

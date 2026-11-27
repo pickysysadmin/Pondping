@@ -32,7 +32,7 @@ struct SidebarModelTests {
     }
 
     private func section(_ topics: [SidebarModel.TopicRow], host: String = "ntfy.example.com") -> SidebarModel.ServerSection {
-        SidebarModel.ServerSection(id: UUID(), host: host, topics: topics)
+        SidebarModel.ServerSection(id: UUID(), host: host, lacksInstantPush: false, topics: topics)
     }
 
     // MARK: - Sorting

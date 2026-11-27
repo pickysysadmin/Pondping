@@ -164,6 +164,25 @@ struct NtfyClientTests {
         StubURLProtocol.reset()
     }
 
+    // MARK: Credential check (#6)
+
+    @Test("Credentials are checked against /v1/account; a 401 is refused, a 404 passes")
+    func verifyCredentials() async throws {
+        StubURLProtocol.installSequence([.ok("{}"), .status(401), .status(404)])
+        defer { StubURLProtocol.reset() }
+        let client = makeClient(.token("tk_abc"))
+
+        try await client.verifyCredentials()
+        let request = try #require(StubURLProtocol.requests.first)
+        #expect(request.path == "/v1/account")
+        #expect(request.authorization == "Bearer tk_abc")
+
+        await #expect(throws: NtfyError.unauthorized(status: 401)) {
+            try await client.verifyCredentials()
+        }
+        try await client.verifyCredentials()
+    }
+
     // MARK: Single stream
 
     @Test("A stream yields every line, control events included, then ends")

@@ -72,6 +72,10 @@ nonisolated protocol MessageStore: Sendable {
     /// lets the app's stream and the extension's poll both write the same
     /// message without coordinating which got there first.
     ///
+    /// An **update** (a new id whose `sequence_id` names a stored row, #6)
+    /// rewrites that row in place under the new id, unread again, and is
+    /// returned as new, so the extension shows it.
+    ///
     /// - Parameter advancesSyncMarker: whether these messages move the
     ///   subscription's `since=` marker (`lastMessageID(for:)`). True for a
     ///   catch-up poll or the live stream, which deliver everything in order.
@@ -103,6 +107,17 @@ nonisolated protocol MessageStore: Sendable {
     /// never `.now`, for the reason Pondscroll found: a message that arrives
     /// between the list drawing and the tap would be marked read unseen.
     func markAllRead(in scope: MessageScope, through cutoff: Date) async throws
+
+    /// Acts on `message_delete` (#6): removes the messages in these sequences.
+    /// The attachment files they orphan are the caller's, as with `prune`.
+    @discardableResult
+    func deleteMessages(sequenceIDs: [String], subscriptionID: UUID) async throws -> RemovalResult
+
+    /// Acts on `message_clear` (#6). ntfy sends it when a notification is
+    /// dismissed elsewhere, which for a reader means "seen", so it marks the
+    /// messages read. The last-read marker stays put: that's where the reader
+    /// got to here, not on another device.
+    func markRead(sequenceIDs: [String], subscriptionID: UUID) async throws
 
     /// The id to resume `since=` polling from: the newest message ever received
     /// for the subscription, whether or not it's still stored.

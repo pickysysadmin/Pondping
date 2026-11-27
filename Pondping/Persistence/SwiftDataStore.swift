@@ -180,6 +180,19 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         for message in incoming {
             if let row = known[message.id] {
                 row.apply(message)
+            } else if let row = try updatableRow(for: message, subscriptionID: subscriptionID) {
+                // An update (#6): a new id carrying an earlier message's
+                // `sequence_id`. ntfy publishes one to replace a notification in
+                // place, so the row is rewritten rather than a second row
+                // added. It's new content, so it's unread again, and it counts
+                // as new for the extension, which should show it.
+                known.removeValue(forKey: row.ntfyID)
+                row.ntfyID = message.id
+                row.apply(message)
+                row.isRead = false
+                row.readAt = nil
+                known[message.id] = row
+                inserted.append(row.messageID)
             } else if let row = Message(message, subscriptionID: subscriptionID) {
                 modelContext.insert(row)
                 // Registered at once, so a batch that repeats an id updates the
@@ -290,6 +303,26 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         try modelContext.save()
     }
 
+    @discardableResult
+    func deleteMessages(sequenceIDs: [String], subscriptionID: UUID) throws -> RemovalResult {
+        let rows = try fetchMessages(withSequenceIDs: sequenceIDs, subscriptionID: subscriptionID)
+        guard !rows.isEmpty else { return RemovalResult() }
+        let paths = rows.compactMap(\.attachmentLocalPath)
+        for row in rows { modelContext.delete(row) }
+        try modelContext.save()
+        return RemovalResult(messageCount: rows.count, attachmentLocalPaths: paths)
+    }
+
+    func markRead(sequenceIDs: [String], subscriptionID: UUID) throws {
+        let now = Date.now
+        let rows = try fetchMessages(withSequenceIDs: sequenceIDs, subscriptionID: subscriptionID)
+        for row in rows where !row.isRead {
+            row.isRead = true
+            row.readAt = now
+        }
+        try modelContext.save()
+    }
+
     func lastMessageID(for subscriptionID: UUID) throws -> String? {
         try requireSubscription(subscriptionID).newestMessageID
     }
@@ -389,6 +422,28 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
             for message in try modelContext.fetch(descriptor) {
                 found[message.ntfyID] = message
             }
+        }
+        return found
+    }
+
+    /// The stored row a message updates, if it's an update: its sequence id
+    /// differs from its own id and names a row already here.
+    private func updatableRow(for message: NtfyMessage, subscriptionID: UUID) throws -> Message? {
+        let sequenceID = message.effectiveSequenceID
+        guard sequenceID != message.id else { return nil }
+        return try fetchMessages(withSequenceIDs: [sequenceID], subscriptionID: subscriptionID).first
+    }
+
+    /// A subscription's messages in the given sequences. A sequence is
+    /// normally one row, since updates rewrite it in place.
+    private func fetchMessages(withSequenceIDs ids: [String], subscriptionID: UUID) throws -> [Message] {
+        var found: [Message] = []
+        let unique = Array(Set(ids))
+        for start in stride(from: 0, to: unique.count, by: Self.fetchBatchSize) {
+            let batch = Array(unique[start..<min(start + Self.fetchBatchSize, unique.count)])
+            found += try modelContext.fetch(FetchDescriptor<Message>(predicate: #Predicate {
+                $0.subscriptionID == subscriptionID && batch.contains($0.sequenceID)
+            }))
         }
         return found
     }

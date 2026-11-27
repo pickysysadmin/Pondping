@@ -1,0 +1,301 @@
+//
+//  SyncEngineTests.swift
+//  PondpingTests
+//
+
+import Foundation
+import Testing
+@testable import Pondping
+
+/// `SyncEngine` against a scripted server and an in-memory store (#6).
+@MainActor
+@Suite("Sync engine")
+struct SyncEngineTests {
+
+    let store: SwiftDataStore
+    let stub = StubNtfyAPI()
+    let credentials = EphemeralCredentialStore()
+    let server: ServerSnapshot
+    let alerts: SubscriptionSnapshot
+    let backups: SubscriptionSnapshot
+
+    init() async throws {
+        store = try makeTestStore()
+        server = try await store.addServer(try NtfyServerURL("https://ntfy.example.com"), authKind: .none, usesRelay: true)
+        alerts = try await store.addSubscription(topic: "alerts", serverID: server.id)
+        backups = try await store.addSubscription(topic: "backups", serverID: server.id)
+    }
+
+    private func makeEngine() -> SyncEngine {
+        SyncEngine(subscriptions: store, messages: store, credentials: credentials, makeAPI: stub.factory)
+    }
+
+    private func ids(_ subscription: SubscriptionSnapshot) async throws -> Set<String> {
+        Set(try await store.messages(matching: MessageQuery(scope: .subscription(subscription.id))).map(\.id.ntfyID))
+    }
+
+    // MARK: Catch-up
+
+    @Test("A first refresh asks for everything, a later one resumes from the last id")
+    func catchUpMarkers() async throws {
+        stub.pollHandler = { poll in
+            poll.topics == ["alerts"] && poll.since == .all ? [ntfyEvent("a1"), ntfyEvent("a2", time: 1_700_000_001)] : []
+        }
+        let engine = makeEngine()
+
+        await engine.refresh()
+        #expect(try await ids(alerts) == ["a1", "a2"])
+        #expect(stub.polls.map(\.since) == [.all, .all])
+
+        await engine.refresh()
+        #expect(stub.polls.suffix(2).map(\.since) == [.id("a2"), .all],
+                "alerts resumes from its marker; backups has never had a message")
+    }
+
+    @Test("Missed messages are fetched after a relaunch, from the stored marker")
+    func relaunchCatchUp() async throws {
+        try await store.upsert([ntfyEvent("old")], subscriptionID: alerts.id, advancesSyncMarker: true)
+        stub.pollHandler = { poll in
+            poll.since == .id("old") ? [ntfyEvent("missed", time: 1_700_000_100)] : []
+        }
+
+        // A fresh engine stands in for the relaunched app: the marker comes
+        // from the store, not from memory.
+        await makeEngine().refresh()
+
+        #expect(try await ids(alerts) == ["old", "missed"])
+    }
+
+    @Test("Deletes remove, clears mark read, and both act in arrival order")
+    func deleteAndClear() async throws {
+        stub.pollHandler = { poll in
+            guard poll.topics == ["alerts"] else { return [] }
+            return [
+                ntfyEvent("a1", sequenceID: "s1"),
+                ntfyEvent("a2", sequenceID: "s2", time: 1_700_000_001),
+                ntfyEvent("d1", event: "message_delete", sequenceID: "s1", time: 1_700_000_002),
+                ntfyEvent("c2", event: "message_clear", sequenceID: "s2", time: 1_700_000_003),
+                // Republished after the delete: it must survive.
+                ntfyEvent("a3", sequenceID: "s1", time: 1_700_000_004),
+            ]
+        }
+
+        await makeEngine().refresh()
+
+        let stored = try await store.messages(matching: MessageQuery(scope: .subscription(alerts.id)))
+        #expect(Set(stored.map(\.id.ntfyID)) == ["a2", "a3"])
+        #expect(stored.first { $0.id.ntfyID == "a2" }?.isRead == true)
+        #expect(stored.first { $0.id.ntfyID == "a3" }?.isRead == false)
+    }
+
+    @Test("An update replaces its message in place, unread again")
+    func updateReplaces() async throws {
+        try await store.upsert([ntfyEvent("a1", sequenceID: "s1", message: "50%")], subscriptionID: alerts.id, advancesSyncMarker: true)
+        try await store.setRead(MessageID(subscriptionID: alerts.id, ntfyID: "a1"), true)
+
+        let inserted = try await store.upsert(
+            [ntfyEvent("a2", sequenceID: "s1", time: 1_700_000_010, message: "100%")],
+            subscriptionID: alerts.id,
+            advancesSyncMarker: true
+        )
+
+        let stored = try await store.messages(matching: MessageQuery(scope: .subscription(alerts.id)))
+        #expect(stored.count == 1)
+        #expect(stored.first?.id.ntfyID == "a2")
+        #expect(stored.first?.body == "100%")
+        #expect(stored.first?.isRead == false)
+        #expect(inserted == [MessageID(subscriptionID: alerts.id, ntfyID: "a2")])
+        #expect(try await store.lastMessageID(for: alerts.id) == "a2")
+    }
+
+    @Test("A 403 flags one topic and the others still sync")
+    func forbiddenTopic() async throws {
+        stub.pollHandler = { poll in
+            if poll.topics == ["alerts"] { throw NtfyError.unauthorized(status: 403) }
+            return [ntfyEvent("b1", topic: "backups")]
+        }
+        let engine = makeEngine()
+
+        await engine.refresh()
+
+        #expect(engine.topicProblems[alerts.id] == .forbidden)
+        #expect(try await ids(backups) == ["b1"])
+        #expect(engine.state(for: server.id) == .idle)
+    }
+
+    @Test(
+        "A server-wide failure stops the catch-up and is reported",
+        arguments: [
+            (NtfyError.unauthorized(status: 401) as any Error, SyncProblem.unauthorized),
+            (URLError(.cannotFindHost), .unreachable),
+            (URLError(.serverCertificateUntrusted), .tls),
+        ]
+    )
+    func serverFailure(error: any Error, expected: SyncProblem) async throws {
+        stub.pollHandler = { _ in throw error }
+        let engine = makeEngine()
+
+        await engine.refresh()
+
+        #expect(engine.state(for: server.id) == .failed(expected))
+        #expect(stub.polls.count == 1, "the second topic would fail the same way")
+    }
+
+    @Test("Stored credentials are sent; a server without sign-in sends none")
+    func credentialsUsed() async throws {
+        let signedIn = try await store.addServer(try NtfyServerURL("https://private.example.com"), authKind: .token, usesRelay: true)
+        _ = try await store.addSubscription(topic: "secret", serverID: signedIn.id)
+        try credentials.save(.token("tk_abc"), for: try NtfyServerURL("https://private.example.com"))
+
+        await makeEngine().refresh()
+
+        #expect(stub.credentialsSeen.contains(.token("tk_abc")))
+        #expect(stub.credentialsSeen.contains(nil))
+    }
+
+    // MARK: Live
+
+    @Test("One stream per server, on a multi-topic URL; it catches up once connected")
+    func liveStream() async throws {
+        let engine = makeEngine()
+        await engine.startLive()
+
+        let stream = try #require(stub.streams.first)
+        #expect(stub.streams.count == 1)
+        #expect(stream.topics == ["alerts", "backups"])
+        #expect(engine.state(for: server.id) == .connecting)
+        #expect(stub.polls.isEmpty, "the catch-up waits for the stream to open")
+
+        stub.send(.connected)
+        #expect(await eventually { engine.state(for: server.id) == .live })
+        #expect(await eventually { stub.polls.count == 2 })
+
+        stub.send(.message(ntfyEvent("live1", topic: "backups")))
+        #expect(try await eventually { try await ids(backups) == ["live1"] })
+        #expect(try await ids(alerts).isEmpty, "routed by the message's topic")
+    }
+
+    @Test("A dropped stream shows as reconnecting, then live again")
+    func reconnecting() async throws {
+        let engine = makeEngine()
+        await engine.startLive()
+        stub.send(.connected)
+        #expect(await eventually { engine.state(for: server.id) == .live })
+
+        stub.send(.disconnected(URLError(.networkConnectionLost), retryIn: .seconds(1)))
+        #expect(await eventually { engine.state(for: server.id) == .reconnecting(.unreachable) })
+
+        stub.send(.connected)
+        #expect(await eventually { engine.state(for: server.id) == .live })
+        #expect(stub.polls.count == 2, "a reconnect resumes by itself and doesn't poll again")
+    }
+
+    @Test("A 403 on the stream finds the refused topic and reopens without it")
+    func forbiddenStream() async throws {
+        stub.pollHandler = { poll in
+            if poll.topics == ["alerts"] { throw NtfyError.unauthorized(status: 403) }
+            return []
+        }
+        let engine = makeEngine()
+        await engine.startLive()
+
+        stub.send(.failed(.unauthorized(status: 403)))
+
+        #expect(await eventually { stub.streams.count == 2 })
+        #expect(stub.streams.last?.topics == ["backups"])
+        #expect(engine.topicProblems[alerts.id] == .forbidden)
+    }
+
+    @Test("A refused sign-in on the stream fails the server without retrying")
+    func unauthorizedStream() async throws {
+        let engine = makeEngine()
+        await engine.startLive()
+
+        stub.send(.failed(.unauthorized(status: 401)))
+
+        #expect(await eventually { engine.state(for: server.id) == .failed(.unauthorized) })
+        #expect(stub.streams.count == 1)
+    }
+
+    @Test("Stopping closes the streams and a subscribe while stopped opens none")
+    func stopLive() async throws {
+        let engine = makeEngine()
+        await engine.startLive()
+        engine.stopLive()
+
+        #expect(engine.state(for: server.id) == .idle)
+        #expect(!engine.isLive)
+
+        let added = try await store.addSubscription(topic: "new", serverID: server.id)
+        await engine.didSubscribe(added)
+        #expect(stub.streams.count == 1)
+        #expect(stub.polls.map(\.topics) == [["new"]], "the new topic is still caught up")
+    }
+
+    @Test("Subscribing while live reopens the server's stream with the new topic")
+    func subscribeWhileLive() async throws {
+        let engine = makeEngine()
+        await engine.startLive()
+
+        let added = try await store.addSubscription(topic: "new", serverID: server.id)
+        await engine.didSubscribe(added)
+
+        #expect(stub.streams.count == 2)
+        #expect(stub.streams.last?.topics == ["alerts", "backups", "new"])
+    }
+
+    @Test("A server with no topics gets no stream")
+    func emptyServer() async throws {
+        let empty = try await store.addServer(try NtfyServerURL("https://empty.example.com"), authKind: .none, usesRelay: true)
+        let engine = makeEngine()
+        await engine.startLive()
+
+        #expect(stub.streams.map(\.server) == ["https://ntfy.example.com"])
+        #expect(engine.state(for: empty.id) == .idle)
+    }
+
+    @Test("The store-change callback fires after live writes")
+    func changeCallback() async throws {
+        var calls = 0
+        let engine = SyncEngine(
+            subscriptions: store, messages: store, credentials: credentials, makeAPI: stub.factory,
+            didChangeStore: { calls += 1 }
+        )
+        await engine.startLive()
+        stub.send(.connected)
+        #expect(await eventually { calls == 1 })
+        stub.send(.message(ntfyEvent("x", topic: "alerts")))
+        #expect(await eventually { calls == 2 })
+    }
+}
+
+@Suite("Sync problems")
+struct SyncProblemTests {
+
+    @Test(
+        "Errors are sorted into the cases the sidebar tells apart",
+        arguments: [
+            (NtfyError.unauthorized(status: 401) as any Error, SyncProblem.unauthorized),
+            (NtfyError.unauthorized(status: 403), .forbidden),
+            (URLError(.cannotConnectToHost), .unreachable),
+            (URLError(.timedOut), .unreachable),
+            (URLError(.notConnectedToInternet), .unreachable),
+            (URLError(.serverCertificateHasBadDate), .tls),
+            (URLError(.secureConnectionFailed), .tls),
+            (URLError(.appTransportSecurityRequiresSecureConnection), .insecureConnection),
+        ]
+    )
+    func classification(error: any Error, expected: SyncProblem) {
+        #expect(SyncProblem(error) == expected)
+    }
+
+    @Test("Anything else keeps its own description")
+    func other() {
+        let problem = SyncProblem(NtfyError.httpFailure(status: 502))
+        guard case .other(let message) = problem else {
+            Issue.record("expected .other, got \(problem)")
+            return
+        }
+        #expect(message.contains("502"))
+    }
+}

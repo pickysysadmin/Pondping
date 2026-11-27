@@ -1,0 +1,364 @@
+//
+//  SyncEngine.swift
+//  Pondping
+//
+
+import Foundation
+import Observation
+
+/// Keeps the local store up to date with every subscribed topic (#6), the way
+/// Pondscroll's `SyncEngine` and `AppEnvironment.refresh` do for FreshRSS.
+///
+/// Two mechanisms, both writing through `MessageStore`:
+///
+/// - **Catch-up.** One poll per subscription, `since=<last id>` (or `all` for
+///   a topic that has never synced), upserted with `advancesSyncMarker: true`.
+///   It runs when a server's live stream first connects, and on
+///   pull-to-refresh (`refresh()`).
+/// - **Live.** While the app is active, one `NtfySubscription` per server on a
+///   multi-topic URL (`/a,b,c/json`), as #6 asks. One connection per server
+///   rather than per topic, because iOS limits connections per host and a
+///   server with a dozen topics would queue most of them.
+///
+/// **The stream opens before the catch-up runs.** The stream starts at
+/// `since=none` and the catch-up runs after its `open` event, so a message
+/// published between the two lands in one or both. Upsert dedupes, so both is
+/// harmless. The other order would leave a window where a message is in
+/// neither.
+///
+/// Nothing here reads a `ModelContext` or the Keychain directly: the stores,
+/// the credential store and the API are injected, so the tests drive a
+/// scripted server against an in-memory store.
+@MainActor
+@Observable
+final class SyncEngine {
+
+    /// What the sidebar shows next to a server.
+    nonisolated enum ServerState: Sendable, Equatable {
+        /// No stream: the app is in the background, or the server has no
+        /// topics.
+        case idle
+        case connecting
+        case live
+        /// The stream dropped. `NtfySubscription` is retrying on its own.
+        case reconnecting(SyncProblem)
+        /// Retrying can't help, or a refresh failed while not live.
+        case failed(SyncProblem)
+
+        var problem: SyncProblem? {
+            switch self {
+            case .reconnecting(let problem), .failed(let problem): problem
+            case .idle, .connecting, .live: nil
+            }
+        }
+    }
+
+    private(set) var serverStates: [UUID: ServerState] = [:]
+    /// Topics the server refused with a 403. They're left out of the stream,
+    /// so one topic the account can't read doesn't fail the whole multi-topic
+    /// connection, and retried on the next refresh.
+    private(set) var topicProblems: [UUID: SyncProblem] = [:]
+    private(set) var isRefreshing = false
+    /// True between `startLive()` and `stopLive()`.
+    private(set) var isLive = false
+
+    private let subscriptions: any SubscriptionStore
+    private let messages: any MessageStore
+    private let credentials: any NtfyCredentialStoring
+    private let makeAPI: NtfyAPIFactory
+    /// Called after a write, so the sidebar can reload (#5's `load()`).
+    private let didChangeStore: @MainActor () async -> Void
+
+    private var streamTasks: [UUID: Task<Void, Never>] = [:]
+    private var refreshTask: Task<Void, Never>?
+
+    init(
+        subscriptions: any SubscriptionStore,
+        messages: any MessageStore,
+        credentials: any NtfyCredentialStoring,
+        makeAPI: @escaping NtfyAPIFactory,
+        didChangeStore: @escaping @MainActor () async -> Void = {}
+    ) {
+        self.subscriptions = subscriptions
+        self.messages = messages
+        self.credentials = credentials
+        self.makeAPI = makeAPI
+        self.didChangeStore = didChangeStore
+    }
+
+    func state(for serverID: UUID) -> ServerState {
+        serverStates[serverID] ?? .idle
+    }
+
+    // MARK: - Catch-up
+
+    /// Polls every subscription, and reopens any stream that had given up.
+    /// A call while one is already running waits for that one instead of
+    /// polling twice, as pull-to-refresh and a foreground can land together.
+    func refresh() async {
+        if let refreshTask {
+            await refreshTask.value
+            return
+        }
+        let task = Task { await performRefresh() }
+        refreshTask = task
+        await task.value
+        refreshTask = nil
+    }
+
+    private func performRefresh() async {
+        isRefreshing = true
+        defer { isRefreshing = false }
+        guard let (servers, all) = await loadSubscriptions() else { return }
+
+        for server in servers {
+            let topics = all.filter { $0.serverID == server.id }
+            guard !topics.isEmpty else { continue }
+            let problem = await catchUp(server, topics)
+            if let problem {
+                // A live stream reports its own state; a failed poll mustn't
+                // paint a working stream red.
+                if state(for: server.id) != .live {
+                    serverStates[server.id] = .failed(problem)
+                }
+            } else if case .failed = state(for: server.id), !isLive {
+                serverStates[server.id] = .idle
+            }
+        }
+        await didChangeStore()
+
+        // A pull-to-refresh is how the reader says "try again", so a stream
+        // that had given up gets another go.
+        if isLive {
+            for server in servers where streamTasks[server.id] == nil || state(for: server.id).isFailed {
+                openStream(server, all.filter { $0.serverID == server.id })
+            }
+        }
+    }
+
+    /// Polls one server's subscriptions in turn. Returns the problem that
+    /// stopped it, if any. A 403 is a problem with one topic, recorded in
+    /// `topicProblems`, and the rest carry on. Anything else (a 401, an
+    /// unreachable server) would fail every topic the same way, so it stops.
+    private func catchUp(_ server: ServerSnapshot, _ topics: [SubscriptionSnapshot]) async -> SyncProblem? {
+        guard let api = api(for: server) else { return .other("The server's address is invalid.") }
+        for subscription in topics {
+            do {
+                let since = try await messages.lastMessageID(for: subscription.id).map(NtfySince.id) ?? .all
+                let batch = try await api.poll(topics: [subscription.topic], since: since)
+                try await apply(batch, to: subscription.id)
+                topicProblems[subscription.id] = nil
+            } catch is CancellationError {
+                return nil
+            } catch {
+                let problem = SyncProblem(error)
+                if problem == .forbidden {
+                    topicProblems[subscription.id] = problem
+                    continue
+                }
+                return problem
+            }
+        }
+        return nil
+    }
+
+    /// Catches up one topic that was just subscribed to: the server's cache
+    /// for it, then a fresh stream for its server so it joins the live
+    /// connection.
+    func didSubscribe(_ subscription: SubscriptionSnapshot) async {
+        guard let server = try? await subscriptions.server(id: subscription.serverID) else { return }
+        if let problem = await catchUp(server, [subscription]), state(for: server.id) != .live {
+            serverStates[server.id] = .failed(problem)
+        }
+        await didChangeStore()
+        await reconnect(serverID: server.id)
+    }
+
+    // MARK: - Live
+
+    /// Opens a stream per server. Called when the scene becomes active.
+    func startLive() async {
+        // Launch runs this from the root view's task and from the first
+        // `.active`, which can both happen. One set of streams is enough.
+        guard !isLive else { return }
+        isLive = true
+        guard let (servers, all) = await loadSubscriptions() else { return }
+        for server in servers {
+            openStream(server, all.filter { $0.serverID == server.id })
+        }
+    }
+
+    /// Closes every stream. Called when the scene goes to the background,
+    /// where iOS would suspend the socket anyway. Background refresh is #13.
+    func stopLive() {
+        isLive = false
+        for task in streamTasks.values { task.cancel() }
+        streamTasks = [:]
+        for id in serverStates.keys where !(serverStates[id]?.isFailed ?? false) {
+            serverStates[id] = .idle
+        }
+    }
+
+    /// Reopens one server's stream with its current topics, after a
+    /// subscribe, an unsubscribe or a change of credentials. A no-op while
+    /// not live, beyond forgetting a removed server.
+    func reconnect(serverID: UUID) async {
+        streamTasks.removeValue(forKey: serverID)?.cancel()
+        guard let server = try? await subscriptions.server(id: serverID) else {
+            serverStates[serverID] = nil
+            return
+        }
+        let all = (try? await subscriptions.subscriptions()) ?? []
+        // Forget flags on topics that have been unsubscribed.
+        let remaining = Set(all.map(\.id))
+        for id in topicProblems.keys where !remaining.contains(id) {
+            topicProblems[id] = nil
+        }
+        let topics = all.filter { $0.serverID == serverID }
+        guard isLive else { return }
+        openStream(server, topics)
+    }
+
+    private func openStream(_ server: ServerSnapshot, _ topics: [SubscriptionSnapshot]) {
+        streamTasks.removeValue(forKey: server.id)?.cancel()
+        let streamed = topics.filter { topicProblems[$0.id] != .forbidden }
+        guard !streamed.isEmpty, let api = api(for: server) else {
+            serverStates[server.id] = .idle
+            return
+        }
+        serverStates[server.id] = .connecting
+        // Opened here rather than inside the task, so the connection exists
+        // as soon as this returns and the tests can drive it at once.
+        let events = api.events(topics: streamed.map(\.topic).sorted())
+        streamTasks[server.id] = Task { [weak self] in
+            await self?.runStream(server, streamed, api, events)
+        }
+    }
+
+    private func runStream(
+        _ server: ServerSnapshot,
+        _ topics: [SubscriptionSnapshot],
+        _ api: any NtfyAPI,
+        _ events: AsyncStream<NtfySubscription.Event>
+    ) async {
+        let byTopic = Dictionary(topics.map { ($0.topic, $0.id) }, uniquingKeysWith: { first, _ in first })
+        var hasCaughtUp = false
+
+        for await event in events {
+            if Task.isCancelled { return }
+            switch event {
+            case .connected:
+                serverStates[server.id] = .live
+                // Once per stream. A reconnect resumes from the last id it
+                // saw (`NtfySubscription`), so it needs no second poll.
+                if !hasCaughtUp {
+                    hasCaughtUp = true
+                    _ = await catchUp(server, topics)
+                    await didChangeStore()
+                }
+            case .message(let message):
+                // A multi-topic stream says which topic each message is for.
+                guard let subscriptionID = byTopic[message.topic] else { continue }
+                do {
+                    try await apply([message], to: subscriptionID)
+                    await didChangeStore()
+                } catch {
+                    // A store write failing is rare and not the server's
+                    // fault. The next catch-up re-fetches the message.
+                }
+            case .disconnected(let error, _):
+                serverStates[server.id] = .reconnecting(SyncProblem(error))
+            case .failed(let error):
+                let problem = SyncProblem(error)
+                if problem == .forbidden {
+                    await isolateForbiddenTopics(server, topics, api)
+                } else {
+                    serverStates[server.id] = .failed(problem)
+                }
+                return
+            }
+        }
+    }
+
+    /// A 403 on a multi-topic stream doesn't say which topic was refused, so
+    /// each is polled once to find out. The refused ones are flagged and the
+    /// stream reopens without them.
+    private func isolateForbiddenTopics(_ server: ServerSnapshot, _ topics: [SubscriptionSnapshot], _ api: any NtfyAPI) async {
+        var refusedAny = false
+        for subscription in topics {
+            do {
+                _ = try await api.poll(topics: [subscription.topic], since: .latest)
+            } catch where SyncProblem(error) == .forbidden {
+                topicProblems[subscription.id] = .forbidden
+                refusedAny = true
+            } catch {
+                // Not this topic's fault. Leave it in.
+            }
+        }
+        guard !Task.isCancelled, isLive else { return }
+        if refusedAny {
+            openStream(server, topics)
+        } else {
+            // The stream was refused but no single topic is. Nothing to drop,
+            // so stop rather than loop.
+            serverStates[server.id] = .failed(.forbidden)
+        }
+    }
+
+    // MARK: - Applying events
+
+    /// Writes a batch in arrival order. Consecutive messages are upserted
+    /// together; a delete or a clear acts on what came before it, so a
+    /// message that's published and deleted in one poll ends up gone, and one
+    /// republished after a delete stays.
+    private func apply(_ batch: [NtfyMessage], to subscriptionID: UUID) async throws {
+        var run: [NtfyMessage] = []
+        func flush() async throws {
+            guard !run.isEmpty else { return }
+            try await messages.upsert(run, subscriptionID: subscriptionID, advancesSyncMarker: true)
+            run.removeAll()
+        }
+        for message in batch {
+            switch message.event {
+            case .message:
+                run.append(message)
+            case .messageDelete:
+                try await flush()
+                // Attachment files are #10's. Nothing downloads one yet.
+                try await messages.deleteMessages(sequenceIDs: [message.effectiveSequenceID], subscriptionID: subscriptionID)
+            case .messageClear:
+                try await flush()
+                try await messages.markRead(sequenceIDs: [message.effectiveSequenceID], subscriptionID: subscriptionID)
+            default:
+                continue
+            }
+        }
+        try await flush()
+    }
+
+    // MARK: - Helpers
+
+    private func loadSubscriptions() async -> ([ServerSnapshot], [SubscriptionSnapshot])? {
+        guard let servers = try? await subscriptions.servers(),
+              let all = try? await subscriptions.subscriptions() else { return nil }
+        // Forget servers that have gone.
+        for id in serverStates.keys where !servers.contains(where: { $0.id == id }) {
+            serverStates[id] = nil
+        }
+        return (servers, all)
+    }
+
+    private func api(for server: ServerSnapshot) -> (any NtfyAPI)? {
+        guard let url = try? NtfyServerURL(server.baseURL) else { return nil }
+        let stored = server.authKind == .none ? nil : (try? credentials.load(for: url)) ?? nil
+        return makeAPI(url, stored)
+    }
+
+}
+
+nonisolated extension SyncEngine.ServerState {
+    var isFailed: Bool {
+        if case .failed = self { return true }
+        return false
+    }
+}

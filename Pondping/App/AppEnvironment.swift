@@ -10,7 +10,8 @@ import SwiftData
 /// Owns the `ModelContainer`, the one `SwiftDataStore` over it (#4), and the
 /// view models and settings that hang off it (#5).
 ///
-/// Pondscroll's `AppEnvironment` is the model. #6 adds sync.
+/// Pondscroll's `AppEnvironment` is the model. #6 adds sync, the Keychain and
+/// the server and subscription flows.
 @MainActor
 @Observable
 final class AppEnvironment {
@@ -40,6 +41,9 @@ final class AppEnvironment {
     let readingSession: ReadingSessionStore
     let sidebarPreferences: SidebarPreferences
     let sidebar: SidebarModel
+    let credentials: any NtfyCredentialStoring
+    let sync: SyncEngine
+    let subscriptionManager: SubscriptionManager
 
     /// Set when the App Group store couldn't be opened and an in-memory one was
     /// substituted. Surfaced rather than swallowed: running on a store that
@@ -74,7 +78,34 @@ final class AppEnvironment {
         )
         self.readingSession = ReadingSessionStore(storage: storage)
         self.sidebarPreferences = SidebarPreferences(storage: storage)
-        self.sidebar = SidebarModel(subscriptions: store, messages: store)
+        let sidebar = SidebarModel(subscriptions: store, messages: store)
+        self.sidebar = sidebar
+
+        // A test run gets neither the Keychain nor the network. The Keychain
+        // outlives installs and is shared by every launch on a simulator
+        // (Pondscroll), and the UI-test fixture subscribes to ntfy.sh, which
+        // a real client would stream from on every run.
+        let offline = uiTesting || Self.isHostingTests
+        let credentials: any NtfyCredentialStoring = offline ? EphemeralCredentialStore() : KeychainCredentialStore()
+        let makeAPI = offline ? OfflineNtfyAPI.factory : NtfyClient.factory
+        self.credentials = credentials
+        let reload: @MainActor () async -> Void = { await sidebar.load() }
+        let sync = SyncEngine(
+            subscriptions: store,
+            messages: store,
+            credentials: credentials,
+            makeAPI: makeAPI,
+            didChangeStore: reload
+        )
+        self.sync = sync
+        self.subscriptionManager = SubscriptionManager(
+            subscriptions: store,
+            messages: store,
+            credentials: credentials,
+            makeAPI: makeAPI,
+            sync: sync,
+            didChangeStore: reload
+        )
     }
 
     /// `.standard` for the app. A test run gets the scratch suite, emptied

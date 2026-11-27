@@ -40,8 +40,9 @@ enum UITestFixture {
     }
 
     /// A self-hosted server with a port (ports are kept as typed, #3) and
-    /// ntfy.sh, which #6 labels as having no instant push. One topic is renamed
-    /// and one muted, and one has no messages, for the sidebar's empty case.
+    /// ntfy.sh, which the sidebar labels as having no instant push (#6). One
+    /// topic is renamed and one muted, and one has no messages, for the
+    /// sidebar's empty case.
     static let topics: [FixtureTopic] = [
         FixtureTopic(server: "https://ntfy.pond.example:8443", topic: "backups-7Qx2", displayName: "Backups", isMuted: false, messageCount: 24),
         FixtureTopic(server: "https://ntfy.pond.example:8443", topic: "home-alerts-k9", displayName: nil, isMuted: false, messageCount: 12),

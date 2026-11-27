@@ -1,0 +1,218 @@
+//
+//  SubscriptionManager.swift
+//  Pondping
+//
+
+import Foundation
+
+/// How a server is signed in to, as the add-server form asks it (#6).
+nonisolated enum ServerAuthInput: Sendable, Equatable {
+    case none
+    case basic(username: String, password: String)
+    case token(String)
+
+    var kind: ServerAuthKind {
+        switch self {
+        case .none: .none
+        case .basic: .basic
+        case .token: .token
+        }
+    }
+
+    var credentials: NtfyCredentials? {
+        switch self {
+        case .none: nil
+        case .basic(let username, let password): .basic(username: username, password: password)
+        case .token(let token): .token(token)
+        }
+    }
+}
+
+/// What a successful connection test found out.
+nonisolated struct ConnectionCheck: Sendable, Equatable {
+    let url: NtfyServerURL
+    let auth: ServerAuthInput
+    /// The server's own `base-url`, from `/v1/config`.
+    let reportedBaseURL: String?
+    let isNtfySH: Bool
+
+    /// Push (#12) routes on `sha256(<base-url>/<topic>)`, computed with the
+    /// server's own `base-url` setting (#3). Worth a warning before adding,
+    /// because without one, or with a different one, pushes never arrive and
+    /// nothing else would say why.
+    var pushWarning: String? {
+        guard !isNtfySH else { return nil }
+        guard let reportedBaseURL else {
+            return "This server doesn't report a base-url. Set base-url in its server.yml, or instant push won't work."
+        }
+        guard reportedBaseURL.trimmingTrailingSlashes == url.string else {
+            return "This server calls itself \(reportedBaseURL). Pondping will use that address for push, so make sure it's right."
+        }
+        return nil
+    }
+}
+
+/// Adds and removes servers and subscriptions (#6). The sheets call this; the
+/// store, the Keychain and the sync engine stay out of the views, as
+/// Pondscroll keeps `signIn` out of `AccountView`.
+@MainActor
+final class SubscriptionManager {
+
+    private let subscriptions: any SubscriptionStore
+    private let messages: any MessageStore
+    private let credentials: any NtfyCredentialStoring
+    private let makeAPI: NtfyAPIFactory
+    private let sync: SyncEngine
+    private let didChangeStore: @MainActor () async -> Void
+
+    init(
+        subscriptions: any SubscriptionStore,
+        messages: any MessageStore,
+        credentials: any NtfyCredentialStoring,
+        makeAPI: @escaping NtfyAPIFactory,
+        sync: SyncEngine,
+        didChangeStore: @escaping @MainActor () async -> Void = {}
+    ) {
+        self.subscriptions = subscriptions
+        self.messages = messages
+        self.credentials = credentials
+        self.makeAPI = makeAPI
+        self.sync = sync
+        self.didChangeStore = didChangeStore
+    }
+
+    // MARK: - Servers
+
+    /// The **Test connection** button. Reads `/v1/config` (reachable, TLS
+    /// fine, and the server's `base-url`), then checks the credentials, if
+    /// any, against `/v1/account`.
+    ///
+    /// Throws a `SyncProblem`, so the form can say which of the address, the
+    /// network, the certificate or the credentials is wrong.
+    func testConnection(address: String, auth: ServerAuthInput) async throws(SyncProblem) -> ConnectionCheck {
+        let url: NtfyServerURL
+        do {
+            url = try NtfyServerURL(address)
+        } catch {
+            throw .other(error.localizedDescription)
+        }
+        let api = makeAPI(url, auth.credentials)
+        do {
+            let config = try await api.config()
+            if auth != .none {
+                try await api.verifyCredentials()
+            }
+            return ConnectionCheck(
+                url: url,
+                auth: auth,
+                reportedBaseURL: config?.baseURL,
+                isNtfySH: url == NtfyServer.ntfySH
+            )
+        } catch {
+            throw SyncProblem(error)
+        }
+    }
+
+    /// Saves a tested server. The credentials go to the Keychain first, so a
+    /// sync that starts the moment the row appears can already read them.
+    func addServer(_ check: ConnectionCheck) async throws -> ServerSnapshot {
+        if let stored = check.auth.credentials {
+            try credentials.save(stored, for: check.url)
+        } else {
+            try credentials.clear(for: check.url)
+        }
+        // ntfy.sh only wakes the official app (#20). #12 and #13 decide
+        // whether a self-hosted server can opt out.
+        let server = try await subscriptions.addServer(check.url, authKind: check.auth.kind, usesRelay: !check.isNtfySH)
+        // `addServer` returns an existing row for the same address, so this
+        // also updates a re-added server's sign-in.
+        try await subscriptions.setAuthKind(check.auth.kind, serverID: server.id)
+        try await subscriptions.setReportedBaseURL(check.reportedBaseURL, serverID: server.id)
+        await didChangeStore()
+        await sync.reconnect(serverID: server.id)
+        return try await subscriptions.server(id: server.id) ?? server
+    }
+
+    /// Deletes the server, its topics and messages, and its Keychain item.
+    func removeServer(id: UUID) async throws {
+        guard let server = try await subscriptions.server(id: id) else { return }
+        try await subscriptions.deleteServer(id: id)
+        if let url = try? NtfyServerURL(server.baseURL) {
+            try? credentials.clear(for: url)
+        }
+        await sync.reconnect(serverID: id)
+        await didChangeStore()
+    }
+
+    // MARK: - Subscriptions
+
+    /// Subscribes after checking the topic can be read. A 401 or 403 stops
+    /// it, because a subscription that can never sync is worse than an error
+    /// now. A network failure doesn't: the topic is added and syncs when the
+    /// server is back, as ntfy's own apps do.
+    func subscribe(topic rawTopic: String, serverID: UUID, displayName: String? = nil) async throws -> SubscriptionSnapshot {
+        let topic = rawTopic.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard NtfyTopic.isValid(topic) else { throw NtfyError.invalidTopic(topic) }
+        guard let server = try await subscriptions.server(id: serverID),
+              let url = try? NtfyServerURL(server.baseURL) else {
+            throw PersistenceError.serverNotFound(serverID)
+        }
+
+        let stored = server.authKind == .none ? nil : (try? credentials.load(for: url)) ?? nil
+        do {
+            _ = try await makeAPI(url, stored).poll(topics: [topic], since: .latest)
+        } catch {
+            let problem = SyncProblem(error)
+            if problem == .unauthorized || problem == .forbidden { throw problem }
+        }
+
+        let subscription = try await subscriptions.addSubscription(topic: topic, serverID: serverID)
+        if let displayName {
+            try await subscriptions.rename(subscriptionID: subscription.id, to: displayName)
+        }
+        await sync.didSubscribe(subscription)
+        return try await subscriptions.subscription(id: subscription.id) ?? subscription
+    }
+
+    func unsubscribe(id: UUID) async throws {
+        guard let subscription = try await subscriptions.subscription(id: id) else { return }
+        try await subscriptions.deleteSubscription(id: id)
+        await sync.reconnect(serverID: subscription.serverID)
+        await didChangeStore()
+    }
+
+    /// The local name (ntfy-ios PR 50). Empty goes back to the topic.
+    func rename(subscriptionID: UUID, to name: String?) async throws {
+        try await subscriptions.rename(subscriptionID: subscriptionID, to: name)
+        await didChangeStore()
+    }
+
+    // MARK: - Topic names
+
+    /// A topic name that can't be guessed (#6's privacy tip).
+    ///
+    /// The push relay sees `sha256(<base-url>/<topic>)` (#20). On a known
+    /// server a guessable topic ("alerts", "backups") can be recovered from
+    /// that by hashing candidates. 20 characters from 36 is about 103 bits,
+    /// far past what hashing candidates can reach, and still short enough to
+    /// type into a `curl` command.
+    nonisolated static func randomTopicName<G: RandomNumberGenerator>(using generator: inout G) -> String {
+        let alphabet = Array("abcdefghijklmnopqrstuvwxyz0123456789")
+        return String((0..<randomTopicLength).map { _ in alphabet.randomElement(using: &generator)! })
+    }
+
+    nonisolated static func randomTopicName() -> String {
+        var generator = SystemRandomNumberGenerator()
+        return randomTopicName(using: &generator)
+    }
+
+    nonisolated static let randomTopicLength = 20
+}
+
+private extension String {
+    nonisolated var trimmingTrailingSlashes: String {
+        var copy = self
+        while copy.hasSuffix("/") { copy.removeLast() }
+        return copy
+    }
+}

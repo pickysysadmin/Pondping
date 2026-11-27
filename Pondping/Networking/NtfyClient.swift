@@ -104,6 +104,21 @@ nonisolated struct NtfyClient: Sendable {
         return try? JSONDecoder().decode(NtfyServerConfig.self, from: data)
     }
 
+    /// Checks the credentials with `GET /v1/account` (#6). It answers 200 for a
+    /// valid login or an anonymous request, and 401 for credentials it
+    /// refuses, which `check` turns into `.unauthorized`. The body (the
+    /// account's settings) is read by nobody, so it isn't decoded.
+    ///
+    /// A 404 is a server too old to have the endpoint, which proves nothing
+    /// either way, so it passes: the first poll will tell.
+    func verifyCredentials() async throws {
+        do {
+            _ = try await fetch(server.url.appending(path: "v1/account"), query: [])
+        } catch NtfyError.httpFailure(let status) where status == 404 {
+            return
+        }
+    }
+
     /// One streaming connection (`GET <base>/<topics>/json`), yielding every
     /// line, `open` and `keepalive` included, so the caller can see the
     /// connection is alive.
