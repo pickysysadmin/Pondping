@@ -102,6 +102,39 @@ processes.
 - Unit tests use Swift Testing (`@Suite`, `@Test`, `#expect`). UI tests are XCUITest
   classes marked `nonisolated`, with `@MainActor` on each test.
 
+### Xcode-provided skills
+
+Xcode 27 ships agent skills that its MCP tools refer to by name. They aren't on disk
+until exported, and they live at user level (`~/.agents/skills`, which `~/.claude/skills`
+links to), not in this repo:
+
+```sh
+xcrun mcpbridge run-agent skills export --output-dir <dir>   # add --replace-existing to refresh
+```
+
+Copy the ones you want into `~/.agents/skills/` and `chmod -R u+w` them, because the
+export is read-only. Re-export after an Xcode update.
+
+- **`device-interaction`** (installed). Use it to check a UI change on a simulator by
+  hand: tap, type and take screenshots, with no XCUITest file. The flow is
+  `DeviceInteractionStartWorkspaceSession`, then `DeviceInteractionInstallAndRun`, then
+  `DeviceInteractionSynthesize`, then `DeviceInteractionEndSession`. The skill expects a
+  subagent to do the tapping and typing.
+  - An empty command captures a screenshot plus the UI hierarchy. Tap the hierarchy's
+    `hitPoint` coordinates, not positions guessed from a screenshot.
+  - `sender keyboard kbd <text>` types text, and it has to be the last command in a
+    chain.
+  - Without the skill loaded, every command except `t x y` is rejected, and the session
+    can drop.
+  - The test-parallelism rules above still apply: one simulator, shut down afterwards,
+    and end the session when you're done.
+- **Not installed, available from the export:** `xctrace` (profiling),
+  `swiftui-specialist`, `swiftui-whats-new-27`, `modernize-tests`,
+  `audit-xcode-security-settings`, `app-intents-specialist`, `app-intents-whats-new-27`,
+  `adopt-c-bounds-safety`, `app-resizability` and
+  `building-document-based-swiftui-applications`. Install one when an issue calls for
+  it.
+
 ## Code style
 
 - Write `///` doc comments that explain **why**, not what: the constraint, the bug it
