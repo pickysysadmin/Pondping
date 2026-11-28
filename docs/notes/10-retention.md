@@ -129,6 +129,8 @@ submenu. Its "Default (…)" entry names the current app-wide value.
   - the topic context menu's submenu and the Settings pickers;
   - that `NSBackgroundActivityScheduler` fires (`log stream --predicate 'subsystem == "com.apple.xpc.activity"'`).
 - **#17:**
-  - VoiceOver reads a Usage by Topic row as one element (title, host, summary);
+  - VoiceOver reads a Usage by Topic row as one label (title, host, summary). It's set
+    by hand: with `.combine` the Mac dropped the summary, because AppKit exposes no
+    `accessibilityValue` on the plain element a row becomes;
   - check it with the rotor, and time `messageCounts()` and `sizeBySubscription()` with a
     large store, since both run when Settings opens.

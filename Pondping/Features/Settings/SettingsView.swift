@@ -316,7 +316,12 @@ struct SettingsView: View {
                         Text(topic.title)
                         Text(topic.host)
                     }
-                    .accessibilityElement(children: .combine)
+                    // One label with everything in it. A combined row put the
+                    // summary in `label` on iOS and dropped it on the Mac,
+                    // where the row is a plain element and AppKit doesn't
+                    // expose `accessibilityValue` on those.
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(topic.title), \(topic.host), \(topic.summary)")
                     .accessibilityIdentifier("settings.usage.topic.\(topic.title)")
                 }
             }

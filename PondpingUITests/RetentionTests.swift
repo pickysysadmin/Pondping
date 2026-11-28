@@ -15,14 +15,18 @@ nonisolated final class RetentionTests: XCTestCase {
         continueAfterFailure = false
     }
 
-    /// The Usage by Topic rows' text for the two topics.
+    /// A Usage by Topic row's accessibility label (title, host, summary). The
+    /// row sets it itself, so both platforms report the same text.
+    @MainActor
+    private static func summary(_ topic: String, in app: XCUIApplication) -> String {
+        XCTAssertTrue(UITest.scrollTo("settings.usage.topic.\(topic)", in: app), "Usage by Topic should list \(topic)")
+        return UITest.element("settings.usage.topic.\(topic)", in: app).label
+    }
+
+    /// The Usage by Topic summaries for the two topics.
     @MainActor
     private func usage(in app: XCUIApplication) -> (backups: String, home: String) {
-        XCTAssertTrue(UITest.scrollTo("settings.usage.topic.Backups", in: app), "Usage by Topic should list Backups")
-        let backups = UITest.element("settings.usage.topic.Backups", in: app).text
-        XCTAssertTrue(UITest.scrollTo("settings.usage.topic.home-alerts-k9", in: app))
-        let home = UITest.element("settings.usage.topic.home-alerts-k9", in: app).text
-        return (backups, home)
+        (Self.summary("Backups", in: app), Self.summary("home-alerts-k9", in: app))
     }
 
     /// The pickers apply when Settings closes, and Delete All Read Now takes
@@ -59,10 +63,11 @@ nonisolated final class RetentionTests: XCTestCase {
         XCTAssertTrue(confirm.waitForExistence(timeout: 10), "Delete All Read Now should ask first")
         confirm.tapOrClick()
 
-        let home = UITest.element("settings.usage.topic.home-alerts-k9", in: app)
-        XCTAssertTrue(UITest.scrollTo("settings.usage.topic.home-alerts-k9", in: app))
-        XCTAssertTrue(UITest.waitForText(home.text.replacingOccurrences(of: "12 messages", with: "9 messages"), of: home),
-                      "home-alerts-k9's three read messages should be gone")
+        let deleted = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in RetentionTests.summary("home-alerts-k9", in: app).contains("9 messages") }, object: nil
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [deleted], timeout: 10), .completed,
+                       "home-alerts-k9's three read messages should be gone: \(Self.summary("home-alerts-k9", in: app))")
         XCTAssertTrue(UITest.closeSettings(in: app))
 
         // Unread messages stayed: the global count is the fixture's.
