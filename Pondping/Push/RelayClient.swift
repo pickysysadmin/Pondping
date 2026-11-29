@@ -1,0 +1,166 @@
+//
+//  RelayClient.swift
+//  Pondping
+//
+
+import Foundation
+
+/// The body of `PUT /v1/registrations` (the relay's `docs/API.md`).
+///
+/// This is everything the relay learns from the app: an APNs token, which
+/// platform and APNs environment it's for, and topic hashes. No server
+/// address, topic name or credential leaves the device this way (#20).
+nonisolated struct RelayRegistration: Sendable, Equatable, Encodable {
+
+    nonisolated enum Platform: String, Sendable, Encodable {
+        case ios
+        case macos
+
+        /// iPadOS registers as `ios`, as the relay expects.
+        static var current: Platform {
+            #if os(macOS)
+            .macos
+            #else
+            .ios
+            #endif
+        }
+    }
+
+    /// Picks the APNs host on the relay's side.
+    nonisolated enum Environment: String, Sendable, Encodable {
+        case sandbox
+        case production
+
+        /// A debug build is signed with the development `aps-environment`
+        /// and gets sandbox tokens. TestFlight and App Store builds are
+        /// release builds with production tokens. Sending a token to the
+        /// wrong host fails with `BadDeviceToken`, and the relay deletes it.
+        static var current: Environment {
+            #if DEBUG
+            .sandbox
+            #else
+            .production
+            #endif
+        }
+    }
+
+    let token: String
+    let platform: Platform
+    let env: Environment
+    let hashes: [String]
+}
+
+nonisolated enum RelayError: Error, Equatable {
+    /// `429`. `retryAfter` is the relay's `Retry-After`, in seconds.
+    case rateLimited(retryAfter: TimeInterval?)
+    /// `5xx`, worth retrying.
+    case unavailable(status: Int)
+    /// Any other `4xx`. The relay says to treat these as a bug, so they're
+    /// shown and not retried. `code` is its `error` field.
+    case rejected(status: Int, code: String?)
+    case transport(String)
+    case invalidRelayURL
+
+    var isRetryable: Bool {
+        switch self {
+        case .rateLimited, .unavailable, .transport: true
+        case .rejected, .invalidRelayURL: false
+        }
+    }
+}
+
+/// Talks to the Pondping relay's registration API (#12, Relay#2).
+nonisolated struct RelayClient: Sendable {
+
+    /// The production relay. It's served only here, never on
+    /// `*.workers.dev`, because ntfy admins hard-code it in
+    /// `upstream-base-url` (#20).
+    static let defaultURL = URL(string: "https://pondping-relay.pickysysadmin.ca")!
+
+    let baseURL: URL
+    let session: URLSession
+
+    init(baseURL: URL, session: URLSession = RelayClient.session) {
+        self.baseURL = baseURL
+        self.session = session
+    }
+
+    /// Ephemeral, so the relay gets no cookie or cache that could tie one
+    /// registration to the next beyond the token itself.
+    static let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 20
+        configuration.httpCookieStorage = nil
+        configuration.urlCache = nil
+        return URLSession(configuration: configuration)
+    }()
+
+    /// Replaces the device's whole set of hashes. An empty set unregisters.
+    func register(_ registration: RelayRegistration) async throws(RelayError) {
+        try await send("PUT", body: registration)
+    }
+
+    func unregister(token: String) async throws(RelayError) {
+        struct Body: Encodable { let token: String }
+        try await send("DELETE", body: Body(token: token))
+    }
+
+    /// Checks that a relay URL is something the user can be allowed to save:
+    /// `https`, or `http` for a relay on the developer's own machine, with a
+    /// host and no query.
+    static func normalizedURL(_ input: String) -> URL? {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var components = URLComponents(string: trimmed),
+              let scheme = components.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              let host = components.host, !host.isEmpty,
+              components.query == nil, components.fragment == nil,
+              components.user == nil, components.password == nil
+        else { return nil }
+        components.scheme = scheme
+        while components.path.hasSuffix("/") { components.path.removeLast() }
+        return components.url
+    }
+
+    private func send(_ method: String, body: some Encodable) async throws(RelayError) {
+        var request = URLRequest(url: baseURL.appending(path: "v1/registrations"))
+        request.httpMethod = method
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(NtfyClient.userAgent, forHTTPHeaderField: "User-Agent")
+        do {
+            request.httpBody = try JSONEncoder().encode(body)
+        } catch {
+            throw .transport(error.localizedDescription)
+        }
+
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            throw .transport(error.localizedDescription)
+        }
+        guard let http = response as? HTTPURLResponse else { throw .transport("Not an HTTP response") }
+        switch http.statusCode {
+        case 200..<300:
+            return
+        case 429:
+            throw .rateLimited(retryAfter: http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init))
+        case 500...:
+            throw .unavailable(status: http.statusCode)
+        default:
+            throw .rejected(status: http.statusCode, code: try? JSONDecoder().decode(RelayErrorBody.self, from: data).error)
+        }
+    }
+}
+
+/// The relay's error shape. Clients branch on `error`, never on `message`.
+nonisolated private struct RelayErrorBody: Decodable {
+    let error: String
+}
+
+nonisolated extension Data {
+    /// An APNs device token as the relay wants it: lowercase hex.
+    var hexString: String {
+        map { String(format: "%02x", $0) }.joined()
+    }
+}

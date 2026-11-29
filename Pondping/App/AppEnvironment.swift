@@ -6,6 +6,7 @@
 import Foundation
 import Observation
 import SwiftData
+import UserNotifications
 
 /// Owns the `ModelContainer`, the one `SwiftDataStore` over it (#4), and the
 /// view models and settings that hang off it (#5).
@@ -95,6 +96,13 @@ final class AppEnvironment {
     let attachments: AttachmentDownloader
     /// Retention (#11).
     let pruner: RetentionPruner
+    /// The relay registration (#12).
+    let push: PushRegistrar
+    /// False for every test run: no notification prompt, no APNs, no relay,
+    /// and no badge, so a run can't register a simulator with the relay or
+    /// leave a number on the developer's icon.
+    let isPushEnabled: Bool
+    private var storeChangeToken: Int32?
 
     /// Set when the App Group store couldn't be opened and an in-memory one was
     /// substituted. Surfaced rather than swallowed: running on a store that
@@ -157,8 +165,15 @@ final class AppEnvironment {
         )
         let readingSession = ReadingSessionStore(storage: storage)
         self.readingSession = readingSession
-        let settings = AppSettings(storage: storage)
+        let pushEnabled = !uiTesting && !Self.isHostingTests
+        self.isPushEnabled = pushEnabled
+        let settings = AppSettings(
+            storage: storage,
+            extensionPreferences: pushEnabled ? ExtensionPreferences.appGroup() : nil
+        )
         self.settings = settings
+        let push = PushRegistrar(subscriptions: store, relayURL: { settings.relayURL })
+        self.push = push
         let sidebar = SidebarModel(subscriptions: store, messages: store)
         self.sidebar = sidebar
         let messageList = MessageListModel(messages: store, session: readingSession, settings: settings)
@@ -180,9 +195,16 @@ final class AppEnvironment {
         self.credentials = credentials
         // The list reloads with the sidebar, so a message that arrives, is
         // deleted or is cleared elsewhere shows up in both panes (#6, #7).
+        //
+        // Every store change is also when the relay's set of hashes can move
+        // (a subscribe, an unsubscribe, a removed server), and when the badge
+        // can (#12). The registrar sends only if the set really changed.
         let reload: @MainActor () async -> Void = {
             await sidebar.load()
             await messageList.load()
+            guard pushEnabled else { return }
+            await Self.updateBadge(store: store)
+            await push.storeDidChange()
         }
 
         // The live-store test keeps its files next to its store, which its
@@ -239,6 +261,61 @@ final class AppEnvironment {
             didChangeStore: reload,
             didRemove: removeFiles
         )
+    }
+
+    // MARK: - Push (#12)
+
+    /// Once per launch: takes the APNs token as it arrives, asks for
+    /// permission (the system prompts only the first time), registers with
+    /// APNs, and starts listening for the extension's writes.
+    func startPush() async {
+        guard isPushEnabled else { return }
+        let push = self.push
+        PushTokenBroker.shared.listen { event in
+            switch event {
+            case .token(let token): Task { await push.didRegister(deviceToken: token) }
+            case .failure(let description): push.didFailToRegister(description)
+            }
+        }
+        if storeChangeToken == nil {
+            storeChangeToken = StoreChangeSignal.observe { [weak self] in
+                Task { await self?.extensionDidChangeStore() }
+            }
+        }
+        await push.requestAuthorizationAndRegister(registerForRemote: AppDelegate.registerForRemoteNotifications)
+        await Self.updateBadge(store: store)
+    }
+
+    /// The extension stored a message (or its image). Both panes reload, and
+    /// the download queue looks again for anything the extension left.
+    func extensionDidChangeStore() async {
+        await sidebar.load()
+        await messageList.load()
+        await Self.updateBadge(store: store)
+        Task { await attachments.downloadPending() }
+    }
+
+    /// Back in front, which can be after the extension wrote while the app
+    /// was suspended and missed the signal.
+    func didBecomeActive() async {
+        guard isPushEnabled else { return }
+        await extensionDidChangeStore()
+        await push.refreshAuthorization()
+    }
+
+    /// The relay URL setting was saved.
+    func relayURLDidChange(from oldURL: URL) async {
+        guard isPushEnabled else { return }
+        await push.relayURLDidChange(from: oldURL)
+    }
+
+    /// The icon's badge: unread messages outside muted topics (ntfy-ios PR
+    /// 24). The extension sets the same number on each push it rewrites.
+    private static func updateBadge(store: SwiftDataStore) async {
+        guard let counts = try? await store.unreadCounts(),
+              let subscriptions = try? await store.subscriptions() else { return }
+        let muted = Set(subscriptions.filter(\.isMuted).map(\.id))
+        try? await UNUserNotificationCenter.current().setBadgeCount(counts.badgeCount(mutedSubscriptionIDs: muted))
     }
 
     /// Once per launch, before the first sync: clears out files nothing

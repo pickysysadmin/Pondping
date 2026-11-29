@@ -13,9 +13,23 @@
   because macOS needs a named group to use the data protection keychain.
 
   No iCloud entitlements: storage is local-only by decision (#20).
+
+  aps-environment (#12) is "development" here. Archiving for TestFlight or the
+  App Store re-signs it as "production", which is why release builds register
+  with the relay as env "production" and debug builds as "sandbox". iOS reads
+  aps-environment and native macOS reads com.apple.developer.aps-environment,
+  so both are here; signing keeps the one its platform's profile has.
+  Time-sensitive (#12) lets ntfy priorities 4 and 5 break through a Focus that
+  allows it.
 -->
 <plist version="1.0">
 <dict>
+	<key>aps-environment</key>
+	<string>development</string>
+	<key>com.apple.developer.aps-environment</key>
+	<string>development</string>
+	<key>com.apple.developer.usernotifications.time-sensitive</key>
+	<true/>
 	<key>com.apple.security.application-groups</key>
 	<array>
 		<string>group.ca.pickysysadmin.Pondping</string>

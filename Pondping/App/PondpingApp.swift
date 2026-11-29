@@ -15,6 +15,14 @@ import SwiftUI
 struct PondpingApp: App {
     @State private var environment = AppEnvironment()
 
+    // The APNs token callbacks (#12). The delegate only forwards them, through
+    // `PushTokenBroker`, so it holds no state of its own.
+    #if os(macOS)
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    #else
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    #endif
+
     var body: some Scene {
         WindowGroup {
             RootView()

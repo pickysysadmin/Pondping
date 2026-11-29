@@ -1,0 +1,98 @@
+//
+//  RelayTargetsTests.swift
+//  PondpingTests
+//
+
+import Foundation
+import Testing
+@testable import Pondping
+
+/// Hash matching (#12): what the app registers with the relay, and how a
+/// push's hash finds its way back to a subscription.
+@Suite("Relay targets and payloads")
+struct RelayTargetsTests {
+
+    /// `printf 'https://ntfy.example.com/alerts' | shasum -a 256`, worked out
+    /// apart from the app, so the test pins ntfy's formula rather than our
+    /// own implementation of it.
+    nonisolated static let alertsHash = "2e75b7cd90bb474c86f1baf05af676fb2f58e53a3f9b7e2872825dda667354ae"
+
+    @Test("A topic hashes to what ntfy sends upstream")
+    func hashMatchesNtfy() {
+        let subscription = PushSample.subscription("alerts")
+        let targets = RelayTargets(servers: [PushSample.server()], subscriptions: [subscription])
+        #expect(targets.hashes == [Self.alertsHash])
+        #expect(targets.target(for: Self.alertsHash)?.subscription.id == subscription.id)
+    }
+
+    @Test("The server's reported base-url wins over the typed address")
+    func reportedBaseURLWins() {
+        let server = PushSample.server("https://192.168.1.10", reportedBaseURL: "https://ntfy.example.com")
+        let targets = RelayTargets(servers: [server], subscriptions: [PushSample.subscription("alerts")])
+        #expect(targets.hashes == [Self.alertsHash])
+    }
+
+    @Test("A different port or scheme is a different hash, so it doesn't match")
+    func mismatchedBaseURLDoesNotMatch() {
+        let server = PushSample.server("https://ntfy.example.com:8443")
+        let targets = RelayTargets(servers: [server], subscriptions: [PushSample.subscription("alerts")])
+        #expect(targets.target(for: Self.alertsHash) == nil)
+    }
+
+    @Test("ntfy.sh and servers that don't use the relay aren't registered")
+    func skipsNtfySHAndOptedOut() {
+        let ntfySH = PushSample.server("https://ntfy.sh", id: UUID())
+        let optedOut = PushSample.server("https://other.example.com", id: UUID(), usesRelay: false)
+        let subscriptions = [
+            PushSample.subscription("one", serverID: ntfySH.id),
+            PushSample.subscription("two", serverID: optedOut.id),
+        ]
+        let targets = RelayTargets(servers: [ntfySH, optedOut], subscriptions: subscriptions)
+        #expect(targets.hashes.isEmpty)
+        #expect(targets.targets.isEmpty)
+    }
+
+    @Test("A muted topic isn't registered, but a push already sent for it still matches")
+    func mutedMatchesButIsNotRegistered() {
+        let muted = PushSample.subscription("alerts", isMuted: true)
+        let targets = RelayTargets(servers: [PushSample.server()], subscriptions: [muted])
+        #expect(targets.hashes.isEmpty)
+        #expect(targets.target(for: Self.alertsHash)?.subscription.id == muted.id)
+    }
+
+    @Test("A hash nothing produces doesn't match, like the test push's placeholder")
+    func unknownHash() {
+        let targets = RelayTargets(servers: [PushSample.server()], subscriptions: [PushSample.subscription()])
+        #expect(targets.target(for: String(repeating: "0", count: 64)) == nil)
+    }
+
+    @Test("Hashes follow sidebar order and stop at the relay's limit of 200")
+    func capsAtTwoHundred() {
+        let subscriptions = (0..<250).reversed().map { PushSample.subscription("topic\($0)", sortOrder: $0) }
+        let targets = RelayTargets(servers: [PushSample.server()], subscriptions: subscriptions)
+        #expect(targets.hashes.count == RelayTargets.maxHashes)
+        #expect(targets.hashes.first == NtfyTopicHash.hash(baseURL: "https://ntfy.example.com", topic: "topic0"))
+    }
+
+    // MARK: - Payload
+
+    @Test("The relay's payload parses")
+    func parsesPayload() {
+        let payload = PushPayload(userInfo: PushSample.userInfo(hash: Self.alertsHash))
+        #expect(payload == PushPayload(userInfo: ["hash": Self.alertsHash, "poll_id": "abcDEF123456"]))
+        #expect(payload?.pollID == "abcDEF123456")
+    }
+
+    @Test("Anything not shaped like the relay's payload is refused",
+          arguments: [
+            ["poll_id": "abcDEF123456"],
+            ["hash": RelayTargetsTests.alertsHash],
+            ["hash": RelayTargetsTests.alertsHash.uppercased(), "poll_id": "abcDEF123456"],
+            ["hash": "abc", "poll_id": "abcDEF123456"],
+            ["hash": RelayTargetsTests.alertsHash, "poll_id": "short"],
+            ["hash": RelayTargetsTests.alertsHash, "poll_id": "abc/../12345"],
+          ] as [[String: String]])
+    func refusesMalformed(_ userInfo: [String: String]) {
+        #expect(PushPayload(userInfo: userInfo) == nil)
+    }
+}

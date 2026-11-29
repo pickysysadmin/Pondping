@@ -126,6 +126,9 @@ struct RootView: View {
             switch phase {
             case .active:
                 Task {
+                    // What the extension stored while the app was suspended
+                    // (#12), before the stream's catch-up.
+                    await environment.didBecomeActive()
                     await environment.pruner.pruneIfDue()
                     await environment.sync.startLive()
                 }
@@ -149,6 +152,10 @@ struct RootView: View {
             await environment.pruner.prune()
             environment.startBackgroundPruning()
             await environment.startAttachments()
+            // After the sidebar load, so the first registration has every
+            // subscription to hash (#12). Not awaited: the first launch's
+            // permission prompt would hold the first sync until it's answered.
+            Task { await environment.startPush() }
             if scenePhase == .active {
                 await environment.sync.startLive()
             }

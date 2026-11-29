@@ -36,6 +36,13 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+The Notification Service Extension (#12) follows ntfy-ios's
+`ntfyNSE/NotificationService.swift` (`handlePollRequest`): match the push to a
+subscription, fetch the message by its poll ID, store it, and rewrite the notification,
+keeping the generic text if anything fails. The badge as the unread count comes from
+ntfy-ios pull request 24. Pondping's version is rewritten around its own store and the
+Pondping relay's payload.
+
 The emoji table in `Pondping/Resources/EmojiAliases.json` (#7) is derived from ntfy-ios's
 `ntfy/Assets/emojis.json`, which is gemoji's database (below), cut down to `alias → emoji`.
 

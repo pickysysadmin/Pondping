@@ -30,6 +30,8 @@ outline is eric/Pondping#1.
 | `08-typography-settings.md` | Typography and appearance settings (#9): `AppSettings` replacing the sidebar and message preferences, separate list and body type, Dynamic Type, the "AA" popovers, theme, Mark Read When Opened, Render Markdown, the Settings sections and Acknowledgements, and what #10, #11, #12, #13, #16 and #17 inherit |
 | `09-attachments.md` | Attachments that don't expire (#10): own-server files download and external links wait for a tap, the policy and size cap, Wi-Fi only as request flags, the on-disk layout and path safety, backup exclusion and file protection, one queue, races, removal and the orphan sweep, the detail's states, and what #11, #12, #16 and #17 inherit |
 | `10-retention.md` | Retention and auto-prune (#11): Never as the default and as "never delete", overrides without a schema change, Keep Unread, attachments pruned early and not fetched back, when pruning runs (launch, foreground, Settings closing, `BGProcessingTask`, the Mac's scheduler), the Storage, Retention and Usage sections, and what #12, #13, #16 and #17 inherit |
+| `11-push.md` | Push (#12): the extension target and its shared files (membership exceptions, the pbxproj round trip), entitlements and APNs environments, registration that follows the store, muted topics left unregistered, the extension's steps, timeouts and content, priority levels, the badge, images, the Darwin signal, the relay URL setting, and what #13 and #15 inherit |
+| `server-setup.md` | For ntfy server admins: `upstream-base-url`, why `base-url` must match the address users type, the trade-off with the official iOS app, privacy, load, and checking it works |
 
 ## Conventions
 

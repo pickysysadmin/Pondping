@@ -36,6 +36,9 @@ nonisolated struct RecordedRequest: Sendable {
     /// Wi-Fi only sets both of these false (#10).
     var allowsExpensiveNetworkAccess = true
     var allowsConstrainedNetworkAccess = true
+    /// The request body. `URLSession` hands a protocol a stream rather than
+    /// `httpBody`, so it's read out here (#12's relay tests).
+    var body: Data?
 
     var path: String { url.path }
     var authorization: String? { headers["Authorization"] }
@@ -102,7 +105,8 @@ nonisolated final class StubURLProtocol: URLProtocol, @unchecked Sendable {
             method: request.httpMethod ?? "GET",
             headers: request.allHTTPHeaderFields ?? [:],
             allowsExpensiveNetworkAccess: request.allowsExpensiveNetworkAccess,
-            allowsConstrainedNetworkAccess: request.allowsConstrainedNetworkAccess
+            allowsConstrainedNetworkAccess: request.allowsConstrainedNetworkAccess,
+            body: request.httpBody ?? request.httpBodyStream.map(Self.read)
         )
 
         let exchange = Self.lock.withLock { () -> StubExchange in
@@ -134,6 +138,19 @@ nonisolated final class StubURLProtocol: URLProtocol, @unchecked Sendable {
     }
 
     override func stopLoading() {}
+
+    private static func read(_ stream: InputStream) -> Data {
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            guard count > 0 else { break }
+            data.append(buffer, count: count)
+        }
+        return data
+    }
 }
 
 /// A call counter a `@Sendable` stub handler can close over. The handler runs

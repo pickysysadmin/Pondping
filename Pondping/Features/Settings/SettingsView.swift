@@ -4,6 +4,12 @@
 //
 
 import SwiftUI
+import UserNotifications
+#if os(iOS)
+import UIKit
+#else
+import AppKit
+#endif
 
 /// The settings pane (#9). A sheet on iOS and iPadOS, and the `Settings` scene
 /// on macOS (⌘,), as in Pondscroll, whose layout this follows: an inset
@@ -12,7 +18,7 @@ import SwiftUI
 ///
 /// Every section reads and writes `environment.settings`, except Servers,
 /// which goes through `SubscriptionManager` like the sidebar's server menu.
-/// Notifications is a placeholder that #12 and #13 fill. Storage has #10's
+/// Notifications is #12's: push status and the relay URL. Storage has #10's
 /// attachment settings, and Retention and Usage are #11's.
 struct SettingsView: View {
 
@@ -26,6 +32,8 @@ struct SettingsView: View {
     /// Usage by topic (#11), measured when Settings opens and after a delete.
     @State private var usage: [TopicStorageUsage] = []
     @State private var isConfirmingDeleteRead = false
+    /// The relay URL being typed, saved on Return (#12).
+    @State private var relayURLDraft = ""
 
     var body: some View {
         @Bindable var settings = environment.settings
@@ -209,16 +217,92 @@ struct SettingsView: View {
     // MARK: - Placeholders
 
     /// #12 and #13 fill this: the relay, permission, and per-topic sounds.
+    /// Push status and the relay (#12). The relay URL is a text field rather
+    /// than a fixed value because the relay is portable (#20): someone can
+    /// run their own and point both their ntfy server and Pondping at it.
     private var notificationsSection: some View {
         Section {
-            Text("Not available yet")
-                .foregroundStyle(Palette.secondaryText)
-                .accessibilityIdentifier("settings.notifications.placeholder")
+            LabeledContent("Instant Push") {
+                Text(pushStatusText)
+                    .foregroundStyle(Palette.secondaryText)
+                    .multilineTextAlignment(.trailing)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("settings.notifications.status")
+
+            #if os(iOS)
+            if environment.push.authorization == .denied,
+               let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                Link("Allow Notifications in Settings", destination: url)
+                    .accessibilityIdentifier("settings.notifications.openSystemSettings")
+            }
+            #endif
+
+            #if DEBUG
+            // For the relay's `POST /v1/test-push` (Relay#3, #12), which needs
+            // the token. Debug builds only: a release build never shows it.
+            if let token = environment.push.token {
+                LabeledContent("APNs Token (Debug)") {
+                    Button("Copy") {
+                        #if os(iOS)
+                        UIPasteboard.general.string = token
+                        #else
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(token, forType: .string)
+                        #endif
+                    }
+                }
+                .accessibilityIdentifier("settings.notifications.debugToken")
+            }
+            #endif
+
+            TextField("Relay", text: $relayURLDraft, prompt: Text(RelayClient.defaultURL.absoluteString))
+                .textContentType(.URL)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                #endif
+                .onSubmit(saveRelayURL)
+                .accessibilityIdentifier("settings.notifications.relayURL")
+
+            if !environment.settings.isRelayURLDefault {
+                Button("Use the Pondping Relay") {
+                    relayURLDraft = RelayClient.defaultURL.absoluteString
+                    saveRelayURL()
+                }
+                .accessibilityIdentifier("settings.notifications.resetRelay")
+            }
         } header: {
             Text("Notifications")
         } footer: {
-            Text("New messages arrive while Pondping is open. Push notifications come in a later version.")
+            Text("Messages from your own server arrive instantly through the Pondping relay. It sees a hash of each topic and a message ID, never the message itself, which Pondping fetches from your server. Your server's admin adds the relay as its upstream-base-url. Topics on ntfy.sh arrive while Pondping is open.")
         }
+        .onAppear { relayURLDraft = environment.settings.relayURL.absoluteString }
+    }
+
+    private var pushStatusText: String {
+        if environment.push.authorization == .denied { return "Notifications are off" }
+        switch environment.push.status {
+        case .waitingForToken: return environment.isPushEnabled ? "Connecting…" : "Off in test runs"
+        case .registering: return "Registering…"
+        case .registered(let count): return count == 1 ? "On for 1 topic" : "On for \(count) topics"
+        case .failed(let message): return message
+        }
+    }
+
+    /// Saves a valid URL and moves the registration to it. Anything else
+    /// puts back what's saved, rather than leave a draft that looks applied.
+    private func saveRelayURL() {
+        let old = environment.settings.relayURL
+        guard let url = RelayClient.normalizedURL(relayURLDraft) else {
+            relayURLDraft = old.absoluteString
+            return
+        }
+        relayURLDraft = url.absoluteString
+        guard url != old else { return }
+        environment.settings.relayURL = url
+        Task { await environment.relayURLDidChange(from: old) }
     }
 
     // MARK: - Storage

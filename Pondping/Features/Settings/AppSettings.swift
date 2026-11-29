@@ -84,9 +84,13 @@ final class AppSettings {
         static let messageRetention = "ca.pickysysadmin.Pondping.retention.messages"
         static let attachmentRetention = "ca.pickysysadmin.Pondping.retention.attachments"
         static let keepsUnread = "ca.pickysysadmin.Pondping.retention.keepsUnread"
+        static let relayURL = "ca.pickysysadmin.Pondping.push.relayURL"
     }
 
     private let storage: any SettingsStoring
+    /// The App Group copy the Notification Service Extension reads (#12).
+    /// Nil for a test, which mustn't write the shared suite.
+    private let extensionPreferences: ExtensionPreferences?
 
     // MARK: List typography (Pane 2)
 
@@ -219,11 +223,17 @@ final class AppSettings {
     /// of #10 is that an attachment is still there in the morning, and a
     /// default that waits for Wi-Fi would miss files that expire overnight.
     var attachmentPolicy: AttachmentDownloadPolicy = .always {
-        didSet { storage.setString(attachmentPolicy.rawValue, forKey: Key.attachmentPolicy) }
+        didSet {
+            storage.setString(attachmentPolicy.rawValue, forKey: Key.attachmentPolicy)
+            extensionPreferences?.write(attachmentPreferences)
+        }
     }
 
     var attachmentSizeLimit: AttachmentSizeLimit = .mb15 {
-        didSet { storage.setString(attachmentSizeLimit.rawValue, forKey: Key.attachmentSizeLimit) }
+        didSet {
+            storage.setString(attachmentSizeLimit.rawValue, forKey: Key.attachmentSizeLimit)
+            extensionPreferences?.write(attachmentPreferences)
+        }
     }
 
     var attachmentPreferences: AttachmentPreferences {
@@ -256,10 +266,26 @@ final class AppSettings {
         RetentionRules(messages: messageRetention, attachments: attachmentRetention, keepsUnread: keepsUnread)
     }
 
+    // MARK: Notifications (#12)
+
+    /// The Pondping relay this device registers with. The production relay
+    /// unless someone runs their own (the relay is portable, #20). Stored
+    /// only when it differs, so a later change of default reaches everyone
+    /// who never touched it. Saving is `PushRegistrar`'s cue to move the
+    /// registration, which `SettingsView` triggers.
+    var relayURL: URL = RelayClient.defaultURL {
+        didSet {
+            storage.setString(relayURL == RelayClient.defaultURL ? nil : relayURL.absoluteString, forKey: Key.relayURL)
+        }
+    }
+
+    var isRelayURLDefault: Bool { relayURL == RelayClient.defaultURL }
+
     // MARK: Lifecycle
 
-    init(storage: any SettingsStoring) {
+    init(storage: any SettingsStoring, extensionPreferences: ExtensionPreferences? = nil) {
         self.storage = storage
+        self.extensionPreferences = extensionPreferences
         // Property observers don't run during `init`, so reading stored values
         // here doesn't write them straight back out.
         if let stored = storage.double(forKey: Key.listFontSize) {
@@ -308,6 +334,12 @@ final class AppSettings {
         if let stored = storage.bool(forKey: Key.keepsUnread) {
             keepsUnread = stored
         }
+        if let stored = storage.string(forKey: Key.relayURL).flatMap(RelayClient.normalizedURL) {
+            relayURL = stored
+        }
+        // Once per launch as well as on every change, so the copy also
+        // exists for a reader who set the policy before #12 shipped.
+        extensionPreferences?.write(attachmentPreferences)
     }
 
     nonisolated private static func clamp(_ size: Double) -> Double {

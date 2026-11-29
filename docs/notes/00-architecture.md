@@ -58,9 +58,9 @@ attachments, #10), 59 (critical alerts, #15) and 60 (sort, search and copy).
 | App Group | `group.ca.pickysysadmin.Pondping` |
 | Keychain access group | `$(AppIdentifierPrefix)ca.pickysysadmin.Pondping` |
 
-The Notification Service Extension (#12) will have its own bundle ID under the app's, and
-it must list the **same** App Group and Keychain group. That's how it reads the store and
-the server credentials from its own process.
+The Notification Service Extension (#12) is `ca.pickysysadmin.Pondping.NotificationService`,
+and it lists the **same** App Group and Keychain group. That's how it reads the store and
+the server credentials from its own process. See `11-push.md`.
 
 ## Code layout
 
@@ -77,6 +77,8 @@ Pondping/
   Attachments/               download policy, fetcher, files, queue       (#10)
   Push/                      APNs registration, code shared with the NSE  (#12, #13)
   Resources/                 PrivacyInfo.xcprivacy and other bundled files
+PondpingNotificationService/ the Notification Service Extension; it also compiles
+                             the shared app files listed in project.xcproj (#12)
 PondpingTests/               Swift Testing unit tests
 PondpingUITests/             XCUITest
 ```
@@ -208,8 +210,8 @@ These were made while scaffolding, on 2026-11-25.
   parallelizable and `PondpingUITests` as parallelizable, as in Pondscroll. The network
   tests in #3 will stub a shared `URLProtocol`, which can't run in parallel.
 - **Entitlements.** `Pondping.entitlements` has the App Group and the Keychain group, and
-  nothing else yet. `aps-environment` arrives with #12, and the critical-alerts
-  entitlement with #15 once Apple approves it.
+  nothing else yet. `aps-environment` and time-sensitive notifications arrived with #12,
+  and the critical-alerts entitlement comes with #15 once Apple approves it.
 - **License.** GPL-3.0-or-later, the same as Pondscroll. `CONTRIBUTING.md` asks
   contributors for the same App Store distribution grant. `SECURITY.md` waits until the
   repository is public, because its "known limitations" section needs Pondping's own
