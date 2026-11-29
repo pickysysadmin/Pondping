@@ -163,6 +163,10 @@ nonisolated final class LiveServerTests: XCTestCase {
         }
         UITest.element("addServer.add", in: app).tapOrClick()
 
+        // A self-hosted server goes on to Instant Push (#13).
+        let pushDone = UITest.element("pushSetup.done", in: app)
+        if pushDone.waitForExistence(timeout: 20) { pushDone.tapOrClick() }
+
         let subscribe = UITest.element("sidebar.empty.subscribe", in: app)
         if !subscribe.waitForExistence(timeout: 20) {
             let problem = UITest.element("addServer.problem", in: app)

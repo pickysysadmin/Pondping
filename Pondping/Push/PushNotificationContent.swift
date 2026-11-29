@@ -34,6 +34,10 @@ nonisolated struct PushNotificationContent: Sendable, Equatable {
     var badge: Int?
     var subscriptionID: UUID
     var messageID: String
+    /// Mark as Read, plus the message's view actions (#13). The extension
+    /// registers the category before it hands the notification back.
+    var categoryIdentifier: String
+    var viewActionLabels: [String]
 
     /// - Parameters:
     ///   - badge: the unread count for the app icon (ntfy-ios PR 24), or nil
@@ -67,6 +71,12 @@ nonisolated struct PushNotificationContent: Sendable, Equatable {
         self.badge = badge
         subscriptionID = subscription.id
         messageID = message.ntfyID
+        categoryIdentifier = NotificationActions.categoryIdentifier(for: message.actions)
+        viewActionLabels = NotificationActions.viewActions(message.actions).map(\.label)
+    }
+
+    var category: UNNotificationCategory {
+        NotificationActions.category(identifier: categoryIdentifier, viewLabels: viewActionLabels)
     }
 
     /// A notification is plain text, so a markdown body is reduced to its
@@ -113,6 +123,7 @@ nonisolated struct PushNotificationContent: Sendable, Equatable {
         content.interruptionLevel = interruptionLevel
         content.relevanceScore = relevanceScore
         content.sound = playsSound ? .default : nil
+        content.categoryIdentifier = categoryIdentifier
         if let badge { content.badge = NSNumber(value: badge) }
         var userInfo = content.userInfo
         userInfo[UserInfoKey.subscriptionID] = subscriptionID.uuidString

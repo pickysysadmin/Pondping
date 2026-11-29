@@ -151,6 +151,8 @@ pass no mirror, so they never write the shared suite.
 
 ## What #13 and later inherit
 
+#13 built the first two below: see `12-routing-onboarding.md`.
+
 - **Foreground presentation and taps (#13).** There's no `UNUserNotificationCenterDelegate`
   yet, so a push that arrives while the app is in front is stored but not shown as a
   banner, and a tap only opens the app. Read `PushNotificationContent.UserInfoKey`'s

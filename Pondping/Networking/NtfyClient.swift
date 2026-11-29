@@ -119,6 +119,26 @@ nonisolated struct NtfyClient: Sendable {
         }
     }
 
+    /// Publishes a plain-text message (`POST <base>/<topic>`) and returns the
+    /// server's copy of it. Pondping is a reader, so only the push health
+    /// check (#13) publishes, to a throwaway topic of its own.
+    ///
+    /// A server that refuses the write answers 403, which `check` turns into
+    /// `.unauthorized`, the same as a refused read.
+    @discardableResult
+    func publish(topic: String, message: String, title: String? = nil, tags: [String] = []) async throws -> NtfyMessage? {
+        let url = try server.url(topics: [topic])
+        var request = makeRequest(url, query: [], timeout: Self.pollTimeout)
+        request.httpMethod = "POST"
+        request.httpBody = Data(message.utf8)
+        request.setValue("text/plain; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        if let title { request.setValue(title, forHTTPHeaderField: "Title") }
+        if !tags.isEmpty { request.setValue(tags.joined(separator: ","), forHTTPHeaderField: "Tags") }
+        let (data, response) = try await session.data(for: request)
+        try Self.check(response)
+        return Self.decodeLines(data).first
+    }
+
     /// One streaming connection (`GET <base>/<topics>/json`), yielding every
     /// line, `open` and `keepalive` included, so the caller can see the
     /// connection is alive.

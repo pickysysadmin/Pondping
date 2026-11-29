@@ -98,6 +98,13 @@ final class AppEnvironment {
     let pruner: RetentionPruner
     /// The relay registration (#12).
     let push: PushRegistrar
+    /// The onboarding's and Settings' push check (#13).
+    let pushCheck: PushHealthCheck
+    /// Catch-up while the app isn't open (#13).
+    let backgroundRefresh: BackgroundRefresh
+    private let storage: any SettingsStoring
+    /// Whether the first-launch welcome has been seen or skipped (#13).
+    private(set) var hasSeenWelcome: Bool
     /// False for every test run: no notification prompt, no APNs, no relay,
     /// and no badge, so a run can't register a simulator with the relay or
     /// leave a number on the developer's icon.
@@ -119,10 +126,30 @@ final class AppEnvironment {
     /// topic that's gone is ignored by `RootView`.
     func open(subscription subscriptionID: UUID, messageID ntfyID: String) {
         openRequest = OpenMessageRequest(
-            id: MessageID(subscriptionID: subscriptionID, ntfyID: ntfyID),
+            subscriptionID: subscriptionID,
+            ntfyID: ntfyID,
             token: (openRequest?.token ?? 0) + 1
         )
     }
+
+    /// Opens a topic without a message: a tap on a push the extension
+    /// couldn't rewrite, which names the topic only by its hash (#13).
+    func open(subscription subscriptionID: UUID) {
+        openRequest = OpenMessageRequest(
+            subscriptionID: subscriptionID,
+            ntfyID: nil,
+            token: (openRequest?.token ?? 0) + 1
+        )
+    }
+
+    /// Passed by a UI test to see the welcome sheet, which test runs
+    /// otherwise skip so the other tests start on the app itself (#13).
+    static let showWelcomeArgument = "-PondpingUITestShowWelcome"
+    /// Passed by a UI test with an outcome's raw value (`working` or
+    /// `notConfigured`): the push check then gives that answer without the
+    /// network (#13).
+    static let pushCheckOutcomeArgument = "-PondpingUITestPushCheck"
+    static let welcomeSeenKey = "ca.pickysysadmin.Pondping.onboarding.welcomeSeen"
 
     init(location: PondpingSchema.Location? = nil, defaults: UserDefaults? = nil) {
         let arguments = ProcessInfo.processInfo.arguments
@@ -172,8 +199,11 @@ final class AppEnvironment {
             extensionPreferences: pushEnabled ? ExtensionPreferences.appGroup() : nil
         )
         self.settings = settings
-        let push = PushRegistrar(subscriptions: store, relayURL: { settings.relayURL })
+        let push = PushRegistrar(subscriptions: store, relayURL: { settings.relayURL }, storage: storage)
         self.push = push
+        self.storage = storage
+        let showsWelcome = !uiTesting || arguments.contains(Self.showWelcomeArgument)
+        self.hasSeenWelcome = !showsWelcome || (storage.bool(forKey: Self.welcomeSeenKey) ?? false)
         let sidebar = SidebarModel(subscriptions: store, messages: store)
         self.sidebar = sidebar
         let messageList = MessageListModel(messages: store, session: readingSession, settings: settings)
@@ -237,12 +267,13 @@ final class AppEnvironment {
             Task { await attachments.downloadPending() }
         }
         let removeFiles: @MainActor (RemovalResult) -> Void = { attachments.removeFiles($0) }
-        self.pruner = RetentionPruner(
+        let pruner = RetentionPruner(
             messages: store,
             rules: { settings.retentionRules },
             didRemove: removeFiles,
             didChangeStore: reload
         )
+        self.pruner = pruner
         let sync = SyncEngine(
             subscriptions: store,
             messages: store,
@@ -252,6 +283,21 @@ final class AppEnvironment {
             didRemove: removeFiles
         )
         self.sync = sync
+        self.backgroundRefresh = BackgroundRefresh {
+            await sync.refresh()
+            await pruner.pruneIfDue()
+            guard pushEnabled else { return }
+            PushTokenBroker.shared.listen(Self.tokenHandler(push))
+            await push.keepFresh(registerForRemote: AppDelegate.registerForRemoteNotifications)
+        }
+        self.pushCheck = Self.makePushCheck(
+            push: push,
+            store: store,
+            credentials: credentials,
+            storage: storage,
+            pushEnabled: pushEnabled,
+            uiTestOutcome: uiTesting ? Self.uiTestPushCheckOutcome(arguments) : nil
+        )
         self.subscriptionManager = SubscriptionManager(
             subscriptions: store,
             messages: store,
@@ -261,6 +307,16 @@ final class AppEnvironment {
             didChangeStore: reload,
             didRemove: removeFiles
         )
+
+        // Here rather than in a view's task: a tap that launched the app, or
+        // a Mark as Read that launched it in the background without a window,
+        // arrives before any view runs (#13).
+        let router = NotificationRouter.shared
+        let pushCheck = self.pushCheck
+        router.isPushCheck = { pushCheck.didReceivePush(hash: $0) }
+        if pushEnabled {
+            router.listen { [weak self] event in await self?.handle(event) }
+        }
     }
 
     // MARK: - Push (#12)
@@ -270,20 +326,155 @@ final class AppEnvironment {
     /// APNs, and starts listening for the extension's writes.
     func startPush() async {
         guard isPushEnabled else { return }
-        let push = self.push
-        PushTokenBroker.shared.listen { event in
-            switch event {
-            case .token(let token): Task { await push.didRegister(deviceToken: token) }
-            case .failure(let description): push.didFailToRegister(description)
-            }
-        }
+        PushTokenBroker.shared.listen(Self.tokenHandler(push))
         if storeChangeToken == nil {
             storeChangeToken = StoreChangeSignal.observe { [weak self] in
                 Task { await self?.extensionDidChangeStore() }
             }
         }
-        await push.requestAuthorizationAndRegister(registerForRemote: AppDelegate.registerForRemoteNotifications)
+        // The welcome asks for permission itself, after it has said what
+        // notifications are for (#13). Registering with APNs doesn't need
+        // permission, so the token still comes now.
+        if hasSeenWelcome {
+            await push.requestAuthorizationAndRegister(registerForRemote: AppDelegate.registerForRemoteNotifications)
+        } else {
+            await push.refreshAuthorization()
+            AppDelegate.registerForRemoteNotifications()
+        }
         await Self.updateBadge(store: store)
+    }
+
+    private static func tokenHandler(_ push: PushRegistrar) -> (PushTokenBroker.Event) -> Void {
+        { event in
+            switch event {
+            case .token(let token): Task { await push.didRegister(deviceToken: token) }
+            case .failure(let description): push.didFailToRegister(description)
+            }
+        }
+    }
+
+    // MARK: - Onboarding (#13)
+
+    /// The welcome is shown on a first launch with no servers.
+    var shouldShowWelcome: Bool {
+        !hasSeenWelcome && environmentHasNoServers
+    }
+
+    private var environmentHasNoServers: Bool {
+        sidebar.hasLoaded && sidebar.serverCount == 0
+    }
+
+    /// The welcome was finished or skipped. Asks for notification permission
+    /// now that the reader knows what it's for; the system prompts only once.
+    func finishWelcome() async {
+        hasSeenWelcome = true
+        storage.setBool(true, forKey: Self.welcomeSeenKey)
+        guard isPushEnabled else { return }
+        await push.requestAuthorizationAndRegister(registerForRemote: AppDelegate.registerForRemoteNotifications)
+    }
+
+    // MARK: - Notification responses (#13)
+
+    func handle(_ event: NotificationRouter.Event) async {
+        switch event {
+        case .open(let id):
+            open(subscription: id.subscriptionID, messageID: id.ntfyID)
+        case .openHash(let hash):
+            // The extension fell back to "New message", so the message may not
+            // be stored yet. Catch up first, then open the topic.
+            guard let servers = try? await store.servers(),
+                  let subscriptions = try? await store.subscriptions(),
+                  let target = RelayTargets(servers: servers, subscriptions: subscriptions).target(for: hash)
+            else { return }
+            open(subscription: target.subscription.id)
+            await sync.refresh()
+        case .markRead(let id):
+            try? await store.setRead([id], true)
+            await extensionDidChangeStore()
+        case .view(let id, let index):
+            guard let message = try? await store.message(id: id) else { return }
+            let actions = NotificationActions.viewActions(message.actions)
+            guard actions.indices.contains(index),
+                  let url = actions[index].url.flatMap(URL.init(string:))
+            else { return }
+            ExternalURL.open(url)
+        }
+    }
+
+    // MARK: - Push check (#13)
+
+    private static func uiTestPushCheckOutcome(_ arguments: [String]) -> PushHealthCheck.Outcome? {
+        guard let index = arguments.firstIndex(of: pushCheckOutcomeArgument),
+              arguments.indices.contains(index + 1)
+        else { return nil }
+        return PushHealthCheck.Outcome(rawValue: arguments[index + 1])
+    }
+
+    private static func makePushCheck(
+        push: PushRegistrar,
+        store: SwiftDataStore,
+        credentials: any NtfyCredentialStoring,
+        storage: any SettingsStoring,
+        pushEnabled: Bool,
+        uiTestOutcome: PushHealthCheck.Outcome?
+    ) -> PushHealthCheck {
+        if let uiTestOutcome {
+            return makeUITestPushCheck(outcome: uiTestOutcome, storage: storage)
+        }
+        let steps = PushHealthCheck.Steps(
+            isAuthorized: {
+                guard pushEnabled else { return false }
+                await push.refreshAuthorization()
+                // Anything but "denied" and "not asked yet" lets a push through.
+                return push.authorization != .denied && push.authorization != .notDetermined
+            },
+            hasToken: { push.token != nil },
+            register: { await push.addTemporaryHash($0) },
+            unregister: { await push.removeTemporaryHash($0) },
+            relayProblem: {
+                if case .failed(let message) = push.status { return message }
+                return nil
+            },
+            publish: { server, topic in
+                let address = try NtfyServerURL(server.baseURL)
+                let login = server.authKind == .none ? nil : try credentials.load(for: address)
+                try await NtfyClient(server: address, credentials: login).publish(
+                    topic: topic,
+                    message: "Pondping published this to check that your server's pushes reach the relay. It's on a throwaway topic, so nobody sees it.",
+                    title: "Pondping push check"
+                )
+            }
+        )
+        return PushHealthCheck(
+            steps: steps,
+            storage: storage,
+            extensionPreferences: pushEnabled ? ExtensionPreferences.appGroup() : nil
+        )
+    }
+
+    /// A check with no network for UI tests: `working` answers as if the push
+    /// came straight back, and `notConfigured` times out at once.
+    private static func makeUITestPushCheck(outcome: PushHealthCheck.Outcome, storage: any SettingsStoring) -> PushHealthCheck {
+        let box = WeakBox<PushHealthCheck>()
+        let steps = PushHealthCheck.Steps(
+            isAuthorized: { true },
+            hasToken: { true },
+            register: { hash in
+                if outcome == .working {
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(300))
+                        _ = box.value?.didReceivePush(hash: hash)
+                    }
+                }
+                return true
+            },
+            unregister: { _ in },
+            relayProblem: { nil },
+            publish: { _, _ in }
+        )
+        let check = PushHealthCheck(steps: steps, storage: storage, extensionPreferences: nil, timeout: .seconds(1))
+        box.value = check
+        return check
     }
 
     /// The extension stored a message (or its image). Both panes reload, and
@@ -292,6 +483,7 @@ final class AppEnvironment {
         await sidebar.load()
         await messageList.load()
         await Self.updateBadge(store: store)
+        pushCheck.checkExtensionArrival()
         Task { await attachments.downloadPending() }
     }
 
@@ -341,14 +533,16 @@ final class AppEnvironment {
         await pruner.pruneIfDue()
     }
 
-    /// Background pruning (#11): the Mac's hourly scheduler. iOS's
-    /// `BGProcessingTask` is scheduled from `RootView` as the app leaves the
-    /// front, and its handler is on the scene in `PondpingApp`. Test runs
-    /// get neither.
+    /// Background pruning (#11) and refresh (#13): the Mac's schedulers. iOS's
+    /// `BGProcessingTask` and `BGAppRefreshTask` are scheduled from `RootView`
+    /// as the app leaves the front, and their handlers are on the scene in
+    /// `PondpingApp`. Test runs get neither.
     func startBackgroundPruning() {
         guard !isUITesting, !Self.isHostingTests else { return }
         #if os(macOS)
         pruner.startMacScheduler()
+        let sync = self.sync
+        backgroundRefresh.startMacScheduler { sync.isLive }
         #endif
     }
 
@@ -375,6 +569,12 @@ final class AppEnvironment {
         if UITestFixture.isLastReadRequested {
             await UITestFixture.seedLastReadTopic(into: store)
         }
+        // A UI test's deep link arrives here, before the sidebar has loaded,
+        // as a tap that launched the app does (#8, #13). It goes through the
+        // notification handler, as a tap would.
+        if let target = await UITestFixture.deepLinkTarget(in: store) {
+            await handle(.open(target))
+        }
         // The seed writes the store directly, not through sync, so nothing
         // else reloads the panes after it. A sync that started alongside it
         // can have drawn them half-seeded (#7).
@@ -382,16 +582,21 @@ final class AppEnvironment {
         await messageList.load()
     }
 
-    /// The deep link a UI test asked for with
-    /// `UITestFixture.deepLinkArgument`, after the seed (#8).
-    func openUITestDeepLinkIfRequested() async {
-        guard isUITesting, let target = await UITestFixture.deepLinkTarget(in: store) else { return }
-        open(subscription: target.subscriptionID, messageID: target.ntfyID)
-    }
 }
 
 /// One deep-link request. The token tells two taps on the same message apart.
 struct OpenMessageRequest: Hashable {
-    let id: MessageID
+    let subscriptionID: UUID
+    /// Nil to open the topic without a message.
+    let ntfyID: String?
     let token: Int
+
+    var messageID: MessageID? {
+        ntfyID.map { MessageID(subscriptionID: subscriptionID, ntfyID: $0) }
+    }
+}
+
+/// A weak reference for a closure built before the object it points to.
+final class WeakBox<Value: AnyObject> {
+    weak var value: Value?
 }

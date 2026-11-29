@@ -25,6 +25,10 @@ nonisolated struct ExtensionPreferences: Sendable {
     enum Key {
         static let attachmentPolicy = "ca.pickysysadmin.Pondping.attachments.policy"
         static let attachmentSizeLimit = "ca.pickysysadmin.Pondping.attachments.sizeLimit"
+        /// The push health check's topic hash while a check runs (#13).
+        static let pushCheckPending = "ca.pickysysadmin.Pondping.pushCheck.pending"
+        /// The hash of the last check push the extension saw.
+        static let pushCheckArrived = "ca.pickysysadmin.Pondping.pushCheck.arrived"
     }
 
     private let storage: any SettingsStoring
@@ -53,5 +57,28 @@ nonisolated struct ExtensionPreferences: Sendable {
     func write(_ preferences: AttachmentPreferences) {
         storage.setString(preferences.policy.rawValue, forKey: Key.attachmentPolicy)
         storage.setString(preferences.sizeLimit.rawValue, forKey: Key.attachmentSizeLimit)
+    }
+
+    // MARK: - Push health check (#13)
+
+    /// The app writes the check's hash here while a check runs, so the
+    /// extension can tell the check's push from a stray one. The app sees the
+    /// push itself while it's in front (`NotificationRouter`); this covers the
+    /// reader locking the phone mid-check, when only the extension sees it.
+    var pendingPushCheckHash: String? {
+        storage.string(forKey: Key.pushCheckPending)
+    }
+
+    func setPendingPushCheckHash(_ hash: String?) {
+        storage.setString(hash, forKey: Key.pushCheckPending)
+        if hash != nil { storage.setString(nil, forKey: Key.pushCheckArrived) }
+    }
+
+    var arrivedPushCheckHash: String? {
+        storage.string(forKey: Key.pushCheckArrived)
+    }
+
+    func recordPushCheckArrival(_ hash: String) {
+        storage.setString(hash, forKey: Key.pushCheckArrived)
     }
 }

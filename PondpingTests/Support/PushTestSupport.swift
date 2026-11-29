@@ -51,6 +51,7 @@ nonisolated enum PushSample {
         isMarkdown: Bool = false,
         priority: Int = 3,
         tags: [String] = [],
+        actions: [NtfyAction] = [],
         attachment: AttachmentSnapshot? = nil
     ) -> MessageSnapshot {
         MessageSnapshot(
@@ -64,7 +65,7 @@ nonisolated enum PushSample {
             tags: tags,
             click: nil,
             icon: nil,
-            actions: [],
+            actions: actions,
             isRead: false,
             readAt: nil,
             attachment: attachment

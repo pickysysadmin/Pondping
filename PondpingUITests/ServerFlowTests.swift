@@ -29,6 +29,10 @@ nonisolated final class ServerFlowTests: XCTestCase {
         address.typeText("ntfy.example.com")
         UITest.element("addServer.add", in: app).tapOrClick()
 
+        let pushDone = UITest.element("pushSetup.done", in: app)
+        XCTAssertTrue(pushDone.waitForExistence(timeout: 10), "a self-hosted server goes on to Instant Push (#13)")
+        pushDone.tapOrClick()
+
         let subscribe = UITest.element("sidebar.empty.subscribe", in: app)
         XCTAssertTrue(subscribe.waitForExistence(timeout: 10), "the server is added and has no topics yet")
         subscribe.tapOrClick()

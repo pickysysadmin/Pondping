@@ -94,6 +94,76 @@ struct PushRegistrarTests {
         #expect(registrar.status == .registered(topicCount: 0))
     }
 
+    @Test("The push check's hash rides along with the topics, first, and comes back out (#13)")
+    func temporaryHash() async throws {
+        StubURLProtocol.install { _ in .status(204) }
+        let registrar = registrar()
+        await registrar.didRegister(deviceToken: Self.token)
+        let checkHash = String(repeating: "c", count: 64)
+
+        #expect(await registrar.addTemporaryHash(checkHash))
+        #expect(bodies().last?.hashes == [checkHash, RelayTargetsTests.alertsHash])
+        #expect(registrar.status == .registered(topicCount: 1), "the check isn't counted as a topic")
+
+        await registrar.removeTemporaryHash(checkHash)
+        #expect(bodies().last?.hashes == [RelayTargetsTests.alertsHash])
+    }
+
+    @Test("Without a token, or with a relay that refuses, the check's hash isn't registered (#13)")
+    func temporaryHashFails() async {
+        StubURLProtocol.install { _ in .status(400) }
+        let registrar = registrar()
+        #expect(await !registrar.addTemporaryHash(String(repeating: "c", count: 64)))
+        await registrar.didRegister(deviceToken: Self.token)
+        #expect(await !registrar.addTemporaryHash(String(repeating: "c", count: 64)))
+    }
+
+    @Test("Background refresh re-registers only when the last success is a week old (#13)")
+    func keepFresh() async throws {
+        StubURLProtocol.install { _ in .status(204) }
+        let storage = InMemorySettingsStore()
+        var clock = TestDate.reference
+        let session = StubURLProtocol.makeSession()
+        let registrar = PushRegistrar(
+            subscriptions: store,
+            relayURL: { Self.relay },
+            makeClient: { RelayClient(baseURL: $0, session: session) },
+            sleep: { _ in },
+            storage: storage,
+            now: { clock }
+        )
+        #expect(registrar.isRegistrationStale, "never registered")
+        await registrar.didRegister(deviceToken: Self.token)
+        #expect(!registrar.isRegistrationStale)
+
+        await registrar.keepFresh(registerForRemote: {})
+        #expect(StubURLProtocol.requests.count == 1, "fresh: nothing sent")
+
+        clock = clock.addingTimeInterval(PushRegistrar.staleAfter + 1)
+        #expect(registrar.isRegistrationStale)
+        await registrar.keepFresh(registerForRemote: {})
+        #expect(StubURLProtocol.requests.count == 2)
+        #expect(!registrar.isRegistrationStale)
+    }
+
+    @Test("A background launch with no token asks APNs and registers when it comes (#13)")
+    func keepFreshWithoutToken() async throws {
+        StubURLProtocol.install { _ in .status(204) }
+        // A real wait for the token's timeout, so it can't fire first.
+        let session = StubURLProtocol.makeSession()
+        let registrar = PushRegistrar(
+            subscriptions: store,
+            relayURL: { Self.relay },
+            makeClient: { RelayClient(baseURL: $0, session: session) },
+            sleep: { try await Task.sleep(for: min($0, .seconds(2))) }
+        )
+        await registrar.keepFresh(registerForRemote: {
+            Task { await registrar.didRegister(deviceToken: Self.token) }
+        })
+        #expect(StubURLProtocol.requests.count == 1)
+        #expect(registrar.status == .registered(topicCount: 1))
+    }
+
     @Test("Nothing is sent before APNs gives a token")
     func waitsForToken() async {
         StubURLProtocol.install { _ in .status(204) }

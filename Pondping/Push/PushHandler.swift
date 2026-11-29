@@ -40,6 +40,9 @@ nonisolated struct PushHandler: Sendable {
     enum Outcome: Sendable, Equatable {
         case rewritten(PushNotificationContent, message: MessageSnapshot, server: ServerSnapshot)
         case generic(GenericReason)
+        /// The push health check's own push (#13). Nothing is fetched: the
+        /// check topic isn't a subscription, and its message says nothing.
+        case pushCheck(hash: String)
     }
 
     let subscriptions: any SubscriptionStore
@@ -47,6 +50,8 @@ nonisolated struct PushHandler: Sendable {
     let credentials: any NtfyCredentialStoring
     let fetchMessage: FetchMessage
     var emojiTable: [String: String] = EmojiTags.table
+    /// `ExtensionPreferences.pendingPushCheckHash`, read when the push arrives.
+    var pushCheckHash: String?
 
     func handle(userInfo: [AnyHashable: Any]) async -> Outcome {
         guard let payload = PushPayload(userInfo: userInfo) else { return .generic(.notARelayPayload) }
@@ -54,6 +59,7 @@ nonisolated struct PushHandler: Sendable {
     }
 
     func handle(_ payload: PushPayload) async -> Outcome {
+        if let pushCheckHash, payload.hash == pushCheckHash { return .pushCheck(hash: payload.hash) }
         guard let servers = try? await subscriptions.servers(),
               let stored = try? await subscriptions.subscriptions(),
               let target = RelayTargets(servers: servers, subscriptions: stored).target(for: payload.hash)

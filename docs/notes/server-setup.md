@@ -65,6 +65,18 @@ URL in Pondping's Settings ▸ Notifications ▸ Relay.
 
 ## Checking it works
 
+**In the app:** Settings ▸ Servers ▸ the bolt next to your server ▸ Check Instant Push
+(it also opens right after you add a server). It publishes one message to a throwaway
+topic, `pondping-check-<random>`, and waits for the push. "Working" means the whole chain
+is right, including `base-url`. If your server denies writes by default, give the account
+Pondping uses write access to those topics, or the check can't run:
+
+```sh
+ntfy access <user> 'pondping-check-*' write-only
+```
+
+**By hand:**
+
 1. Add the server in Pondping with exactly the `base-url` address, and subscribe to a
    topic. Settings ▸ Notifications should say "On for 1 topic".
 2. Lock the device and publish: `curl -d "hi" https://ntfy.example.com/<topic>`.

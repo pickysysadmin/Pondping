@@ -34,6 +34,8 @@ struct SettingsView: View {
     @State private var isConfirmingDeleteRead = false
     /// The relay URL being typed, saved on Return (#12).
     @State private var relayURLDraft = ""
+    /// The server whose Instant Push sheet is open (#13).
+    @State private var pushSetupServer: ServerSnapshot?
 
     var body: some View {
         @Bindable var settings = environment.settings
@@ -59,6 +61,16 @@ struct SettingsView: View {
         .sheet(isPresented: $isShowingAcknowledgements) {
             AcknowledgementsView()
                 .preferredColorScheme(settings.theme.colorScheme)
+        }
+        .sheet(item: $pushSetupServer) { server in
+            PushSetupSheet(server: server)
+                .preferredColorScheme(settings.theme.colorScheme)
+        }
+        // A removed server's check result would otherwise greet the same
+        // address when it's added again (#13).
+        .onAppear {
+            guard environment.sidebar.hasLoaded else { return }
+            environment.pushCheck.forgetServers(except: Set(environment.sidebar.sections.map(\.id)))
         }
         // Retention applies when Settings closes, not on each pick (#11).
         // See `AppSettings.messageRetention`.
@@ -113,13 +125,23 @@ struct SettingsView: View {
                             .foregroundStyle(Palette.primaryText)
                             .lineLimit(1)
                             .truncationMode(.middle)
-                        Text(Self.serverDetail(section))
+                        Text(Self.serverDetail(section, pushCheck: environment.pushCheck.result(for: section.id)))
                             .font(.footnote)
                             .foregroundStyle(Palette.secondaryText)
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("settings.server.\(section.host)")
                     Spacer(minLength: Spacing.medium)
+                    if !section.lacksInstantPush {
+                        Button {
+                            Task { pushSetupServer = try? await environment.store.server(id: section.id) }
+                        } label: {
+                            Image(systemName: "bolt.badge.checkmark")
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Instant push for \(section.host)")
+                        .accessibilityIdentifier("settings.server.\(section.host).push")
+                    }
                     Button(role: .destructive) {
                         pendingRemoval = section
                     } label: {
@@ -136,14 +158,22 @@ struct SettingsView: View {
         } header: {
             Text("Servers")
         } footer: {
-            Text("Add topics and rename them from the sidebar. Removing a server deletes its topics and messages from this device. Nothing changes on the server.")
+            Text("Add topics and rename them from the sidebar. The bolt sets up and checks a server's instant push. Removing a server deletes its topics and messages from this device. Nothing changes on the server.")
         }
     }
 
-    nonisolated static func serverDetail(_ section: SidebarModel.ServerSection) -> String {
+    /// The row's second line: its topics, and its instant push as the last
+    /// push check found it (#13).
+    nonisolated static func serverDetail(_ section: SidebarModel.ServerSection, pushCheck: PushHealthCheck.Result? = nil) -> String {
         let count = section.topics.count
         let topics = count == 1 ? "1 topic" : "\(count) topics"
-        return section.lacksInstantPush ? "\(topics) · No instant push" : topics
+        if section.lacksInstantPush { return "\(topics) · No instant push" }
+        let push = switch pushCheck?.outcome {
+        case .working?: "working"
+        case .notConfigured?: "not configured"
+        default: "not checked"
+        }
+        return "\(topics) · Instant push \(push)"
     }
 
     // MARK: - Appearance

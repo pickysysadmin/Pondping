@@ -11,7 +11,8 @@ import AppKit
 import UIKit
 #endif
 
-/// The APNs callbacks, which SwiftUI has no scene-level equivalent for (#12).
+/// The APNs callbacks, which SwiftUI has no scene-level equivalent for (#12),
+/// and the notification centre's delegate, installed at launch (#13).
 ///
 /// The delegate is made by SwiftUI's adaptor, apart from `PondpingApp`'s
 /// `AppEnvironment`, so the token goes through `PushTokenBroker` rather than
@@ -31,6 +32,12 @@ final class AppDelegate: NSObject {
 
 #if os(macOS)
 extension AppDelegate: NSApplicationDelegate {
+    /// Before launch finishes, so a click on a notification that launched the
+    /// app reaches the router (#13).
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NotificationRouter.shared.install()
+    }
+
     func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         PushTokenBroker.shared.deliver(.token(deviceToken))
     }
@@ -41,6 +48,16 @@ extension AppDelegate: NSApplicationDelegate {
 }
 #else
 extension AppDelegate: UIApplicationDelegate {
+    /// Before launch finishes, so a tap on a notification that launched the
+    /// app reaches the router (#13).
+    func application(
+        _ application: UIApplication,
+        willFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        NotificationRouter.shared.install()
+        return true
+    }
+
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         PushTokenBroker.shared.deliver(.token(deviceToken))
     }

@@ -14,14 +14,20 @@
   Background (#11): the "processing" mode and the task identifier are for
   retention's BGProcessingTask (RetentionPruner). iOS and iPadOS only; macOS
   ignores both keys and prunes with NSBackgroundActivityScheduler.
+
+  Background refresh (#13): the "fetch" mode and the refresh identifier are
+  for BackgroundRefresh's BGAppRefreshTask, which catches up topics that get
+  no push. macOS uses NSBackgroundActivityScheduler instead.
 -->
 <dict>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>ca.pickysysadmin.Pondping.prune</string>
+		<string>ca.pickysysadmin.Pondping.refresh</string>
 	</array>
 	<key>UIBackgroundModes</key>
 	<array>
+		<string>fetch</string>
 		<string>processing</string>
 	</array>
 	<key>NSAppTransportSecurity</key>

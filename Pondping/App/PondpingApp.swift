@@ -43,6 +43,13 @@ struct PondpingApp: App {
             await environment.pruner.prune()
             await environment.pruner.scheduleBackgroundPrune()
         }
+        // Catch-up while the app isn't open (#13): ntfy.sh topics get no
+        // push, and relay topics get a safety net. Also in
+        // `Pondping-Info.plist`.
+        .backgroundTask(.appRefresh(BackgroundRefresh.taskIdentifier)) { [environment] in
+            await environment.backgroundRefresh.run()
+            await environment.backgroundRefresh.schedule()
+        }
         #endif
 
         #if os(macOS)

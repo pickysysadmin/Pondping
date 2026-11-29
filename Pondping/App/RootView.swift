@@ -45,6 +45,10 @@ struct RootView: View {
     /// until the selection points at it, and a path element with no
     /// destination is dropped silently (Pondscroll).
     @State private var pendingMessageID: MessageID?
+    /// The deep link last acted on. A notification tap that launched the app
+    /// arrives before the sidebar has loaded, when it can't be acted on yet,
+    /// so the launch task looks again; this stops it acting twice (#13).
+    @State private var handledOpenToken: Int?
 
     var body: some View {
         NavigationSplitView(
@@ -90,22 +94,15 @@ struct RootView: View {
             environment.readingSession.setOpenMessageID(path.last)
         }
         .onChange(of: environment.openRequest) { _, request in
-            if let request { handleOpen(request.id) }
+            if let request { handleOpen(request) }
         }
         .sheet(item: $sheet) { sheet in
-            Group {
-                switch sheet {
-                case .settings: SettingsSheet()
-                case .addServer: AddServerView()
-                case .subscribe(let serverID): SubscribeView(initialServerID: serverID)
-                case .rename(let subscriptionID): RenameTopicView(subscriptionID: subscriptionID)
-                }
-            }
-            // Repeated from `PondpingApp` on purpose (Pondscroll):
-            // `preferredColorScheme` is a preference that travels up to its
-            // host, and a sheet is hosted apart from the window. Without this
-            // the app behind Settings changed theme and the sheet didn't (#9).
-            .preferredColorScheme(environment.settings.theme.colorScheme)
+            sheetContent(sheet)
+                // Repeated from `PondpingApp` on purpose (Pondscroll):
+                // `preferredColorScheme` is a preference that travels up to its
+                // host, and a sheet is hosted apart from the window. Without this
+                // the app behind Settings changed theme and the sheet didn't (#9).
+                .preferredColorScheme(environment.settings.theme.colorScheme)
         }
         // An unsubscribed or removed topic mustn't stay selected, or Pane 2
         // would go on showing a topic that isn't there (#6).
@@ -135,6 +132,7 @@ struct RootView: View {
             case .background:
                 environment.sync.stopLive()
                 environment.pruner.scheduleBackgroundPrune()
+                if !environment.isUITesting { environment.backgroundRefresh.schedule() }
             default: break
             }
         }
@@ -144,9 +142,16 @@ struct RootView: View {
             await environment.seedUITestFixtureIfRequested()
             await environment.sidebar.load()
             // After the load, because a restored topic has to be checked
-            // against what's in the store.
-            await restoreSession()
-            await environment.openUITestDeepLinkIfRequested()
+            // against what's in the store. A notification tap that launched
+            // the app wins over the restore (#13).
+            if let request = environment.openRequest {
+                handleOpen(request)
+            } else {
+                await restoreSession()
+            }
+            if environment.shouldShowWelcome, sheet == nil {
+                sheet = .welcome
+            }
             // Before the attachment sweep, so it doesn't download a file the
             // prune is about to remove (#11).
             await environment.pruner.prune()
@@ -162,14 +167,42 @@ struct RootView: View {
         }
     }
 
+    @ViewBuilder
+    private func sheetContent(_ sheet: RootSheet) -> some View {
+        switch sheet {
+        case .settings: SettingsSheet()
+        case .addServer: AddServerView()
+        case .subscribe(let serverID): SubscribeView(initialServerID: serverID)
+        case .rename(let subscriptionID): RenameTopicView(subscriptionID: subscriptionID)
+        case .welcome:
+            WelcomeView { addsServer in
+                Task {
+                    await environment.finishWelcome()
+                    // Swapping the item dismisses the welcome and presents
+                    // Add Server in its place.
+                    self.sheet = addsServer ? .addServer : nil
+                }
+            }
+        }
+    }
+
     /// A deep link (#8, #13): select the topic, have Pane 2 land on the
     /// message, and open it. Routed through `restoringScope` and
     /// `pendingMessageID` like a restore, because a plain selection change
     /// empties `path` on an update that can come after Pane 2 has pushed.
     /// The scope is written to the session by hand, which a restore skips.
-    private func handleOpen(_ id: MessageID) {
-        let scope = MessageScope.subscription(id.subscriptionID)
+    ///
+    /// Without a message (#13), it's a plain selection change, which pops
+    /// whatever message was open.
+    private func handleOpen(_ request: OpenMessageRequest) {
+        guard request.token != handledOpenToken else { return }
+        let scope = MessageScope.subscription(request.subscriptionID)
         guard environment.sidebar.contains(scope) else { return }
+        handledOpenToken = request.token
+        guard let id = request.messageID else {
+            if selection == scope { path.removeAll() } else { selection = scope }
+            return
+        }
         environment.messageList.land(on: id)
         if selection != scope {
             restoringScope = scope
@@ -215,9 +248,12 @@ enum RootSheet: Identifiable, Hashable {
     /// Subscribe, with a server preselected when opened from its section.
     case subscribe(serverID: UUID?)
     case rename(subscriptionID: UUID)
+    /// The first launch's welcome (#13).
+    case welcome
 
     var id: String {
         switch self {
+        case .welcome: "welcome"
         case .settings: "settings"
         case .addServer: "addServer"
         case .subscribe(let id): "subscribe.\(id?.uuidString ?? "")"

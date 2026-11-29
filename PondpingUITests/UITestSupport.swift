@@ -203,6 +203,19 @@ enum UITest {
         return true
     }
 
+    /// Waits for an element's text to contain `part`: for a combined
+    /// accessibility element, whose label joins several lines (#13).
+    @MainActor
+    static func waitForText(containing part: String, of element: XCUIElement, timeout: TimeInterval = 10) -> Bool {
+        let predicate = NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", part, part)
+        let found = XCTNSPredicateExpectation(predicate: predicate, object: element)
+        guard XCTWaiter.wait(for: [found], timeout: timeout) == .completed else {
+            print("[Pondping UI test] wanted text containing '\(part)', saw '\(element.text)'")
+            return false
+        }
+        return true
+    }
+
     /// Opens Settings: the gear on iOS and iPadOS, ⌘, on the Mac.
     @discardableResult
     @MainActor

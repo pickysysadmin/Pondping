@@ -71,6 +71,7 @@ Pondping/
   Features/Subscriptions/    pane 1: servers, topics, unread views        (#5, #6)
   Features/Messages/         pane 2: list, detail, markdown, last-read    (#7, #8)
   Features/Settings/         the separate settings pane                   (#9–#11)
+  Features/Onboarding/       the welcome and Instant Push setup           (#13)
   Persistence/               SwiftData models and store                   (#4)
   Networking/                ntfy API client, models, credentials         (#3)
   Sync/                      catch-up polls and live streams              (#6)

@@ -1,0 +1,142 @@
+# Notification routing, background refresh and onboarding (#13)
+
+Written 2026-11-29. Builds on #8's deep link (`07-last-read.md`) and #12's push
+(`11-push.md`).
+
+## Taps and buttons (`NotificationRouter`, `NotificationActions`)
+
+- **The delegate is installed in `willFinishLaunching`**, from `AppDelegate`, on both
+  platforms. A tap that launched the app is delivered right after launch, before any
+  SwiftUI view has run its task.
+- **`AppEnvironment` attaches the handler in its own `init`**, not in a view. The router
+  keeps events until then, like `PushTokenBroker`. That's what makes Mark as Read work on
+  a background launch, which draws no window and never runs `RootView`'s task.
+- **Cold start.** A tap sets `openRequest` before the sidebar has loaded, when
+  `RootView.handleOpen` can't act on it (it checks the topic exists). So the launch task
+  looks at `openRequest` again after `sidebar.load()`, and if there is one it **replaces
+  the session restore**. A token (`handledOpenToken`) stops the `onChange` and the task
+  from both acting on it. #8's divider logic is unchanged: `land(on:)` freezes the marker
+  before the open moves it.
+- **The UI-test deep link now takes the same path.** `UITestFixture.deepLinkArgument` is
+  handled inside the seed, through `AppEnvironment.handle(.open)`, before the sidebar
+  loads. `LastReadTests.testDeepLinkOpensTheMessageAndKeepsTheDivider` is therefore the
+  cold-start acceptance test. The router's parsing of a real response is unit-tested
+  (`NotificationActionsTests.routerEvents`). A real tap on a real push has to be checked
+  by hand on a device.
+- **A push that kept the generic "New message"** (the extension's fetch failed) has no
+  Pondping ids, only the relay's hash. A tap on it opens the topic the hash names
+  (`OpenMessageRequest` with no message) and runs a catch-up.
+- **Grouping by topic** was already done in #12 (`threadIdentifier` is the subscription
+  ID).
+- **Foreground presentation:** banner, list, sound and badge. The reader may be in
+  another topic, and the live stream only updates the list. The push check's own push is
+  the one that's swallowed.
+
+### Buttons
+
+- **Mark as Read** (background, no `.foreground`) and **up to three ntfy `view` actions**
+  (`.foreground`, because a URL can only be opened from the front). `http` actions need
+  #7's confirmation in the app, `copy` needs the app anyway, and `broadcast` is Android's.
+- **Categories are app-wide, so the extension registers one per distinct set of view
+  labels**, named `pondping.message.actions.<sha256 prefix>`, before it hands the
+  notification back. ntfy-ios does the same thing. A button carries only its position
+  (`pondping.view.<n>`). The response reads the message from the store and takes
+  `viewActions(_:)[n]`, so no URL is ever stored in a category.
+- At most 50 action categories are kept. When a notification's category has been
+  dropped, it keeps its text and loses only its buttons.
+- The app registers the base category (Mark as Read only) at launch. Both sides merge
+  into what's registered rather than replace it.
+- Mark as Read calls `setRead` and does **not** move the last-read marker. That's #8's
+  rule: read state and the marker are separate.
+
+## Background refresh (`BackgroundRefresh`)
+
+- `BGAppRefreshTask` `ca.pickysysadmin.Pondping.refresh` (the `fetch` mode plus the
+  identifier are in `Pondping-Info.plist`), handled on the scene in `PondpingApp`, and
+  scheduled as the app leaves the front and at the end of each run. The earliest start is
+  30 minutes out; iOS decides the actual timing.
+- A run does `sync.refresh()` (every subscription's `?since=` catch-up, relay topics
+  included, as a safety net), then `pruner.pruneIfDue()`, then `push.keepFresh`. It
+  doesn't download attachments: the run is short, and the next launch or the extension
+  handles them.
+- **macOS:** `NSBackgroundActivityScheduler` every 30 minutes, which skips the poll
+  while the live streams are up.
+- **The relay's 60-day expiry.** `PushRegistrar.keepFresh` re-registers only when the
+  last accepted registration is **more than 7 days old** (`push.lastRegisteredAt` in
+  `.standard`). Sending on every refresh would spend the shared relay's request budget
+  (#20) for nothing. A background launch has no token, so it calls
+  `registerForRemoteNotifications`. The token's arrival sends the registration, and
+  `keepFresh` waits up to 10 s for it.
+
+## Onboarding
+
+- **Welcome** (`WelcomeView`), shown on a first launch with no servers, and only once,
+  whichever button closes it (`onboarding.welcomeSeen`). It explains the privacy model in
+  four plain points. Swiping it away is disabled.
+- **The notification prompt moved.** It used to come at launch. Now, if the welcome is
+  going to show, the launch only registers with APNs (which needs no permission), and
+  `finishWelcome()` asks for permission. That way the prompt comes after the reader knows
+  what notifications are for. Every later launch asks as before (the system shows the
+  prompt only once).
+- **Instant Push** (`PushSetupView`): how it works, the `server.yml` lines with the
+  server's own stored address as `base-url` and the relay URL from Settings, a Copy
+  button, and the check. **Add Server pushes it after adding a self-hosted server**
+  (ntfy.sh closes as before), and each relay server's row in Settings opens it from a
+  bolt button.
+- Test runs skip the welcome unless `-PondpingUITestShowWelcome` is passed, so the other
+  UI tests start on the app itself.
+
+## The push health check (`PushHealthCheck`)
+
+**Decision (Eric, 2026-11-29): a random throwaway topic.** The check publishes to
+`pondping-check-<20 random [a-z0-9]>` on the reader's server, with the server's saved
+sign-in. It registers that topic's hash with the relay for this device, next to the
+subscriptions' (`PushRegistrar.addTemporaryHash`, first in the list so the 200-hash cut
+can't drop it), waits up to 25 s for the push, then takes the hash back out. Nothing
+lands in the reader's feeds, and nothing new leaves the device: the server gets one
+message from its own user, and the relay gets one more random topic hash.
+
+- **What a "working" result proves:** ntfy forwarded the poll request, `base-url`
+  matches the stored address (the hashes agree), the relay pushed, and APNs delivered.
+- **Arrival:** in front, `NotificationRouter.willPresent` asks the check about every
+  push's hash and swallows the check's own. If the phone is locked mid-check, the
+  extension can't hand the push to the app. So the app writes the pending hash to the
+  App Group (`ExtensionPreferences.pushCheck.pending`), and the extension recognises it
+  (`PushHandler.Outcome.pushCheck`), records the arrival, shows "Instant push works"
+  passively (`PushCheckNotice`), and posts the store-change signal. The app reads the
+  arrival back.
+- **Outcomes:** `working` and `notConfigured` are verdicts, and only those are kept, per
+  server (`push.checkResults`), for Settings' row: "Instant push working / not configured /
+  not checked". The rest say nothing about the server's wiring and are shown only on the
+  screen: `publishRefused` (a 403, with the ACL to add:
+  `ntfy access <user> 'pondping-check-*' write-only`), `publishFailed`, `relayFailed`,
+  `notificationsOff`, `noToken`, and `unsupported` (ntfy.sh).
+- The test message isn't deleted. ntfy has no delete for it, and it expires with the
+  server's `cache-duration` on a topic nobody reads.
+- **UI tests** pass `-PondpingUITestPushCheck working|notConfigured` for a stubbed check
+  with no network. The real logic is covered in `PushHealthCheckTests`.
+- **Not verified end to end in this session.** Checking a configured server needs a
+  server with `upstream-base-url` pointed at the relay, and a build that registers with
+  APNs. Test runs never register (`isPushEnabled`), so this is a check by hand (see
+  below).
+
+## By hand, on a device
+
+1. Fresh install: the welcome shows, then the notification prompt after it closes.
+2. Add a self-hosted server that points at the relay. Instant Push opens, and Check reports
+   **Working**. Do the same with a server that doesn't point at the relay: **Not
+   configured**. Settings' row shows each result.
+3. Lock the phone during a check: "Instant push works" shows, and the app reports
+   Working when it's reopened.
+4. Quit the app, publish, and tap the notification: the topic opens on that message with
+   the divider. Do it again with Mark as Read: the badge drops and the app doesn't open.
+   Do it again with a message that has a `view` action: its button opens the URL.
+
+## For later issues
+
+- **#16 (macOS polish):** check the router by hand on the Mac (click and buttons on a
+  notification while quit), and that the refresh scheduler fires (`log stream`, as for
+  #11's pruner). Mac notification buttons show under "Options".
+- **#17 (accessibility):** the welcome's points are combined elements. Check the order
+  and the headline trait with VoiceOver. The push check's result is one combined
+  element too.

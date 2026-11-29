@@ -44,10 +44,21 @@ final class PushRegistrar {
     private let relayURL: @MainActor () -> URL
     private let makeClient: @MainActor (URL) -> RelayClient
     private let sleep: @Sendable (Duration) async throws -> Void
+    /// Where the last accepted registration's time is kept, for background
+    /// refresh's keep-fresh (#13). Nil in tests that don't care.
+    private let storage: (any SettingsStoring)?
+    private let now: () -> Date
+    private var tokenWaiters: [CheckedContinuation<Void, Never>] = []
 
     /// What the relay last accepted, so an unchanged set isn't sent again.
     private var accepted: (token: String, url: URL, hashes: [String])?
+    /// Hashes registered on top of the subscriptions': the push health
+    /// check's throwaway topic while a check runs (#13).
+    private var temporaryHashes: [String] = []
     private var isSending = false
+    /// Callers waiting for the send under way, and any passes it triggers, to
+    /// finish.
+    private var idleWaiters: [CheckedContinuation<Void, Never>] = []
     private var needsAnotherPass = false
     private var forceNextPass = false
 
@@ -58,13 +69,22 @@ final class PushRegistrar {
         subscriptions: any SubscriptionStore,
         relayURL: @escaping @MainActor () -> URL,
         makeClient: @escaping @MainActor (URL) -> RelayClient = { RelayClient(baseURL: $0) },
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        storage: (any SettingsStoring)? = nil,
+        now: @escaping () -> Date = Date.init
     ) {
         self.subscriptions = subscriptions
         self.relayURL = relayURL
         self.makeClient = makeClient
         self.sleep = sleep
+        self.storage = storage
+        self.now = now
     }
+
+    static let lastRegisteredKey = "ca.pickysysadmin.Pondping.push.lastRegisteredAt"
+    /// Well inside the relay's 60-day expiry, and rare enough that background
+    /// refreshes don't spend the shared relay's request budget (#20).
+    static let staleAfter: TimeInterval = 7 * 24 * 60 * 60
 
     // MARK: - Authorization
 
@@ -89,7 +109,43 @@ final class PushRegistrar {
     /// From the app delegate. Always sends: a new token has no registration.
     func didRegister(deviceToken: Data) async {
         token = deviceToken.hexString
+        resumeTokenWaiters()
         await sync(force: true)
+    }
+
+    // MARK: - Background refresh (#13)
+
+    /// True when the relay hasn't accepted a registration from this device in
+    /// `staleAfter`, or never has.
+    var isRegistrationStale: Bool {
+        guard let last = storage?.double(forKey: Self.lastRegisteredKey) else { return true }
+        return now().timeIntervalSince1970 - last > Self.staleAfter
+    }
+
+    /// Resets the relay's 60-day expiry for a device whose app is seldom
+    /// opened. A background launch has no token until it asks APNs, so it asks
+    /// and waits a few seconds; the token's arrival sends the registration.
+    func keepFresh(registerForRemote: @MainActor () -> Void, tokenTimeout: Duration = .seconds(10)) async {
+        guard isRegistrationStale else { return }
+        guard token == nil else {
+            await sync(force: true)
+            return
+        }
+        registerForRemote()
+        let sleep = self.sleep
+        let timer = Task { [weak self] in
+            try? await sleep(tokenTimeout)
+            self?.resumeTokenWaiters()
+        }
+        await withCheckedContinuation { tokenWaiters.append($0) }
+        timer.cancel()
+        await waitUntilIdle()
+    }
+
+    private func resumeTokenWaiters() {
+        let waiters = tokenWaiters
+        tokenWaiters = []
+        for waiter in waiters { waiter.resume() }
     }
 
     func didFailToRegister(_ description: String) {
@@ -112,7 +168,34 @@ final class PushRegistrar {
         await sync(force: true)
     }
 
+    // MARK: - Push health check (#13)
+
+    /// Registers one more hash next to the subscriptions' and waits for the
+    /// relay to accept it. False when there's no token or the relay refused.
+    func addTemporaryHash(_ hash: String) async -> Bool {
+        guard token != nil else { return false }
+        if !temporaryHashes.contains(hash) { temporaryHashes.append(hash) }
+        await sync(force: false)
+        // A send already under way picks the hash up in one more pass, after
+        // which `accepted` has it.
+        await waitUntilIdle()
+        return accepted?.hashes.contains(hash) == true
+    }
+
+    /// Takes a temporary hash back out. Not awaited by the check: the relay
+    /// forgets it on the next registration anyway.
+    func removeTemporaryHash(_ hash: String) async {
+        guard temporaryHashes.contains(hash) else { return }
+        temporaryHashes.removeAll { $0 == hash }
+        await sync(force: false)
+    }
+
     // MARK: - Sending
+
+    private func waitUntilIdle() async {
+        guard isSending else { return }
+        await withCheckedContinuation { idleWaiters.append($0) }
+    }
 
     func sync(force: Bool) async {
         if force { forceNextPass = true }
@@ -121,7 +204,12 @@ final class PushRegistrar {
             return
         }
         isSending = true
-        defer { isSending = false }
+        defer {
+            isSending = false
+            let waiters = idleWaiters
+            idleWaiters = []
+            for waiter in waiters { waiter.resume() }
+        }
         repeat {
             needsAnotherPass = false
             let forced = forceNextPass
@@ -137,7 +225,10 @@ final class PushRegistrar {
         }
         guard let servers = try? await subscriptions.servers(),
               let stored = try? await subscriptions.subscriptions() else { return }
-        let hashes = RelayTargets(servers: servers, subscriptions: stored).hashes
+        // The check's hash goes first, so the 200-hash cut can't drop it.
+        let subscribed = RelayTargets(servers: servers, subscriptions: stored).hashes
+        let hashes = Array((temporaryHashes + subscribed.filter { !temporaryHashes.contains($0) })
+            .prefix(RelayTargets.maxHashes))
         let url = relayURL()
         if !force, let accepted, accepted.token == token, accepted.url == url, accepted.hashes == hashes {
             return
@@ -156,7 +247,8 @@ final class PushRegistrar {
             do {
                 try await client.register(registration)
                 accepted = (token, url, hashes)
-                status = .registered(topicCount: hashes.count)
+                storage?.setDouble(now().timeIntervalSince1970, forKey: Self.lastRegisteredKey)
+                status = .registered(topicCount: hashes.count - temporaryHashes.count)
                 return
             } catch {
                 guard error.isRetryable, attempt < Self.retryDelays.count else {

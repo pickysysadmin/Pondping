@@ -11,6 +11,10 @@ import SwiftUI
 /// **Add always tests first**, whether or not Test Connection was pressed.
 /// A server saved untested would only show what's wrong with it later, as a
 /// red sidebar header, away from the fields that fix it.
+///
+/// A self-hosted server goes on to Instant Push (#13), with the `server.yml`
+/// lines and the push check, because that's the moment its admin needs them.
+/// ntfy.sh has no push to set up, so it closes straight away.
 struct AddServerView: View {
 
     @Environment(AppEnvironment.self) private var environment
@@ -36,6 +40,8 @@ struct AddServerView: View {
     @State private var isWorking = false
     @State private var check: ConnectionCheck?
     @State private var problem: SyncProblem?
+    /// The self-hosted server just added, which pushes Instant Push.
+    @State private var addedServer: ServerSnapshot?
 
     private var auth: ServerAuthInput {
         switch authChoice {
@@ -147,6 +153,18 @@ struct AddServerView: View {
             .onChange(of: username) { check = nil; problem = nil }
             .onChange(of: password) { check = nil; problem = nil }
             .onChange(of: token) { check = nil; problem = nil }
+            .navigationDestination(item: $addedServer) { server in
+                PushSetupView(server: server)
+                    // The server is saved; going back to its form would
+                    // suggest it isn't.
+                    .navigationBarBackButtonHidden()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { dismiss() }
+                                .accessibilityIdentifier("pushSetup.done")
+                        }
+                    }
+            }
         }
         #if os(macOS)
         .frame(minWidth: 440, minHeight: 380)
@@ -214,8 +232,8 @@ struct AddServerView: View {
         isWorking = true
         defer { isWorking = false }
         do {
-            _ = try await environment.subscriptionManager.addServer(tested)
-            dismiss()
+            let added = try await environment.subscriptionManager.addServer(tested)
+            if tested.isNtfySH { dismiss() } else { addedServer = added }
         } catch {
             problem = SyncProblem(error)
         }

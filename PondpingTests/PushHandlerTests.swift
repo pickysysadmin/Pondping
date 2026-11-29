@@ -74,6 +74,17 @@ struct PushHandlerTests {
         #expect(content.badge == 0)
     }
 
+    @Test("The push check's own push is recognised and nothing is fetched (#13)")
+    func pushCheck() async {
+        let checkHash = String(repeating: "c", count: 64)
+        var handler = handler { _, _, _, _ in
+            Issue.record("the check's push isn't fetched")
+            return nil
+        }
+        handler.pushCheckHash = checkHash
+        #expect(await handler.handle(userInfo: PushSample.userInfo(hash: checkHash)) == .pushCheck(hash: checkHash))
+    }
+
     @Test("A server that fails leaves the generic text")
     func fetchFails() async {
         let outcome = await handler { _, _, _, _ in throw URLError(.timedOut) }.handle(userInfo: payload)

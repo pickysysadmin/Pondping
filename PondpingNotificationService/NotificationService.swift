@@ -63,6 +63,7 @@ nonisolated final class NotificationService: UNNotificationServiceExtension {
         let credentials = KeychainCredentialStore()
         let session = makeSession()
 
+        let preferences = ExtensionPreferences.appGroup()
         let handler = PushHandler(
             subscriptions: store,
             messages: store,
@@ -70,15 +71,30 @@ nonisolated final class NotificationService: UNNotificationServiceExtension {
             fetchMessage: { server, login, id, topic in
                 try await NtfyClient(server: server, credentials: login, session: session)
                     .message(id: id, topic: topic)
-            }
+            },
+            pushCheckHash: preferences?.pendingPushCheckHash
         )
         let outcome = await handler.handle(payload)
-        guard case .rewritten(let rewritten, let message, let server) = outcome else {
-            if case .generic(let reason) = outcome {
-                log.notice("Leaving the generic text: \(String(describing: reason), privacy: .public)")
-            }
+        let rewritten: PushNotificationContent
+        let message: MessageSnapshot
+        let server: ServerSnapshot
+        switch outcome {
+        case .rewritten(let content, let stored, let from):
+            (rewritten, message, server) = (content, stored, from)
+        case .generic(let reason):
+            log.notice("Leaving the generic text: \(String(describing: reason), privacy: .public)")
+            return
+        case .pushCheck(let hash):
+            // The app, if it's in front, hears this through the store-change
+            // signal and reads the arrival back (#13).
+            preferences?.recordPushCheckArrival(hash)
+            delivery.update(PushCheckNotice.apply)
+            StoreChangeSignal.post()
             return
         }
+        // Before the content goes back, or the buttons wouldn't be there yet
+        // when the notification is drawn (#13).
+        await NotificationActions.register(rewritten.category)
         delivery.update { rewritten.apply(to: $0) }
         // The app's panes reload, if it's running, to show what was stored.
         StoreChangeSignal.post()
