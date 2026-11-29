@@ -43,8 +43,16 @@ NSE: store the message, rewrite the notification, set the badge
 ## Entitlements and signing
 
 - The app has `aps-environment = development` and
-  `com.apple.developer.usernotifications.time-sensitive`. Archiving re-signs
-  `aps-environment` as `production`.
+  `com.apple.developer.usernotifications.time-sensitive`. Archiving re-signs the APNs
+  environment as `production`.
+- **Native macOS uses a different APNs key.** iOS and iPadOS read `aps-environment`, but a
+  native Mac app reads `com.apple.developer.aps-environment`. With only the iOS key, the
+  Mac build signed without complaint and the signed app simply had no APNs entitlement
+  (found with `codesign -d --entitlements -`). Both keys are in `Pondping.entitlements`,
+  and signing keeps only the one each platform's profile has: the iPhone app carries
+  `aps-environment`, and the Mac app carries `com.apple.developer.aps-environment`.
+  Check both with `codesign` after any entitlements change. The extension needs neither:
+  APNs registration is the app's.
 - `RelayRegistration.Environment.current` is `sandbox` under `DEBUG` and `production`
   otherwise. Debug builds have sandbox tokens; TestFlight and App Store builds are release
   builds with production tokens. A mismatch makes APNs answer `BadDeviceToken`, and the
