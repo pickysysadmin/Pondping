@@ -33,4 +33,7 @@ nonisolated enum Metrics {
     static let sidebarIdealWidth: CGFloat = 280
     static let sidebarMinWidth: CGFloat = 220
     static let sidebarMaxWidth: CGFloat = 400
+    /// Pane 2's narrowest on the Mac (#16): the bottom bar's four controls
+    /// and a two-line headline still fit.
+    static let messageColumnMinWidth: CGFloat = 380
 }

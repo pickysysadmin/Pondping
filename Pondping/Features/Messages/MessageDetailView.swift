@@ -30,6 +30,14 @@ struct MessageDetailView: View {
     @State private var hasLoaded = false
     @State private var pendingHTTPAction: NtfyAction?
     @State private var actionStatus: String?
+    /// Where Space pages to (#16).
+    @State private var scrollPosition = ScrollPosition(edge: .top)
+    /// The scroll's latest geometry. A box rather than state, because it
+    /// changes on every scroll tick and nothing is drawn from it.
+    @State private var scrollGeometry = ScrollGeometryBox()
+    /// Focus on the page, so j, k, the arrows and Space reach it on the Mac
+    /// without a click first (#16).
+    @FocusState private var isFocused: Bool
 
     /// The body's size and family (#9), apart from the list's, times
     /// Dynamic Type.
@@ -53,6 +61,18 @@ struct MessageDetailView: View {
                     .padding(Spacing.section)
             }
         }
+        .scrollPosition($scrollPosition)
+        .onScrollGeometryChange(for: ScrollGeometry.self, of: { $0 }) { _, geometry in
+            scrollGeometry.latest = geometry
+        }
+        .focusable()
+        .focusEffectDisabled()
+        .focused($isFocused)
+        .onKeyPress(.space, phases: [.down, .repeat]) { press in
+            page(down: !press.modifiers.contains(.shift))
+            return .handled
+        }
+        .focusedSceneValue(\.messageActions, message.map(actions(for:)))
         .background(Palette.background)
         .accessibilityIdentifier("detail.root")
         .navigationTitle(message.map { topicTitle(for: $0) } ?? "")
@@ -61,6 +81,7 @@ struct MessageDetailView: View {
         #endif
         .toolbar { toolbar }
         .task(id: messageID) {
+            isFocused = true
             await load(markingRead: true)
         }
         // Every sync write and read-state change reloads the list, and this
@@ -209,6 +230,31 @@ struct MessageDetailView: View {
         }
     }
 
+    // MARK: - Keyboard and menu (#16)
+
+    private func actions(for message: MessageSnapshot) -> MessageActions {
+        MessageActions(
+            isRead: message.isRead,
+            toggleRead: { Task { await toggleRead(message) } },
+            copy: { Clipboard.copy(Self.copyText(for: message)) },
+            openLink: message.click.flatMap(URL.init(string:)).map { url in { openURL(url) } }
+        )
+    }
+
+    /// Nine tenths of the visible height, so a line carries over, as a web
+    /// browser pages.
+    private func page(down: Bool) {
+        guard let geometry = scrollGeometry.latest else { return }
+        let step = geometry.containerSize.height * 0.9
+        let bottom = max(0, geometry.contentSize.height - geometry.containerSize.height)
+        let y = down
+            ? min(geometry.contentOffset.y + step, bottom)
+            : max(geometry.contentOffset.y - step, 0)
+        withAnimation(.easeOut(duration: 0.2)) {
+            scrollPosition.scrollTo(y: y)
+        }
+    }
+
     // MARK: - Loading
 
     private func load(markingRead: Bool) async {
@@ -297,6 +343,12 @@ struct MessageDetailView: View {
             .compactMap { $0?.isEmpty == false ? $0 : nil }
             .joined(separator: "\n\n")
     }
+}
+
+/// The detail's latest scroll geometry, held outside SwiftUI's state so a
+/// scroll doesn't redraw the page (#16).
+private final class ScrollGeometryBox {
+    var latest: ScrollGeometry?
 }
 
 /// Action buttons in a row that wraps, since ntfy allows up to three and

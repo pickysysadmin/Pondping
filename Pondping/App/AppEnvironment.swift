@@ -133,6 +133,9 @@ final class AppEnvironment {
     /// divider where it was before the tap, and the detail opens on top. A
     /// topic that's gone is ignored by `RootView`.
     func open(subscription subscriptionID: UUID, messageID ntfyID: String) {
+        #if os(macOS)
+        MainWindow.show()
+        #endif
         openRequest = OpenMessageRequest(
             subscriptionID: subscriptionID,
             ntfyID: ntfyID,
@@ -143,6 +146,9 @@ final class AppEnvironment {
     /// Opens a topic without a message: a tap on a push the extension
     /// couldn't rewrite, which names the topic only by its hash (#13).
     func open(subscription subscriptionID: UUID) {
+        #if os(macOS)
+        MainWindow.show()
+        #endif
         openRequest = OpenMessageRequest(
             subscriptionID: subscriptionID,
             ntfyID: nil,
@@ -522,6 +528,15 @@ final class AppEnvironment {
     func relayURLDidChange(from oldURL: URL) async {
         guard isPushEnabled else { return }
         await push.relayURLDidChange(from: oldURL)
+    }
+
+    /// The badge again after a read-state change in the app (#16). Sync's
+    /// writes and the extension's pushes already update it, but reading or
+    /// marking all as read didn't, so the Dock kept the old number until the
+    /// next message arrived.
+    func refreshBadge() async {
+        guard isPushEnabled else { return }
+        await Self.updateBadge(store: store)
     }
 
     /// The icon's badge: unread messages outside muted topics (ntfy-ios PR

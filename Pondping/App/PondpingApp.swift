@@ -24,18 +24,40 @@ struct PondpingApp: App {
     #endif
 
     var body: some Scene {
-        WindowGroup {
-            RootView()
-                .environment(environment)
-                // The whole theme setting (#9): the palette follows
-                // `\.colorScheme`. Here rather than in `RootView`, because the
-                // preference travels up to the window's host.
-                .preferredColorScheme(environment.settings.theme.colorScheme)
-        }
         #if os(macOS)
+        // One window, not a `WindowGroup` (#16). Every window would share the
+        // one `MessageListModel` in `AppEnvironment`, so a second window's
+        // topic would move the first one's list. Per-window models weren't
+        // cheap, so the Mac gets the one window, listed in the Window menu
+        // and reopened from the Dock.
+        Window(AppInfo.name, id: MainWindow.id) {
+            root
+        }
         .defaultSize(width: 1100, height: 800)
-        #endif
-        #if os(iOS)
+        // Up at every launch, whatever was restored. Under XCUITest about half
+        // the Mac launches came up with no window at all (#9).
+        .defaultLaunchBehavior(.presented)
+        .commands {
+            PondpingCommands(environment: environment)
+        }
+
+        // ⌘, and the Pondping ▸ Settings… menu item, both for free, so the
+        // sidebar draws no gear on macOS (#5, as in Pondscroll). A second scene
+        // doesn't inherit the `WindowGroup`'s environment, so it's handed over.
+        Settings {
+            SettingsView()
+                .environment(environment)
+                .preferredColorScheme(environment.settings.theme.colorScheme)
+                .frame(minWidth: 520, minHeight: 560)
+        }
+        #else
+        WindowGroup {
+            root
+        }
+        // An iPad with a keyboard shows the same menus (#16).
+        .commands {
+            PondpingCommands(environment: environment)
+        }
         // Retention's background prune (#11). The identifier is listed in
         // `Pondping-Info.plist`. The next one is asked for at the end, as
         // well as whenever the app goes to the background.
@@ -51,17 +73,33 @@ struct PondpingApp: App {
             await environment.backgroundRefresh.schedule()
         }
         #endif
+    }
 
-        #if os(macOS)
-        // ⌘, and the Pondping ▸ Settings… menu item, both for free, so the
-        // sidebar draws no gear on macOS (#5, as in Pondscroll). A second scene
-        // doesn't inherit the `WindowGroup`'s environment, so it's handed over.
-        Settings {
-            SettingsView()
-                .environment(environment)
-                .preferredColorScheme(environment.settings.theme.colorScheme)
-                .frame(minWidth: 520, minHeight: 560)
-        }
-        #endif
+    private var root: some View {
+        RootView()
+            .environment(environment)
+            // The whole theme setting (#9): the palette follows
+            // `\.colorScheme`. Here rather than in `RootView`, because the
+            // preference travels up to the window's host.
+            .preferredColorScheme(environment.settings.theme.colorScheme)
     }
 }
+
+#if os(macOS)
+/// The Mac's one window (#16), and a way to bring it back from outside a
+/// view. A notification clicked while the window is closed (the app keeps
+/// running, `AppDelegate`) sets `AppEnvironment.openRequest`, which only a
+/// window can act on.
+enum MainWindow {
+    static let id = "main"
+
+    /// Captured from the menu bar's environment, the one SwiftUI value that
+    /// lives as long as the app does and has `openWindow`.
+    static var opener: OpenWindowAction?
+
+    /// Opens the window, or brings it forward if it's open.
+    static func show() {
+        opener?(id: id)
+    }
+}
+#endif

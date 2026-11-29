@@ -295,6 +295,39 @@ final class MessageListModel {
         }
     }
 
+    /// The listed messages in the order they're drawn, top to bottom.
+    var rowIDs: [MessageID] {
+        groups.flatMap(\.rows).map(\.id)
+    }
+
+    /// The rows on screen, top to bottom. Space pages from these (#16).
+    var onScreenRowIDs: [MessageID] {
+        rowIDs.filter(visibleIDs.contains)
+    }
+
+    /// The message Next (`offset` 1) or Previous (-1) opens (#16): the one
+    /// beside `anchor`, which is the open message, or else the sticky one the
+    /// reader just closed. With neither, the top row on screen for Next and
+    /// the bottom one for Previous, so the keyboard starts where the eye is
+    /// rather than at the top of a list the landing scrolled away from.
+    func adjacentMessage(to anchor: MessageID?, offset: Int) -> MessageID? {
+        Self.adjacent(in: rowIDs, to: anchor ?? stickyMessageID, onScreen: onScreenRowIDs, offset: offset)
+    }
+
+    nonisolated static func adjacent(
+        in ids: [MessageID],
+        to anchor: MessageID?,
+        onScreen: [MessageID],
+        offset: Int
+    ) -> MessageID? {
+        if let anchor, let index = ids.firstIndex(of: anchor) {
+            let target = index + offset
+            return ids.indices.contains(target) ? ids[target] : nil
+        }
+        let start = offset > 0 ? (onScreen.first ?? ids.first) : (onScreen.last ?? ids.last)
+        return start
+    }
+
     /// The reader scrolled the list (any scroll phase after the landing:
     /// the landing's own scroll is over by then).
     func readerScrolled() {

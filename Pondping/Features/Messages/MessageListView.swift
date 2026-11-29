@@ -45,6 +45,11 @@ struct MessageListView: View {
     /// published while the view isn't built (a sync reload while an iPhone
     /// shows Pane 1), so it's performed when the view gets to it, once.
     @State private var performedScrollToken: Int?
+    #if os(macOS)
+    /// Which rows are on screen, from their frames (#16). Not observed: it
+    /// changes on every scroll tick and only reports to the model.
+    @State private var rowFrames = RowFrameTracker()
+    #endif
 
     /// Scroll ids for the targets that aren't message rows.
     private static let topID = "messages.top"
@@ -123,6 +128,19 @@ struct MessageListView: View {
                 performScroll(request, proxy: proxy)
             }
             .modifier(ScrollSettleTracking(model: model))
+            #if os(macOS)
+            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
+                rowFrames.viewportChanged(frame, model: model)
+            }
+            #endif
+            .focusedSceneValue(\.messageListActions, listActions(proxy: proxy))
+            // Space pages, as in Safari and Mail. Here rather than in the
+            // menu: a menu item's key equivalent would beat the search field
+            // to the key (`PondpingCommands`).
+            .onKeyPress(.space, phases: [.down, .repeat]) { press in
+                page(down: !press.modifiers.contains(.shift), proxy: proxy)
+                return .handled
+            }
             .onChange(of: environment.settings.messageOrder) {
                 model.requestLanding()
                 Task { await model.load() }
@@ -391,7 +409,7 @@ struct MessageListView: View {
         }
         .listRowInsets(Self.rowInsets)
         .listRowSeparator(.hidden)
-        .modifier(RowVisibilityTracking(id: message.id, model: model))
+        .modifier(rowVisibility(message.id))
         // The sticky message stays highlighted on return from the detail.
         .listRowBackground(message.id == model.stickyMessageID ? Palette.selection : Color.clear)
         .accessibilityIdentifier("messages.row.\(message.ntfyID)")
@@ -418,6 +436,14 @@ struct MessageListView: View {
 
     private func topicTitle(for message: MessageSnapshot) -> String {
         environment.sidebar.topic(id: message.subscriptionID)?.title ?? "Unknown topic"
+    }
+
+    private func rowVisibility(_ id: MessageID) -> RowVisibilityTracking {
+        #if os(macOS)
+        RowVisibilityTracking(id: id, model: model, frames: rowFrames)
+        #else
+        RowVisibilityTracking(id: id, model: model)
+        #endif
     }
 
     private static let thumbnailSize: CGFloat = 56
@@ -544,6 +570,51 @@ struct MessageListView: View {
     }
 
     // MARK: - Actions
+
+    /// The menu bar's view of this list (#16). Mark all and Find close the
+    /// detail first: the confirmation and the search field are drawn on the
+    /// list, which a pushed detail covers.
+    private func listActions(proxy: ScrollViewProxy) -> MessageListActions {
+        MessageListActions(
+            markAllRead: model.scopeUnreadCount == 0 ? nil : {
+                path.removeAll()
+                isConfirmingMarkAll = true
+            },
+            isUnreadOnly: model.readFilter == .unread,
+            setUnreadOnly: { unreadOnly in
+                model.setReadFilter(unreadOnly ? .unread : .all)
+                Task { await model.load() }
+            },
+            find: {
+                path.removeAll()
+                if isSearching {
+                    isSearchFocused = true
+                } else {
+                    toggleSearch()
+                }
+                proxy.scrollTo(Self.topID, anchor: .top)
+            }
+        )
+    }
+
+    /// A page down puts the bottom row on screen at the top, and a page up
+    /// puts the top row at the bottom, so one row carries over as a place
+    /// to keep reading from. A row and not a distance: a `List` can only
+    /// scroll to an id.
+    private func page(down: Bool, proxy: ScrollViewProxy) {
+        let onScreen = model.onScreenRowIDs
+        if down {
+            guard let last = onScreen.last else { return }
+            proxy.scrollTo(last, anchor: .top)
+        } else {
+            guard let first = onScreen.first else { return }
+            if first == model.rowIDs.first {
+                proxy.scrollTo(Self.topID, anchor: .top)
+            } else {
+                proxy.scrollTo(first, anchor: .bottom)
+            }
+        }
+    }
 
     /// Pushes the message a launch restore or deep link left waiting, once.
     private func restorePendingMessage() {
@@ -676,17 +747,29 @@ struct PriorityBadge: View {
 
 /// A row mostly on screen counts as seen, for the last-read marker.
 ///
-/// **Not on macOS.** On macOS 27 an AppKit-backed `List` reports every row as
-/// visible, on screen or not (50 of 50 in `LastReadTests`), so the newest row
-/// would always count as seen. The Mac's marker moves on open and mark-all
-/// only, until #16 finds a measure that works there.
+/// **From frames on macOS (#16).** On macOS 27 an AppKit-backed `List`
+/// reports every row to `onScrollVisibilityChange` as visible, on screen or
+/// not (50 of 50 in `LastReadTests`). Its rows' global frames are right,
+/// though, and follow every scroll tick, so the Mac measures each row
+/// against the list's own frame with `RowFrameTracker`. A row the table
+/// recycles reports its last frame and then disappears, so it's dropped on
+/// `onDisappear` rather than left counting as on screen.
 private struct RowVisibilityTracking: ViewModifier {
     let id: MessageID
     let model: MessageListModel
+    #if os(macOS)
+    let frames: RowFrameTracker
+    #endif
 
     func body(content: Content) -> some View {
         #if os(macOS)
         content
+            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
+                frames.rowFrameChanged(id, frame: frame, model: model)
+            }
+            .onDisappear {
+                frames.rowRemoved(id, model: model)
+            }
         #else
         content.onScrollVisibilityChange(threshold: 0.6) { isVisible in
             model.rowVisibilityChanged(id, isVisible: isVisible)
@@ -696,14 +779,32 @@ private struct RowVisibilityTracking: ViewModifier {
 }
 
 /// A scroll the reader made, and then its settling: what's on screen has been
-/// seen. Not on macOS, where a scrolled `List` only ever reported
-/// `idle → idle`, and the rows it would commit are wrong anyway (above).
+/// seen.
+///
+/// **From the offset on macOS (#16).** There a scrolled `List` only ever
+/// reported `idle → idle` to `onScrollPhaseChange`, under XCUITest's swipe.
+/// Its scroll geometry does follow the scroll, so a change of offset is a
+/// scroll (`ScrollSample`), and a quarter of a second without one is the
+/// settling. The landing's own scroll is told apart by the model
+/// (`awaitingScroll`), as on iOS.
 private struct ScrollSettleTracking: ViewModifier {
     let model: MessageListModel
+    #if os(macOS)
+    @State private var settle: Task<Void, Never>?
+    #endif
 
     func body(content: Content) -> some View {
         #if os(macOS)
-        content
+        content.onScrollGeometryChange(for: ScrollSample.self, of: ScrollSample.init) { old, new in
+            guard new.isReaderScroll(after: old) else { return }
+            model.readerScrolled()
+            settle?.cancel()
+            settle = Task {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled else { return }
+                model.commitSeen()
+            }
+        }
         #else
         content.onScrollPhaseChange { oldPhase, newPhase in
             if newPhase != .idle {
@@ -713,5 +814,42 @@ private struct ScrollSettleTracking: ViewModifier {
             }
         }
         #endif
+    }
+}
+
+/// The parts of a scroll's geometry that tell a reader's scroll from the
+/// list moving by itself (#16).
+///
+/// At launch the Mac's offset moves on its own, as the toolbar's inset
+/// settles and the rows arrive. The first try counted every offset change
+/// as the reader's, so the global Unread view the Mac opens on "scrolled",
+/// and leaving it moved every topic's marker past its new messages: the
+/// trap #8 fell into first. Only an offset that moves while the content,
+/// its insets and the viewport stay put is the reader's.
+struct ScrollSample: Equatable {
+    var offset: CGFloat
+    var contentHeight: CGFloat
+    var insetTop: CGFloat
+    var containerHeight: CGFloat
+
+    init(_ geometry: ScrollGeometry) {
+        offset = geometry.contentOffset.y
+        contentHeight = geometry.contentSize.height
+        insetTop = geometry.contentInsets.top
+        containerHeight = geometry.containerSize.height
+    }
+
+    init(offset: CGFloat, contentHeight: CGFloat, insetTop: CGFloat, containerHeight: CGFloat) {
+        self.offset = offset
+        self.contentHeight = contentHeight
+        self.insetTop = insetTop
+        self.containerHeight = containerHeight
+    }
+
+    func isReaderScroll(after previous: ScrollSample) -> Bool {
+        offset != previous.offset
+            && contentHeight == previous.contentHeight
+            && insetTop == previous.insetTop
+            && containerHeight == previous.containerHeight
     }
 }

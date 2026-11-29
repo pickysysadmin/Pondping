@@ -109,6 +109,7 @@ struct SubscriptionSidebarView: View {
         // No custom list background: the system sidebar material is Liquid
         // Glass, and painting over it would opt the chrome out.
         .accessibilityIdentifier("sidebar.root")
+        .focusedSceneValue(\.topicActions, selectedTopicActions)
         .navigationTitle(AppInfo.name)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -131,7 +132,8 @@ struct SubscriptionSidebarView: View {
                 } label: {
                     Label("Refresh", systemImage: "arrow.clockwise")
                 }
-                .keyboardShortcut("r", modifiers: .command)
+                // ⌘R is the View menu's Refresh (#16), which a toolbar
+                // button's shortcut would shadow.
                 .disabled(sync.isRefreshing)
                 .accessibilityIdentifier("sidebar.refresh")
             }
@@ -443,7 +445,11 @@ struct SubscriptionSidebarView: View {
                 sheet = .rename(subscriptionID: topic.id)
             }
             .accessibilityIdentifier("sidebar.rename")
-            deleteAfterMenu(topic)
+            Picker("Delete Messages After", systemImage: "clock.arrow.circlepath", selection: retentionBinding(topic)) {
+                retentionChoices
+            }
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("sidebar.deleteAfter")
             // Only in a build with Apple's entitlement (#15). A runtime check
             // rather than `#if`, so the code behind it always compiles.
             if CriticalAlerts.isEnabledInBuild {
@@ -467,22 +473,44 @@ struct SubscriptionSidebarView: View {
     /// what that is now, so the choice reads without a trip to Settings.
     /// Labelled as ntfy's web app labels it: "Keep Messages: Never" would
     /// read as "keep nothing".
-    private func deleteAfterMenu(_ topic: SidebarModel.TopicRow) -> some View {
-        let selection = Binding<MessageRetention?>(
+    private func retentionBinding(_ topic: SidebarModel.TopicRow) -> Binding<MessageRetention?> {
+        Binding(
             get: { topic.retentionOverride },
             set: { retention in
                 Task { await environment.setRetentionOverride(retention, subscriptionID: topic.id) }
             }
         )
-        return Picker("Delete Messages After", systemImage: "clock.arrow.circlepath", selection: selection) {
-            Text("Default (\(environment.settings.messageRetention.title))")
-                .tag(MessageRetention?.none)
-            ForEach(MessageRetention.allCases) { retention in
-                Text(retention.title).tag(MessageRetention?.some(retention))
-            }
+    }
+
+    @ViewBuilder
+    private var retentionChoices: some View {
+        Text("Default (\(environment.settings.messageRetention.title))")
+            .tag(MessageRetention?.none)
+        ForEach(MessageRetention.allCases) { retention in
+            Text(retention.title).tag(MessageRetention?.some(retention))
         }
-        .pickerStyle(.menu)
-        .accessibilityIdentifier("sidebar.deleteAfter")
+    }
+
+    // MARK: - Menu bar (#16)
+
+    /// The selected topic's context menu, for the Topic menu. The context
+    /// menu is the one thing in the sidebar a keyboard can't open.
+    private var selectedTopicActions: TopicActions? {
+        guard case .subscription(let id) = selection,
+              let section = model.sections.first(where: { $0.topics.contains { $0.id == id } }),
+              let topic = section.topics.first(where: { $0.id == id })
+        else { return nil }
+        return TopicActions(
+            title: topic.title,
+            host: section.host,
+            rename: { sheet = .rename(subscriptionID: topic.id) },
+            retention: retentionBinding(topic),
+            defaultRetentionTitle: environment.settings.messageRetention.title,
+            criticalAlerts: CriticalAlerts.isEnabledInBuild ? criticalAlertsBinding(topic) : nil,
+            criticalAlertsDisabled: topic.isMuted,
+            unsubscribe: { pendingRemoval = .subscription(id: topic.id, title: topic.title) },
+            removeServer: { pendingRemoval = .server(id: section.id, host: section.host) }
+        )
     }
 
     /// Per topic and off by default (#15). Turning it on always goes through
@@ -491,7 +519,13 @@ struct SubscriptionSidebarView: View {
     /// disabled there rather than promising something that won't happen.
     /// The rules are in `docs/notes/13-critical-alerts.md`.
     private func criticalAlertsToggle(_ topic: SidebarModel.TopicRow) -> some View {
-        let isOn = Binding<Bool>(
+        Toggle("Critical Alerts", systemImage: "exclamationmark.triangle", isOn: criticalAlertsBinding(topic))
+            .disabled(topic.isMuted)
+            .accessibilityIdentifier("sidebar.criticalAlerts")
+    }
+
+    private func criticalAlertsBinding(_ topic: SidebarModel.TopicRow) -> Binding<Bool> {
+        Binding(
             get: { environment.criticalAlertTopics.contains(topic.id) },
             set: { turnOn in
                 if turnOn {
@@ -501,9 +535,6 @@ struct SubscriptionSidebarView: View {
                 }
             }
         )
-        return Toggle("Critical Alerts", systemImage: "exclamationmark.triangle", isOn: isOn)
-            .disabled(topic.isMuted)
-            .accessibilityIdentifier("sidebar.criticalAlerts")
     }
 
     /// What the confirmation tells the reader before the first critical

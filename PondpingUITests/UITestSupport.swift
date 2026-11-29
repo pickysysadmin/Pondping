@@ -48,22 +48,42 @@ enum UITest {
     @MainActor
     static func launch(_ arguments: [String] = seeded, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += arguments + extra
         #if os(macOS)
         // Window restoration is per app, not per launch: once Pondping quits
         // with its window closed, every later launch comes back with no window,
         // and the whole suite fails at "sidebar.root" (#9's Mac run). Each test
         // starts from the scene's default window instead.
+        //
+        // **First, before the app's own flags** (#16). Arguments become user
+        // defaults in `-key value` pairs, and Pondping's flags have no value,
+        // so after an odd number of them `-ApplePersistenceIgnoreState` was
+        // read as the last flag's value, and the `YES` left on its own looks
+        // like a document to open, which a Mac app opens instead of its
+        // window. That was #9's "half the launches have no window": every
+        // launch with an odd number of extra arguments, every time.
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
         #endif
+        app.launchArguments += arguments + extra
         app.launch()
         #if os(macOS)
         // And when a window still doesn't come up (a third of #9's second Mac
-        // run did, with the flag), ask for one, as Pondscroll does. ⌘N is the
-        // `WindowGroup`'s own New Window command.
+        // run did, with the flag), ask for one. Since #16 the Mac has one
+        // `Window` scene, presented at every launch, and ⌘N is Subscribe, so
+        // the fallback is the window's own item in the Window menu. Logged,
+        // so a run shows whether `.defaultLaunchBehavior(.presented)` ended
+        // the problem.
         if !app.windows.firstMatch.waitForExistence(timeout: 10) {
-            app.typeKey("n", modifierFlags: .command)
+            print("[Pondping UI test] launched with no window; activating")
+            app.activate()
+            if !app.windows.firstMatch.waitForExistence(timeout: 5) {
+                print("[Pondping UI test] still no window; opening it from the Window menu")
+                app.menuBars.menuBarItems["Window"].click()
+                app.menuBars.menuItems["Pondping"].firstMatch.click()
+            }
             XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10), "Pondping opened no window")
+            // A window that came up late may not be the key window, and a
+            // Mac swallows the first click in one to make it key.
+            app.windows.firstMatch.click()
         }
         #endif
         return app
@@ -161,8 +181,9 @@ enum UITest {
     /// Closes the message detail (#7) with the navigation's Back button, and
     /// says whether the detail actually went away.
     ///
-    /// On the Mac it's the toolbar's `Back` button. ⌘[ does nothing there:
-    /// SwiftUI's `NavigationStack` doesn't bind it (seen on macOS 27). On iOS
+    /// On the Mac it's the toolbar's `Back` button. ⌘[ works since #16 (the Go
+    /// menu), and `MacKeyboardTests` checks it, but the other tests stay on
+    /// the button so they don't depend on the menu. On iOS
     /// UIKit identifies the button as `BackButton`, on the phone's stack and
     /// the iPad's detail column alike.
     @discardableResult
@@ -189,6 +210,15 @@ enum UITest {
     static func waitForHittable(_ element: XCUIElement, timeout: TimeInterval = 10) -> Bool {
         let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: element)
         return XCTWaiter.wait(for: [hittable], timeout: timeout) == .completed
+    }
+
+    /// Waits for an element to go away, or with `hittable`, to leave the
+    /// screen while it stays in the tree (a row scrolled off, #16).
+    @MainActor
+    static func waitForGone(_ element: XCUIElement, hittable: Bool = false, timeout: TimeInterval = 10) -> Bool {
+        let format = hittable ? "exists == false OR hittable == false" : "exists == false"
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: format), object: element)
+        return XCTWaiter.wait(for: [gone], timeout: timeout) == .completed
     }
 
     /// Waits for an element's text (`XCUIElement.text`) to become `expected`.

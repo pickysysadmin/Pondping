@@ -38,6 +38,14 @@ extension AppDelegate: NSApplicationDelegate {
         NotificationRouter.shared.install()
     }
 
+    /// Closing the window doesn't quit (#16). The hourly prune and the
+    /// background refresh run on `NSBackgroundActivityScheduler`, which
+    /// needs the process (#11, #13), and a `Window` scene on its own would
+    /// otherwise quit with its window.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
     func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         PushTokenBroker.shared.deliver(.token(deviceToken))
     }

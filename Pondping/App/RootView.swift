@@ -72,8 +72,23 @@ struct RootView: View {
                     pendingMessageID: $pendingMessageID
                 )
             }
+            #if os(macOS)
+            // Narrower and the list's rows squeeze their headlines to a word
+            // (#16). The sidebar has its own minimum above.
+            .frame(minWidth: Metrics.messageColumnMinWidth)
+            #endif
         }
         .navigationSplitViewStyle(.balanced)
+        .focusedSceneValue(\.windowActions, windowActions)
+        // j and k, and the arrows where the focused view doesn't take them
+        // itself (the sidebar's table moves between topics), go between
+        // messages (#16). A text field takes the letters first. Anything
+        // with a modifier is left alone, for the menu's shortcuts.
+        .onKeyPress(keys: [.downArrow, .upArrow, "j", "k"], phases: [.down, .repeat]) { press in
+            guard press.modifiers.isDisjoint(with: [.command, .option, .control, .shift]) else { return .ignored }
+            let offset = (press.key == .downArrow || press.key == "j") ? 1 : -1
+            return openAdjacent(offset) ? .handled : .ignored
+        }
         // Written as they change, because a cold launch is the only time
         // they're read back (see `ReadingSession`).
         .onChange(of: selection) { _, selection in
@@ -92,6 +107,11 @@ struct RootView: View {
         // open message.
         .onChange(of: path) { _, path in
             environment.readingSession.setOpenMessageID(path.last)
+        }
+        // Every read-state change reloads the sidebar, so its total is the
+        // signal for the Dock and Home Screen badge (#16).
+        .onChange(of: environment.sidebar.totalUnread) {
+            Task { await environment.refreshBadge() }
         }
         .onChange(of: environment.openRequest) { _, request in
             if let request { handleOpen(request) }
@@ -184,6 +204,30 @@ struct RootView: View {
                 }
             }
         }
+    }
+
+    // MARK: - Keyboard and menu (#16)
+
+    private var windowActions: WindowActions {
+        WindowActions(
+            subscribe: environment.sidebar.serverCount == 0 ? nil : { sheet = .subscribe(serverID: nil) },
+            addServer: { sheet = .addServer },
+            goBack: path.isEmpty ? nil : { path.removeLast() },
+            nextMessage: { _ = openAdjacent(1) },
+            previousMessage: { _ = openAdjacent(-1) }
+        )
+    }
+
+    /// Opens the message below (1) or above (-1) the open one, or the first
+    /// on screen when none is (`MessageListModel.adjacentMessage`). Replaces
+    /// the open message rather than pushing, so Back still returns to the
+    /// list.
+    private func openAdjacent(_ offset: Int) -> Bool {
+        guard sheet == nil,
+              let id = environment.messageList.adjacentMessage(to: path.last, offset: offset)
+        else { return false }
+        path = [id]
+        return true
     }
 
     /// A deep link (#8, #13): select the topic, have Pane 2 land on the
