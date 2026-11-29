@@ -54,6 +54,12 @@ nonisolated struct NtfyMessage: Codable, Sendable, Hashable, Identifiable {
     var contentType: String?
     /// Empty for UTF-8, or `base64` when the body was binary.
     var encoding: String?
+    /// The publisher's critical-alert options (#15), from ntfy PR 1908's
+    /// `X-Apple-Critical`, `X-Apple-Sound` and `X-Apple-Volume`. Nil when the
+    /// publisher didn't set `X-Apple-Critical`, and on every server without
+    /// that PR. Only the Notification Service Extension reads it, straight
+    /// from the fetched message, so it isn't stored.
+    var apple: NtfyAppleOptions?
 
     init(
         id: String,
@@ -72,7 +78,8 @@ nonisolated struct NtfyMessage: Codable, Sendable, Hashable, Identifiable {
         attachment: NtfyAttachment? = nil,
         pollID: String? = nil,
         contentType: String? = nil,
-        encoding: String? = nil
+        encoding: String? = nil,
+        apple: NtfyAppleOptions? = nil
     ) {
         self.id = id
         self.sequenceID = sequenceID
@@ -91,6 +98,7 @@ nonisolated struct NtfyMessage: Codable, Sendable, Hashable, Identifiable {
         self.pollID = pollID
         self.contentType = contentType
         self.encoding = encoding
+        self.apple = apple
     }
 
     // MARK: Derived
@@ -118,7 +126,7 @@ nonisolated struct NtfyMessage: Codable, Sendable, Hashable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, time, expires, event, topic, title, message, priority, tags
-        case click, icon, actions, attachment, encoding
+        case click, icon, actions, attachment, encoding, apple
         case sequenceID = "sequence_id"
         case pollID = "poll_id"
         case contentType = "content_type"
@@ -144,6 +152,9 @@ nonisolated struct NtfyMessage: Codable, Sendable, Hashable, Identifiable {
         pollID = try c.decodeIfPresent(String.self, forKey: .pollID).nonEmpty
         contentType = try c.decodeIfPresent(String.self, forKey: .contentType).nonEmpty
         encoding = try c.decodeIfPresent(String.self, forKey: .encoding).nonEmpty
+        // `try?`: the PR isn't merged, so its shape can still change, and a
+        // changed shape must cost the critical alert, never the message.
+        apple = try? c.decodeIfPresent(NtfyAppleOptions.self, forKey: .apple)
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -165,6 +176,44 @@ nonisolated struct NtfyMessage: Codable, Sendable, Hashable, Identifiable {
         try c.encodeIfPresent(pollID, forKey: .pollID)
         try c.encodeIfPresent(contentType, forKey: .contentType)
         try c.encodeIfPresent(encoding, forKey: .encoding)
+        try c.encodeIfPresent(apple, forKey: .apple)
+    }
+}
+
+/// The `apple` object a server with ntfy PR 1908 adds to a message whose
+/// publisher set `X-Apple-Critical` (#15). As of 2026-11 that PR is open and
+/// unreleased, so this follows its docs: `{"critical":true,"volume":0.8}`,
+/// plus an optional `sound` name.
+///
+/// Every field is optional and read on its own, so a value of the wrong type
+/// drops that field rather than the object. What the fields *mean* for a
+/// notification is `CriticalAlerts.decision`'s, not this type's.
+nonisolated struct NtfyAppleOptions: Codable, Sendable, Hashable {
+    /// The publisher's explicit answer. True asks for a critical alert at any
+    /// priority, false refuses one even at priority 5.
+    var critical: Bool?
+    /// A sound name. Pondping ships no critical sounds, so it's kept for
+    /// completeness and otherwise ignored: every critical alert plays the
+    /// system's default critical sound.
+    var sound: String?
+    /// 0 (exclusive) to 1. Anything else is replaced by 1 when used.
+    var volume: Double?
+
+    init(critical: Bool? = nil, sound: String? = nil, volume: Double? = nil) {
+        self.critical = critical
+        self.sound = sound
+        self.volume = volume
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case critical, sound, volume
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        critical = try? c.decodeIfPresent(Bool.self, forKey: .critical)
+        sound = (try? c.decodeIfPresent(String.self, forKey: .sound)).nonEmpty
+        volume = try? c.decodeIfPresent(Double.self, forKey: .volume)
     }
 }
 

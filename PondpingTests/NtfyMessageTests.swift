@@ -173,6 +173,28 @@ struct NtfyMessageTests {
         #expect(try JSONDecoder().decode(NtfyMessage.self, from: data) == original)
     }
 
+    @Test("The apple object from ntfy PR 1908 decodes, and round-trips (#15)")
+    func appleOptions() throws {
+        let json = #"{"id":"a","time":1700000000,"event":"message","topic":"t","priority":5,"apple":{"critical":true,"sound":"siren","volume":0.8}}"#
+        let message = try JSONDecoder().decode(NtfyMessage.self, from: Data(json.utf8))
+        #expect(message.apple == NtfyAppleOptions(critical: true, sound: "siren", volume: 0.8))
+        let again = try JSONDecoder().decode(NtfyMessage.self, from: try JSONEncoder().encode(message))
+        #expect(again == message)
+    }
+
+    @Test("A missing or malformed apple object never costs the message (#15)")
+    func appleOptionsLenient() throws {
+        func decode(_ apple: String) throws -> NtfyMessage {
+            let json = #"{"id":"a","time":1700000000,"event":"message","topic":"t","message":"hi""# + apple + "}"
+            return try JSONDecoder().decode(NtfyMessage.self, from: Data(json.utf8))
+        }
+        #expect(try decode("").apple == nil)
+        #expect(try decode(#","apple":"yes""#).apple == nil)
+        #expect(try decode(#","apple":"yes""#).message == "hi")
+        // A wrong-typed field drops only that field.
+        #expect(try decode(#","apple":{"critical":"maybe","volume":0.5}"#).apple == NtfyAppleOptions(volume: 0.5))
+    }
+
     @Test("An out-of-range priority is clamped")
     func priorityClamp() {
         let low = NtfyMessage(id: "a", time: .now, topic: "t", priority: 0)

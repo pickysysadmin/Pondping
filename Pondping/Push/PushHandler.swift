@@ -52,6 +52,10 @@ nonisolated struct PushHandler: Sendable {
     var emojiTable: [String: String] = EmojiTags.table
     /// `ExtensionPreferences.pendingPushCheckHash`, read when the push arrives.
     var pushCheckHash: String?
+    /// Whether this device and reader allow critical alerts (#15). Off unless
+    /// the extension says otherwise, so a test or a new caller can't make one
+    /// by accident.
+    var criticalAlerts: CriticalAlerts.Gate = .off
 
     func handle(userInfo: [AnyHashable: Any]) async -> Outcome {
         guard let payload = PushPayload(userInfo: userInfo) else { return .generic(.notARelayPayload) }
@@ -93,10 +97,21 @@ nonisolated struct PushHandler: Sendable {
 
         let muted = Set(stored.filter(\.isMuted).map(\.id))
         let badge = (try? await messages.unreadCounts())?.badgeCount(mutedSubscriptionIDs: muted)
+        // From the fetched message, not the stored row: `apple` isn't stored.
+        // The generic outcomes above never get here, so a push whose message
+        // couldn't be read is never critical.
+        let criticalVolume = CriticalAlerts.volume(
+            priority: fetched.effectivePriority,
+            apple: fetched.apple,
+            subscriptionID: target.subscription.id,
+            isMuted: target.subscription.isMuted,
+            gate: criticalAlerts
+        )
         let content = PushNotificationContent(
             message: snapshot,
             subscription: target.subscription,
             badge: badge,
+            criticalVolume: criticalVolume,
             emojiTable: emojiTable
         )
         return .rewritten(content, message: snapshot, server: target.server)

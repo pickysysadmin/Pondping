@@ -29,6 +29,10 @@ nonisolated struct PushNotificationContent: Sendable, Equatable {
     var threadIdentifier: String
     var interruptionLevel: UNNotificationInterruptionLevel
     var playsSound: Bool
+    /// Set only when `CriticalAlerts.volume` said yes (#15): the
+    /// notification is `.critical` and plays the default critical sound at
+    /// this volume.
+    var criticalVolume: Float?
     /// 0 to 1, from the ntfy priority, so the summary puts urgent ones first.
     var relevanceScore: Double
     var badge: Int?
@@ -42,11 +46,15 @@ nonisolated struct PushNotificationContent: Sendable, Equatable {
     /// - Parameters:
     ///   - badge: the unread count for the app icon (ntfy-ios PR 24), or nil
     ///     to leave the badge alone.
+    ///   - criticalVolume: from `CriticalAlerts.volume` (#15), never
+    ///     computed here, so there's one place that decides. Nil, the
+    ///     default, keeps the priority's own level.
     ///   - emojiTable: `EmojiTags.table`, injectable for tests.
     init(
         message: MessageSnapshot,
         subscription: SubscriptionSnapshot,
         badge: Int?,
+        criticalVolume: Float? = nil,
         emojiTable: [String: String] = EmojiTags.table
     ) {
         let tags = EmojiTags.split(message.tags, table: emojiTable)
@@ -67,6 +75,11 @@ nonisolated struct PushNotificationContent: Sendable, Equatable {
         threadIdentifier = subscription.id.uuidString
 
         (interruptionLevel, playsSound) = Self.level(priority: message.priority, isMuted: subscription.isMuted)
+        self.criticalVolume = criticalVolume
+        if criticalVolume != nil {
+            interruptionLevel = .critical
+            playsSound = true
+        }
         relevanceScore = Double(min(max(message.priority, 1), 5)) / 5
         self.badge = badge
         subscriptionID = subscription.id
@@ -94,8 +107,9 @@ nonisolated struct PushNotificationContent: Sendable, Equatable {
         return trimmed
     }
 
-    /// ntfy's five priorities on iOS's four levels. Critical is #15's, behind
-    /// Apple's entitlement, so 5 stops at time-sensitive for now.
+    /// ntfy's five priorities on iOS's levels. Priority alone never makes a
+    /// notification critical: that takes the reader's opt-in and more, and
+    /// it's `CriticalAlerts`' decision (#15), passed in as `criticalVolume`.
     ///
     /// - 1 (min) and 2 (low): passive and silent. They land in Notification
     ///   Centre without lighting the screen, as ntfy's Android app does.
@@ -122,7 +136,11 @@ nonisolated struct PushNotificationContent: Sendable, Equatable {
         content.threadIdentifier = threadIdentifier
         content.interruptionLevel = interruptionLevel
         content.relevanceScore = relevanceScore
-        content.sound = playsSound ? .default : nil
+        if let criticalVolume {
+            content.sound = .defaultCriticalSound(withAudioVolume: criticalVolume)
+        } else {
+            content.sound = playsSound ? .default : nil
+        }
         content.categoryIdentifier = categoryIdentifier
         if let badge { content.badge = NSNumber(value: badge) }
         var userInfo = content.userInfo

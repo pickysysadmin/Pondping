@@ -100,6 +100,19 @@ final class PushRegistrar {
         registerForRemote()
     }
 
+    /// Adds critical alerts to the permission (#15). Called only when the
+    /// reader turns them on for a topic, never at launch: the prompt has to
+    /// follow their choice. Requesting `.criticalAlert` without Apple's
+    /// entitlement does nothing useful, so a build without the flag never
+    /// asks. Returns whether the system now allows critical alerts.
+    func requestCriticalAlertAuthorization() async -> Bool {
+        guard CriticalAlerts.isEnabledInBuild else { return false }
+        let center = UNUserNotificationCenter.current()
+        _ = try? await center.requestAuthorization(options: [.alert, .badge, .sound, .criticalAlert])
+        await refreshAuthorization()
+        return await center.notificationSettings().criticalAlertSetting == .enabled
+    }
+
     func refreshAuthorization() async {
         authorization = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
     }

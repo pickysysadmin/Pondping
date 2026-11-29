@@ -115,7 +115,7 @@ NSE: store the message, rewrite the notification, set the badge
   plain body is left alone. `threadIdentifier` is the subscription's UUID. `userInfo`
   gains `pondping_subscription_id` and `pondping_message_id` for #13's tap handling.
 - **Priority → interruption level:** 1–2 passive and silent, 3 active with sound, 4–5
-  time-sensitive with sound. `relevanceScore` is priority / 5. Critical alerts are #15.
+  time-sensitive with sound. `relevanceScore` is priority / 5. Critical alerts are #15 (`13-critical-alerts.md`).
 - **Badge** = unread messages outside muted topics (`UnreadCounts.badgeCount`). The
   extension sets it on each rewrite, and the app sets the same number after every store
   change (ntfy-ios PR 24). This answers #4's question about muted topics and the badge.
@@ -161,4 +161,6 @@ pass no mirror, so they never write the shared suite.
   60-day expiry fresh on devices that seldom launch.
 - **Mute UI.** When a mute toggle appears, it needs no push wiring: the store change
   triggers re-registration.
-- **Critical alerts (#15)** extend `PushNotificationContent.level(priority:isMuted:)`.
+- **Critical alerts (#15)** were built as `CriticalAlerts`, which passes `criticalVolume`
+  into `PushNotificationContent` rather than extending `level(priority:isMuted:)`. See
+  `13-critical-alerts.md`.

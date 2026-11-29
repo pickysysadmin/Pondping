@@ -12,6 +12,10 @@ shapes and response parsing: polling with `since`, fetching a single message by 
 newline-delimited JSON, and the Basic auth header. Pondping's version is rewritten for
 async/await and extended with streaming.
 
+The critical-alert decision (#15) follows ntfy-ios pull request 59: the publisher's
+explicit `apple.critical` flag wins, priority 5 is critical only when the publisher didn't
+set it, and the volume comes from `apple.volume`.
+
 ```
 MIT License
 

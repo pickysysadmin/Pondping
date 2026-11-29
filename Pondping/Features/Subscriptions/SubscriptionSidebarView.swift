@@ -24,6 +24,10 @@ struct SubscriptionSidebarView: View {
 
     /// A destructive action waiting for its confirmation.
     @State private var pendingRemoval: PendingRemoval?
+    /// A topic waiting for the reader to confirm critical alerts (#15).
+    @State private var pendingCriticalAlerts: SidebarModel.TopicRow?
+    /// Opted in, but the system's permission is off (#15).
+    @State private var criticalAlertsNotAllowed = false
 
     private enum PendingRemoval: Identifiable {
         case server(id: UUID, host: String)
@@ -80,6 +84,27 @@ struct SubscriptionSidebarView: View {
             .accessibilityIdentifier("sidebar.confirmRemove")
         } message: { removal in
             Text(removalMessage(removal))
+        }
+        .confirmationDialog(
+            pendingCriticalAlerts.map { "Turn On Critical Alerts for \u{201C}\($0.title)\u{201D}?" } ?? "",
+            isPresented: Binding(get: { pendingCriticalAlerts != nil }, set: { if !$0 { pendingCriticalAlerts = nil } }),
+            titleVisibility: .visible,
+            presenting: pendingCriticalAlerts
+        ) { topic in
+            Button("Turn On") {
+                Task {
+                    let result = await environment.setCriticalAlerts(true, subscriptionID: topic.id)
+                    criticalAlertsNotAllowed = result == .notAllowed
+                }
+            }
+            .accessibilityIdentifier("sidebar.confirmCriticalAlerts")
+        } message: { _ in
+            Text(Self.criticalAlertsExplanation)
+        }
+        .alert("Critical Alerts Are Off for Pondping", isPresented: $criticalAlertsNotAllowed) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("This topic is opted in, but its messages can't break through until you allow critical alerts for Pondping in the system's notification settings.")
         }
         // No custom list background: the system sidebar material is Liquid
         // Glass, and painting over it would opt the chrome out.
@@ -419,6 +444,11 @@ struct SubscriptionSidebarView: View {
             }
             .accessibilityIdentifier("sidebar.rename")
             deleteAfterMenu(topic)
+            // Only in a build with Apple's entitlement (#15). A runtime check
+            // rather than `#if`, so the code behind it always compiles.
+            if CriticalAlerts.isEnabledInBuild {
+                criticalAlertsToggle(topic)
+            }
             Button("Unsubscribe…", systemImage: "minus.circle", role: .destructive) {
                 pendingRemoval = .subscription(id: topic.id, title: topic.title)
             }
@@ -454,6 +484,33 @@ struct SubscriptionSidebarView: View {
         .pickerStyle(.menu)
         .accessibilityIdentifier("sidebar.deleteAfter")
     }
+
+    /// Per topic and off by default (#15). Turning it on always goes through
+    /// a confirmation that says what a critical alert does; turning it off
+    /// is immediate. A muted topic can't be critical, so the toggle is
+    /// disabled there rather than promising something that won't happen.
+    /// The rules are in `docs/notes/13-critical-alerts.md`.
+    private func criticalAlertsToggle(_ topic: SidebarModel.TopicRow) -> some View {
+        let isOn = Binding<Bool>(
+            get: { environment.criticalAlertTopics.contains(topic.id) },
+            set: { turnOn in
+                if turnOn {
+                    pendingCriticalAlerts = topic
+                } else {
+                    Task { _ = await environment.setCriticalAlerts(false, subscriptionID: topic.id) }
+                }
+            }
+        )
+        return Toggle("Critical Alerts", systemImage: "exclamationmark.triangle", isOn: isOn)
+            .disabled(topic.isMuted)
+            .accessibilityIdentifier("sidebar.criticalAlerts")
+    }
+
+    /// What the confirmation tells the reader before the first critical
+    /// alert can reach them (#15). It names the rule (priority 5, or the
+    /// publisher's flag) and doesn't oversell: delivery depends on their
+    /// server and the network.
+    static let criticalAlertsExplanation = "Critical alerts play a sound even when this device is muted or a Focus is on. Only this topic's most urgent messages use them: priority 5, or ones the publisher marks as critical. Delivery depends on your server and network, so don't rely on Pondping as your only alarm. You can turn them off here at any time."
 
     /// Drawn because a header over blank space reads as a load that failed.
     private func emptyRow(_ state: SidebarEmptyState) -> some View {

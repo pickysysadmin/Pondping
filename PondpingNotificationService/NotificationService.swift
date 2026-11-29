@@ -72,7 +72,8 @@ nonisolated final class NotificationService: UNNotificationServiceExtension {
                 try await NtfyClient(server: server, credentials: login, session: session)
                     .message(id: id, topic: topic)
             },
-            pushCheckHash: preferences?.pendingPushCheckHash
+            pushCheckHash: preferences?.pendingPushCheckHash,
+            criticalAlerts: await criticalAlertGate(preferences)
         )
         let outcome = await handler.handle(payload)
         let rewritten: PushNotificationContent
@@ -113,6 +114,21 @@ nonisolated final class NotificationService: UNNotificationServiceExtension {
         else { return }
         delivery.update { $0.attachments = [attachment] }
         StoreChangeSignal.post()
+    }
+
+    /// What `CriticalAlerts` needs from this device (#15). Without the build
+    /// flag, or with no topic opted in, it doesn't even ask the system: the
+    /// answer is `.off` either way.
+    private static func criticalAlertGate(_ preferences: ExtensionPreferences?) async -> CriticalAlerts.Gate {
+        guard CriticalAlerts.isEnabledInBuild,
+              let topics = preferences?.criticalAlertTopics, !topics.isEmpty
+        else { return .off }
+        let setting = await UNUserNotificationCenter.current().notificationSettings().criticalAlertSetting
+        return CriticalAlerts.Gate(
+            isEnabledInBuild: true,
+            optedInSubscriptionIDs: topics,
+            isAllowedBySystem: setting == .enabled
+        )
     }
 
     /// Ephemeral, so nothing is cached on disk, with timeouts that fit the

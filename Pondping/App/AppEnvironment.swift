@@ -111,6 +111,14 @@ final class AppEnvironment {
     let isPushEnabled: Bool
     private var storeChangeToken: Int32?
 
+    /// The topics the reader opted in to critical alerts (#15). Only shown and
+    /// changed in a `CRITICAL_ALERTS` build; see
+    /// `docs/notes/13-critical-alerts.md` before touching it.
+    private(set) var criticalAlertTopics: Set<UUID>
+    /// The App Group suite, which the extension reads. Test runs get the
+    /// scratch settings suite instead, like every other preference.
+    private let criticalAlertPreferences: ExtensionPreferences
+
     /// Set when the App Group store couldn't be opened and an in-memory one was
     /// substituted. Surfaced rather than swallowed: running on a store that
     /// vanishes at quit would otherwise look like a sync bug forever. #5 shows
@@ -200,6 +208,13 @@ final class AppEnvironment {
         )
         self.settings = settings
         let push = PushRegistrar(subscriptions: store, relayURL: { settings.relayURL }, storage: storage)
+        // Falls back to the app's own suite if the App Group won't open. The
+        // extension can't read that, so its topics are never critical: the
+        // safe way to fail.
+        let criticalAlertPreferences = (pushEnabled ? ExtensionPreferences.appGroup() : nil)
+            ?? ExtensionPreferences(storage: storage)
+        self.criticalAlertPreferences = criticalAlertPreferences
+        self.criticalAlertTopics = criticalAlertPreferences.criticalAlertTopics
         self.push = push
         self.storage = storage
         let showsWelcome = !uiTesting || arguments.contains(Self.showWelcomeArgument)
@@ -231,6 +246,14 @@ final class AppEnvironment {
         // can (#12). The registrar sends only if the set really changed.
         let reload: @MainActor () async -> Void = {
             await sidebar.load()
+            // An unsubscribed topic, or a removed server's, drops its critical
+            // alerts opt-in (#15). Only after a good load: a failed one has
+            // no topics to compare against.
+            if sidebar.loadFailure == nil {
+                criticalAlertPreferences.retainCriticalAlertTopics(
+                    Set(sidebar.sections.flatMap(\.topics).map(\.id))
+                )
+            }
             await messageList.load()
             guard pushEnabled else { return }
             await Self.updateBadge(store: store)
@@ -531,6 +554,35 @@ final class AppEnvironment {
         try? await subscriptionManager.setRetentionOverride(retention, subscriptionID: subscriptionID)
         retentionDidChange()
         await pruner.pruneIfDue()
+    }
+
+    /// What turning on critical alerts for a topic came to (#15).
+    enum CriticalAlertsResult: Equatable {
+        case on
+        case off
+        /// Opted in, but the system's critical-alert permission is off, so
+        /// nothing will be critical until the reader allows it in Settings.
+        case notAllowed
+    }
+
+    /// The topic menu's Critical Alerts toggle (#15), after the reader has
+    /// confirmed. One topic, one explicit choice: nothing else turns it on.
+    ///
+    /// The critical-alert permission is asked for here, the first time a
+    /// topic is turned on, and never at launch or in onboarding, so the
+    /// system prompt always follows a choice the reader just made. Apple was
+    /// told so in the entitlement request.
+    func setCriticalAlerts(_ isOn: Bool, subscriptionID: UUID) async -> CriticalAlertsResult {
+        guard isOn else {
+            criticalAlertPreferences.setCriticalAlerts(false, subscriptionID: subscriptionID)
+            criticalAlertTopics = criticalAlertPreferences.criticalAlertTopics
+            return .off
+        }
+        guard CriticalAlerts.isEnabledInBuild else { return .off }
+        criticalAlertPreferences.setCriticalAlerts(true, subscriptionID: subscriptionID)
+        criticalAlertTopics = criticalAlertPreferences.criticalAlertTopics
+        guard isPushEnabled else { return .on }
+        return await push.requestCriticalAlertAuthorization() ? .on : .notAllowed
     }
 
     /// Background pruning (#11) and refresh (#13): the Mac's schedulers. iOS's

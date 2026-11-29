@@ -11,6 +11,11 @@ servers.
 2. **Notifications are read like an RSS feed.** There are unread views, a last-read
    marker and comfortable typography. Something you consume like news articles, not a
    stream of toasts.
+3. **Critical alerts keep the promises made to Apple.** They're off by default, opted
+   into per topic by the reader, and only for the publisher's most urgent messages.
+   They're never used for Pondping's own purposes, and any doubt means not critical. The
+   rules are in `docs/notes/13-critical-alerts.md`. Read it before changing anything
+   that decides how loud a notification is, and stop and ask before breaking one.
 
 ## Where things are
 

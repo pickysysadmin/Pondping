@@ -29,6 +29,10 @@ nonisolated struct ExtensionPreferences: Sendable {
         static let pushCheckPending = "ca.pickysysadmin.Pondping.pushCheck.pending"
         /// The hash of the last check push the extension saw.
         static let pushCheckArrived = "ca.pickysysadmin.Pondping.pushCheck.arrived"
+        /// The topics opted in to critical alerts (#15), as comma-separated
+        /// `Subscription.id`s. Owned here, not mirrored: it's per topic, and
+        /// the extension is its main reader.
+        static let criticalAlertTopics = "ca.pickysysadmin.Pondping.criticalAlerts.topics"
     }
 
     private let storage: any SettingsStoring
@@ -80,5 +84,42 @@ nonisolated struct ExtensionPreferences: Sendable {
 
     func recordPushCheckArrival(_ hash: String) {
         storage.setString(hash, forKey: Key.pushCheckArrived)
+    }
+
+    // MARK: - Critical alerts (#15)
+
+    /// The topics whose priority-5 messages may be critical alerts. Kept here
+    /// rather than as a `Subscription` column so it needs no V2 schema, and so
+    /// the safe state is the empty one: a missing key, a key this build can't
+    /// parse, or a suite that won't open all read as "no topics", never as
+    /// "all topics". An unsubscribed topic's id is harmless (ids aren't
+    /// reused) and `retainCriticalAlertTopics` drops it.
+    var criticalAlertTopics: Set<UUID> {
+        guard let raw = storage.string(forKey: Key.criticalAlertTopics) else { return [] }
+        return Set(raw.split(separator: ",").compactMap { UUID(uuidString: String($0)) })
+    }
+
+    /// Only ever called for one topic, from the reader's own tap. There is
+    /// deliberately no "all topics" form.
+    func setCriticalAlerts(_ isOn: Bool, subscriptionID: UUID) {
+        var topics = criticalAlertTopics
+        if isOn {
+            topics.insert(subscriptionID)
+        } else {
+            topics.remove(subscriptionID)
+        }
+        write(criticalAlertTopics: topics)
+    }
+
+    /// Forgets topics that are no longer subscribed. It can only remove.
+    func retainCriticalAlertTopics(_ subscriptionIDs: Set<UUID>) {
+        let topics = criticalAlertTopics
+        let kept = topics.intersection(subscriptionIDs)
+        if kept != topics { write(criticalAlertTopics: kept) }
+    }
+
+    private func write(criticalAlertTopics topics: Set<UUID>) {
+        let raw = topics.map(\.uuidString).sorted().joined(separator: ",")
+        storage.setString(raw.isEmpty ? nil : raw, forKey: Key.criticalAlertTopics)
     }
 }
