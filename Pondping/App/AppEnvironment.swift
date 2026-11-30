@@ -156,6 +156,23 @@ final class AppEnvironment {
         )
     }
 
+    /// The latest topic link opened from outside the app (#14), for
+    /// `RootView` to act on. The token tells a second opening of the same
+    /// link apart from the first.
+    private(set) var linkRequest: LinkRequest?
+
+    /// An `ntfy://` link from the system: the Camera's QR scanner, Safari,
+    /// Messages. One that doesn't parse is ignored, as the Android app
+    /// ignores it: there's no sheet to explain it in, and the system has
+    /// already shown what was opened.
+    func openLink(_ url: URL) {
+        guard let link = try? NtfyLink(url) else { return }
+        #if os(macOS)
+        MainWindow.show()
+        #endif
+        linkRequest = LinkRequest(link: link, token: (linkRequest?.token ?? 0) + 1)
+    }
+
     /// Passed by a UI test to see the welcome sheet, which test runs
     /// otherwise skip so the other tests start on the app itself (#13).
     static let showWelcomeArgument = "-PondpingUITestShowWelcome"
@@ -661,6 +678,12 @@ struct OpenMessageRequest: Hashable {
     var messageID: MessageID? {
         ntfyID.map { MessageID(subscriptionID: subscriptionID, ntfyID: $0) }
     }
+}
+
+/// A topic link waiting for `RootView` (#14).
+struct LinkRequest: Hashable {
+    let link: NtfyLink
+    let token: Int
 }
 
 /// A weak reference for a closure built before the object it points to.

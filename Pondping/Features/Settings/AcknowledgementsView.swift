@@ -26,7 +26,7 @@ struct AcknowledgementsView: View {
     nonisolated static let credits: [Credit] = [
         Credit(
             name: "ntfy-ios",
-            note: "The official ntfy app for iOS. Pondping borrows logic from it, and from its pull requests for unread counts, renaming, QR codes, kept attachments, critical alerts, sorting and search.",
+            note: "The official ntfy app for iOS. Pondping borrows logic from it, and from its pull requests for unread counts, renaming, ntfy:// links and QR codes, kept attachments, critical alerts, sorting and search.",
             copyright: "Copyright (c) 2022 Copephobia"
         ),
         Credit(

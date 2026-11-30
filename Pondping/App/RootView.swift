@@ -49,6 +49,8 @@ struct RootView: View {
     /// arrives before the sidebar has loaded, when it can't be acted on yet,
     /// so the launch task looks again; this stops it acting twice (#13).
     @State private var handledOpenToken: Int?
+    /// The topic link last acted on (#14), for the same reason.
+    @State private var handledLinkToken: Int?
 
     var body: some View {
         NavigationSplitView(
@@ -116,6 +118,11 @@ struct RootView: View {
         .onChange(of: environment.openRequest) { _, request in
             if let request { handleOpen(request) }
         }
+        // `ntfy://` links (#14), registered in `Pondping-Info.plist`.
+        .onOpenURL { url in environment.openLink(url) }
+        .onChange(of: environment.linkRequest) { _, request in
+            if let request { Task { await handleLink(request) } }
+        }
         .sheet(item: $sheet) { sheet in
             sheetContent(sheet)
                 // Repeated from `PondpingApp` on purpose (Pondscroll):
@@ -161,6 +168,11 @@ struct RootView: View {
             // seeded UI-test run, and a no-op for every other launch.
             await environment.seedUITestFixtureIfRequested()
             await environment.sidebar.load()
+            // A link that launched the app (#14), before the restore, so a
+            // topic it opens is what the restore below finds requested.
+            if let request = environment.linkRequest {
+                await handleLink(request)
+            }
             // After the load, because a restored topic has to be checked
             // against what's in the store. A notification tap that launched
             // the app wins over the restore (#13).
@@ -192,7 +204,12 @@ struct RootView: View {
         switch sheet {
         case .settings: SettingsSheet()
         case .addServer: AddServerView()
-        case .subscribe(let serverID): SubscribeView(initialServerID: serverID)
+        case .subscribe(let serverID):
+            SubscribeView(initialServerID: serverID, addServerForLink: { self.sheet = .link($0, serverID: nil) })
+        case .link(let link, let serverID?):
+            SubscribeView(initialServerID: serverID, link: link, addServerForLink: { self.sheet = .link($0, serverID: nil) })
+        case .link(let link, nil):
+            AddServerView(link: link)
         case .rename(let subscriptionID): RenameTopicView(subscriptionID: subscriptionID)
         case .welcome:
             WelcomeView { addsServer in
@@ -256,6 +273,26 @@ struct RootView: View {
         pendingMessageID = id
     }
 
+    /// A topic link (#14): open the topic if it's subscribed, or show the
+    /// sheet that subscribes to it, filled in (`LinkDestination`). It
+    /// replaces whatever sheet is up, the welcome included, which comes back
+    /// at the next launch: the reader opened the link to get to the topic.
+    private func handleLink(_ request: LinkRequest) async {
+        guard request.token != handledLinkToken else { return }
+        handledLinkToken = request.token
+        let servers = (try? await environment.store.servers()) ?? []
+        let subscriptions = (try? await environment.store.subscriptions()) ?? []
+        switch LinkDestination.resolve(request.link, servers: servers, subscriptions: subscriptions) {
+        case .topic(let subscriptionID):
+            sheet = nil
+            environment.open(subscription: subscriptionID)
+        case .subscribe(let serverID):
+            sheet = .link(request.link, serverID: serverID)
+        case .addServer:
+            sheet = .link(request.link, serverID: nil)
+        }
+    }
+
     /// Puts back the scope and the open message the app was last showing.
     /// Pane 2's filter is restored by `MessageListModel` itself.
     ///
@@ -294,6 +331,9 @@ enum RootSheet: Identifiable, Hashable {
     case rename(subscriptionID: UUID)
     /// The first launch's welcome (#13).
     case welcome
+    /// A topic link (#14): Subscribe on the server it names, or Add Server
+    /// first when that server isn't added (nil).
+    case link(NtfyLink, serverID: UUID?)
 
     var id: String {
         switch self {
@@ -302,6 +342,7 @@ enum RootSheet: Identifiable, Hashable {
         case .addServer: "addServer"
         case .subscribe(let id): "subscribe.\(id?.uuidString ?? "")"
         case .rename(let id): "rename.\(id.uuidString)"
+        case .link(let link, let serverID): "link.\(link.id).\(serverID?.uuidString ?? "")"
         }
     }
 }

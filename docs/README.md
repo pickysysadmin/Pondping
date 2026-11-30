@@ -34,6 +34,7 @@ outline is eric/Pondping#1.
 | `12-routing-onboarding.md` | Notification routing, background refresh and onboarding (#13): the router and cold-start taps, Mark as Read and view-action buttons, per-label categories, `BGAppRefreshTask` and the relay keep-fresh, the welcome and the moved permission prompt, Instant Push setup, the push health check, and what #16 and #17 inherit |
 | `13-critical-alerts.md` | Critical alerts (#15). **The rules promised to Apple in the entitlement request**, then what the request said, the `CRITICAL_ALERTS` build flag, the opt-in in the App Group defaults, the lenient `apple` object, the gate, the toggle, and how to switch it on once Apple grants the entitlement |
 | `14-macos.md` | macOS polish (#16): the menu bar and its shortcuts, focused actions, j/k/Space in the views and not the menu, Next and Previous, one `Window` and why, staying open with no window, the launch-argument bug behind #9's missing windows, the Mac's seen tracking, minimum widths, the badge after reading, banners, and the backlog |
+| `15-links.md` | Topic links and Paste (#14): the `ntfy://` format as the Android app reads it, pasted `https://` links, what's refused, where a link goes, confirming before anything is contacted, the topic check in Add Server, `PasteButton` and why, the URL type, and what's left to check by hand |
 | `server-setup.md` | For ntfy server admins: `upstream-base-url`, why `base-url` must match the address users type, the trade-off with the official iOS app, privacy, load, and checking it works |
 
 ## Conventions

@@ -18,8 +18,25 @@
   Background refresh (#13): the "fetch" mode and the refresh identifier are
   for BackgroundRefresh's BGAppRefreshTask, which catches up topics that get
   no push. macOS uses NSBackgroundActivityScheduler instead.
+
+  URL types (#14): ntfy:// opens a topic link, the format the ntfy Android
+  app opens, so a QR code holding one opens Pondping from the system Camera.
+  See docs/notes/15-links.md.
 -->
 <dict>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLName</key>
+			<string>ca.pickysysadmin.Pondping.ntfy</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>ntfy</string>
+			</array>
+		</dict>
+	</array>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>ca.pickysysadmin.Pondping.prune</string>

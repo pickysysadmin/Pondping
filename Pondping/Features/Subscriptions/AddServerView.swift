@@ -15,6 +15,13 @@ import SwiftUI
 /// A self-hosted server goes on to Instant Push (#13), with the `server.yml`
 /// lines and the push check, because that's the moment its admin needs them.
 /// ntfy.sh has no push to set up, so it closes straight away.
+///
+/// Opened from a topic link (#14), or with one pasted, it's the first of two
+/// steps. The address comes from the link, the test also checks the topic
+/// can be read, so a sign-in it needs is asked for here, and Add goes on to
+/// Subscribe with the topic filled in. Instant Push is skipped on that path:
+/// whoever was sent a link is rarely the server's admin, and it's one tap
+/// away in Settings.
 struct AddServerView: View {
 
     @Environment(AppEnvironment.self) private var environment
@@ -32,7 +39,10 @@ struct AddServerView: View {
         }
     }
 
-    @State private var address = ""
+    /// The topic link this was opened with or had pasted into it.
+    @State private var link: NtfyLink?
+    @State private var address: String
+    @State private var pasteMessage: String?
     @State private var authChoice = AuthChoice.none
     @State private var username = ""
     @State private var password = ""
@@ -42,6 +52,11 @@ struct AddServerView: View {
     @State private var problem: SyncProblem?
     /// The self-hosted server just added, which pushes Instant Push.
     @State private var addedServer: ServerSnapshot?
+
+    init(link: NtfyLink? = nil) {
+        _link = State(initialValue: link)
+        _address = State(initialValue: link?.server.string ?? "")
+    }
 
     private var auth: ServerAuthInput {
         switch authChoice {
@@ -63,6 +78,33 @@ struct AddServerView: View {
     var body: some View {
         NavigationStack {
             Form {
+                if let link {
+                    Section {
+                        Label {
+                            Text("To subscribe to \(link.topic), add its server first.")
+                        } icon: {
+                            Image(systemName: "link")
+                        }
+                        .accessibilityIdentifier("addServer.linkNote")
+                    }
+                }
+
+                Section {
+                    PasteButton(payloadType: String.self) { strings in
+                        usePasted(strings.first ?? "")
+                    }
+                    .accessibilityIdentifier("addServer.paste")
+                    if let pasteMessage {
+                        Label(pasteMessage, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                            .accessibilityIdentifier("addServer.pasteError")
+                    }
+                } header: {
+                    Text("Link")
+                } footer: {
+                    Text("Paste a topic link to fill in its server, then subscribe to the topic once it's added.")
+                }
+
                 Section {
                     // Hint text in `prompt:`, never the label (Pondscroll's
                     // AccountView explains why), with the label kept for
@@ -82,7 +124,7 @@ struct AddServerView: View {
                     Text("Your own ntfy server, or ntfy.sh. Plain http:// works only on your local network.")
                 }
 
-                Section("Sign-in") {
+                Section {
                     Picker("Sign-in", selection: $authChoice) {
                         ForEach(AuthChoice.allCases) { choice in
                             Text(choice.title).tag(choice)
@@ -111,6 +153,12 @@ struct AddServerView: View {
                         SecureField("Access token", text: $token, prompt: Text("tk_…"))
                             .labelsHidden()
                             .accessibilityIdentifier("addServer.token")
+                    }
+                } header: {
+                    Text("Sign-in")
+                } footer: {
+                    if let link {
+                        Text("If \(link.topic) needs a sign-in, enter it here. Test Connection checks it can be read.")
                     }
                 }
 
@@ -154,16 +202,21 @@ struct AddServerView: View {
             .onChange(of: password) { check = nil; problem = nil }
             .onChange(of: token) { check = nil; problem = nil }
             .navigationDestination(item: $addedServer) { server in
-                PushSetupView(server: server)
-                    // The server is saved; going back to its form would
-                    // suggest it isn't.
-                    .navigationBarBackButtonHidden()
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done") { dismiss() }
-                                .accessibilityIdentifier("pushSetup.done")
+                // The server is saved; going back to its form would suggest
+                // it isn't, so neither step has a back button.
+                if let link {
+                    SubscribeView(initialServerID: server.id, link: link, close: { dismiss() })
+                        .navigationBarBackButtonHidden()
+                } else {
+                    PushSetupView(server: server)
+                        .navigationBarBackButtonHidden()
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done") { dismiss() }
+                                    .accessibilityIdentifier("pushSetup.done")
+                            }
                         }
-                    }
+                }
             }
         }
         #if os(macOS)
@@ -202,6 +255,19 @@ struct AddServerView: View {
         }
     }
 
+    /// A pasted link fills the address and keeps the topic for the step
+    /// after Add (#14).
+    private func usePasted(_ text: String) {
+        do {
+            let pasted = try NtfyLink(parsing: text)
+            link = pasted
+            address = pasted.server.string
+            pasteMessage = nil
+        } catch {
+            pasteMessage = error.message
+        }
+    }
+
     static let noInstantPushText = "No instant push. Updates when the app is open or refreshes in the background."
 
     @discardableResult
@@ -210,6 +276,9 @@ struct AddServerView: View {
         defer { isWorking = false }
         do {
             let result = try await environment.subscriptionManager.testConnection(address: address, auth: auth)
+            if let link {
+                try await environment.subscriptionManager.checkAccess(to: link.topic, with: result)
+            }
             check = result
             problem = nil
             return result
@@ -233,7 +302,7 @@ struct AddServerView: View {
         defer { isWorking = false }
         do {
             let added = try await environment.subscriptionManager.addServer(tested)
-            if tested.isNtfySH { dismiss() } else { addedServer = added }
+            if link == nil, tested.isNtfySH { dismiss() } else { addedServer = added }
         } catch {
             problem = SyncProblem(error)
         }

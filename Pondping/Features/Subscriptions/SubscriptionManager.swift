@@ -169,12 +169,7 @@ final class SubscriptionManager {
         }
 
         let stored = server.authKind == .none ? nil : (try? credentials.load(for: url)) ?? nil
-        do {
-            _ = try await makeAPI(url, stored).poll(topics: [topic], since: .latest)
-        } catch {
-            let problem = SyncProblem(error)
-            if problem == .unauthorized || problem == .forbidden { throw problem }
-        }
+        try await checkAccess(to: topic, on: url, credentials: stored)
 
         let subscription = try await subscriptions.addSubscription(topic: topic, serverID: serverID)
         if let displayName {
@@ -182,6 +177,25 @@ final class SubscriptionManager {
         }
         await sync.didSubscribe(subscription)
         return try await subscriptions.subscription(id: subscription.id) ?? subscription
+    }
+
+    /// Whether the topic can be read with this sign-in, for Add Server opened
+    /// from a link (#14). It runs before the server is saved, so a topic that
+    /// needs a sign-in is caught while the sign-in fields are still on screen,
+    /// not one step later in Subscribe, with no way back to them.
+    func checkAccess(to topic: String, with check: ConnectionCheck) async throws(SyncProblem) {
+        try await checkAccess(to: topic, on: check.url, credentials: check.auth.credentials)
+    }
+
+    /// Only 401 and 403 count. A network failure is let through, for the
+    /// reason `subscribe` gives.
+    private func checkAccess(to topic: String, on url: NtfyServerURL, credentials: NtfyCredentials?) async throws(SyncProblem) {
+        do {
+            _ = try await makeAPI(url, credentials).poll(topics: [topic], since: .latest)
+        } catch {
+            let problem = SyncProblem(error)
+            if problem == .unauthorized || problem == .forbidden { throw problem }
+        }
     }
 
     func unsubscribe(id: UUID) async throws {
