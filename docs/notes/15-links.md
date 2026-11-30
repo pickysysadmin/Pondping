@@ -104,9 +104,7 @@ Written 2026-11-29. Builds on #6's add-server and subscribe flows (`05-sync.md`)
 - `LinkTests` (UI): a link filling in Subscribe, a link to a subscribed topic opening
   it, a link to a new server going through Add Server to Subscribe, and Paste.
   `XCUIApplication.open(_:)` delivers the URL the way the system does.
-- **Checked by hand on a device:** a QR code scanned with the Camera. The simulator has
-  no camera.
-- **Not run on the Mac:** opening a link with the window closed
-  (`open 'ntfy://ntfy.example.com/test'` in Terminal). `openLink` calls
-  `MainWindow.show()`, but whether SwiftUI delivers `onOpenURL` to a `Window` scene with
-  no window open is untested.
+- **Checked by hand (2026-11-29):** a QR code scanned with the iPhone's Camera opens the
+  filled-in flow (the simulator has no camera). On the Mac, `open 'ntfy://ntfy.sh/mytopic'`
+  in Terminal with the window closed brings the window up on the right sheet, so SwiftUI
+  does deliver `onOpenURL` to the `Window` scene, and `MainWindow.show()` is enough.
