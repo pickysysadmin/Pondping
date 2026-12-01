@@ -279,6 +279,11 @@ whether a breakpoint on `MemoryFootprint.record()` hits.
   load, which is why a 10,000-message topic scrolls and reloads cheaply. Older messages
   are reachable only by search. Paging further back on reaching the end would be a
   feature, not a fix, and isn't in #17's scope. It's #23.
+- **`LinkTests.testLinkToNewServerAddsItFirst` is also flaky on the Mac**, before it gets
+  to its scroll. XCUITest sometimes reports the main window as an "interrupting element"
+  over Add Server's sheet, and handling it (re-activating the app) dismisses the sheet, so
+  the Add button is gone. It failed that way once in five Mac runs, and once at
+  Subscribe in the first full run. The other runs pass, scroll included.
 - **`LinkTests.testLinkToNewServerAddsItFirst` now scrolls to its row.** The 44-point
   server header buttons made each header taller, and on an iPhone the third server's
   section starts below the fold, where a lazy list hasn't made the row yet.
