@@ -254,6 +254,9 @@ Both are over the roughly 24 MB usually quoted for a Notification Service Extens
 Apple doesn't publish the limit, and the debugger adds overhead of its own, so these are
 upper bounds rather than the number jetsam sees. They're still far enough over that the
 extension's memory has to be measured without a debugger and trimmed before release.
+That's **#24**, which #18 now depends on. Its lead approach is Eric's: an inbox file the
+extension appends to, moved into the store by the app, so the extension never opens
+SwiftData.
 The first suspects are opening the whole SwiftData store, and decoding an image
 attachment.
 
