@@ -95,26 +95,45 @@ final class NotificationRouter: NSObject {
 
 extension NotificationRouter: UNUserNotificationCenterDelegate {
 
+    /// The completion-handler form, not `async`, and the handler is called on
+    /// the main actor (#25). With the `async` form, the compiler's Objective-C
+    /// thunk called the system's handler from the cooperative pool. UIKit
+    /// updates the app's snapshot inside it, asserts it's on the main thread,
+    /// and aborts. A tap that cold-launched the app crashed it every time, so
+    /// tapping a notification only dismissed it.
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse
-    ) async {
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping @Sendable () -> Void
+    ) {
         let content = response.notification.request.content
-        guard let event = Self.event(actionIdentifier: response.actionIdentifier, userInfo: content.userInfo) else { return }
-        await deliver(event)
+        let event = Self.event(actionIdentifier: response.actionIdentifier, userInfo: content.userInfo)
+        Task { @MainActor in
+            if let event { await deliver(event) }
+            completionHandler()
+        }
     }
 
     /// With the app in front, a push is still shown, as a banner and in
     /// Notification Centre: the reader may be in another topic, and the live
     /// stream only updates the list. The health check's own push is the one
     /// exception.
+    ///
+    /// The completion-handler form, called on the main actor, for the same
+    /// reason as `didReceive` (#25).
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        willPresent notification: UNNotification
-    ) async -> UNNotificationPresentationOptions {
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping @Sendable (UNNotificationPresentationOptions) -> Void
+    ) {
         let hash = PushPayload(userInfo: notification.request.content.userInfo)?.hash
-        if let hash, await isCheck(hash) { return [] }
-        return [.banner, .list, .sound, .badge]
+        Task { @MainActor in
+            if let hash, isCheck(hash) {
+                completionHandler([])
+            } else {
+                completionHandler([.banner, .list, .sound, .badge])
+            }
+        }
     }
 
     private func isCheck(_ hash: String) -> Bool {

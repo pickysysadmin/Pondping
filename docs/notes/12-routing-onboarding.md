@@ -23,6 +23,16 @@ Written 2026-11-29. Builds on #8's deep link (`07-last-read.md`) and #12's push
   cold-start acceptance test. The router's parsing of a real response is unit-tested
   (`NotificationActionsTests.routerEvents`). A real tap on a real push has to be checked
   by hand on a device.
+- **The delegate methods use the completion-handler form, and call the handler on the
+  main actor (#25).** The `nonisolated async` forms crashed every tap that cold-launched
+  the app on iOS. The compiler's Objective-C thunk calls the system's handler from the
+  cooperative pool, UIKit updates the app snapshot inside it
+  (`_updateSnapshotAndStateRestorationWithAction`), and its main-thread assertion aborts
+  the app. To the reader, a tap just dismissed the notification. The UI-test deep link
+  doesn't go through the delegate, so no test caught it. The repro was a scratch
+  XCUITest: launch, go home, `app.terminate()`, `xcrun simctl push booted …` in a loop
+  from the shell, then tap the Springboard banner (`NotificationShortLookView`). Don't
+  go back to the `async` forms of `UNUserNotificationCenterDelegate`.
 - **A push that kept the generic "New message"** (the extension's fetch failed) has no
   Pondping ids, only the relay's hash. A tap on it opens the topic the hash names
   (`OpenMessageRequest` with no message) and runs a catch-up.
