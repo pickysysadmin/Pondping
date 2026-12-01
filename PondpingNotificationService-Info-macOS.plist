@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The extension's Info.plist on macOS, chosen by INFOPLIST_FILE[sdk=macosx*] (#27).
+  iOS keeps PondpingNotificationService-Info.plist, which is this file without
+  Subsystems: keep the two in step.
+
+  Why the Mac needs Subsystems: macOS's definition of the extension point
+  (UserNotifications.framework's Info.plist, NSExtensionSDK) declares an
+  "apple-extension-service" sub-service but no subsystem. PlugInKit then tries
+  UIKit_PKSubsystem, which refuses setup on the Mac ("external subsystem
+  UIKit_PKSubsystem refused setup"), so nothing in the process answers
+  usernoted's connection to <bundle id>.apple-extension-service. The process
+  idles in its run loop, never instantiates NotificationService, and usernoted
+  kills it after 2 seconds "due to sluggish startup". Every push on the Mac
+  showed the relay's generic text. NSExtensionService_Subsystem (Foundation)
+  is the subsystem that serves an NSExtension context, as Apple's own
+  Foundation-only extension points declare.
+-->
+<plist version="1.0">
+<dict>
+	<key>NSExtension</key>
+	<dict>
+		<key>NSExtensionPointIdentifier</key>
+		<string>com.apple.usernotifications.service</string>
+		<key>NSExtensionPrincipalClass</key>
+		<string>$(PRODUCT_MODULE_NAME).NotificationService</string>
+		<key>Subsystems</key>
+		<array>
+			<string>NSExtensionService_Subsystem</string>
+		</array>
+	</dict>
+</dict>
+</plist>

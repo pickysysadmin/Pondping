@@ -226,6 +226,7 @@
         "ENABLE_OUTGOING_NETWORK_CONNECTIONS": "YES",
         "GENERATE_INFOPLIST_FILE": "YES",
         "INFOPLIST_FILE": "PondpingNotificationService-Info.plist",
+        "INFOPLIST_FILE[sdk=macosx*]": "PondpingNotificationService-Info-macOS.plist",
         "INFOPLIST_KEY_CFBundleDisplayName": "Pondping Notifications",
         "INFOPLIST_KEY_NSHumanReadableCopyright": "© 2026 Eric Schewe",
         "IPHONEOS_DEPLOYMENT_TARGET": "27.0",

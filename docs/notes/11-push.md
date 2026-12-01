@@ -35,7 +35,9 @@ NSE: store the message, rewrite the notification, set the badge
   format's shape for something new.
 - `PondpingNotificationService.entitlements` has the same App Group and Keychain group as
   the app. `PondpingNotificationService-Info.plist` carries only `NSExtension`; the rest
-  is generated. Both sit at the repo root, like the app's, because anything inside a
+  is generated. The Mac builds from `PondpingNotificationService-Info-macOS.plist`, which
+  adds `Subsystems`. Without it, usernoted kills the extension before it runs
+  (#27, `18-mac-extension-startup.md`). Both sit at the repo root, like the app's, because anything inside a
   synchronized folder is copied into the bundle.
 - The extension has its own `PrivacyInfo.xcprivacy` (UserDefaults, reason `1C8F.1`, for
   the App Group suite). The app's manifest gained `1C8F.1` next to `CA92.1`.
