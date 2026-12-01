@@ -38,9 +38,11 @@ nonisolated final class NotificationService: UNNotificationServiceExtension {
         withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void
     ) {
         let delivery = Delivery(original: request.content, handler: contentHandler)
+        delivery.probe.mark("launch")
         current.withLock { $0 = delivery }
         guard let payload = PushPayload(userInfo: request.content.userInfo) else {
             Self.log.notice("Not a relay payload; leaving it as sent")
+            delivery.setOutcome("notARelayPayload")
             return delivery.finish()
         }
         delivery.start {
@@ -55,11 +57,14 @@ nonisolated final class NotificationService: UNNotificationServiceExtension {
     }
 
     private static func rewrite(_ payload: PushPayload, into delivery: Delivery) async {
+        let probe = delivery.probe
         guard let container = try? PondpingSchema.container(.appGroup) else {
             log.error("Couldn't open the shared store")
+            delivery.setOutcome("storeUnopened")
             return
         }
         let store = SwiftDataStore(modelContainer: container)
+        probe.mark("store")
         let credentials = KeychainCredentialStore()
         let session = makeSession()
 
@@ -73,7 +78,8 @@ nonisolated final class NotificationService: UNNotificationServiceExtension {
                     .message(id: id, topic: topic)
             },
             pushCheckHash: preferences?.pendingPushCheckHash,
-            criticalAlerts: await criticalAlertGate(preferences)
+            criticalAlerts: await criticalAlertGate(preferences),
+            checkpoint: { probe.mark($0) }
         )
         let outcome = await handler.handle(payload)
         let rewritten: PushNotificationContent
@@ -84,11 +90,13 @@ nonisolated final class NotificationService: UNNotificationServiceExtension {
             (rewritten, message, server) = (content, stored, from)
         case .generic(let reason):
             log.notice("Leaving the generic text: \(String(describing: reason), privacy: .public)")
+            delivery.setOutcome("generic.\(reason)")
             return
         case .pushCheck(let hash):
             // The app, if it's in front, hears this through the store-change
             // signal and reads the arrival back (#13).
             preferences?.recordPushCheckArrival(hash)
+            delivery.setOutcome("pushCheck")
             delivery.update(PushCheckNotice.apply)
             StoreChangeSignal.post()
             return
@@ -97,6 +105,8 @@ nonisolated final class NotificationService: UNNotificationServiceExtension {
         // when the notification is drawn (#13).
         await NotificationActions.register(rewritten.category)
         delivery.update { rewritten.apply(to: $0) }
+        delivery.setOutcome("rewritten")
+        probe.mark("content")
         // The app's panes reload, if it's running, to show what was stored.
         StoreChangeSignal.post()
 
@@ -112,7 +122,9 @@ nonisolated final class NotificationService: UNNotificationServiceExtension {
               let copy = PushAttachmentLoader.notificationCopy(of: file),
               let attachment = try? UNNotificationAttachment(identifier: "image", url: copy)
         else { return }
+        probe.mark("attachment")
         delivery.update { $0.attachments = [attachment] }
+        delivery.setOutcome("rewritten.image")
         StoreChangeSignal.post()
     }
 
@@ -158,6 +170,8 @@ nonisolated private final class Delivery: @unchecked Sendable {
     private var best: UNNotificationContent
     private var handler: ((UNNotificationContent) -> Void)?
     private var work: Task<Void, Never>?
+    private var outcome = "started"
+    let probe = MemoryProbe()
 
     init(original: UNNotificationContent, handler: @escaping (UNNotificationContent) -> Void) {
         self.best = original
@@ -177,52 +191,28 @@ nonisolated private final class Delivery: @unchecked Sendable {
         }
     }
 
+    func setOutcome(_ outcome: String) {
+        lock.withLock { self.outcome = outcome }
+    }
+
     func finish() {
-        let (handler, content) = lock.withLock {
+        let (handler, content, outcome) = lock.withLock {
             defer { self.handler = nil }
-            return (self.handler, best)
+            return (self.handler, best, self.outcome)
         }
-        if handler != nil { MemoryFootprint.record() }
-        handler?(content)
+        guard let handler else { return }
+        // Before the handler: the system may end the process as soon as it
+        // has the content.
+        if let report = probe.finish(outcome: outcome),
+           let defaults = UserDefaults(suiteName: PondpingSchema.appGroupIdentifier) {
+            report.save(to: UserDefaultsSettingsStore(defaults: defaults))
+        }
+        handler(content)
     }
 
     func expire() {
+        setOutcome("expired")
         lock.withLock { work }?.cancel()
         finish()
-    }
-}
-
-/// The extension's memory, logged once per notification (#17).
-///
-/// iOS ends an extension that goes past about 24 MB, and it does so silently:
-/// the reader just gets the relay's generic text. This is the number that
-/// limit is measured against (`phys_footprint`, what jetsam counts), with the
-/// process's peak, so a release can be checked on a device from Console
-/// (subsystem `ca.pickysysadmin.Pondping.NotificationService`, category
-/// `memory`) without attaching Instruments. Only the numbers are logged.
-nonisolated enum MemoryFootprint {
-
-    private static let logger = Logger(subsystem: "ca.pickysysadmin.Pondping.NotificationService", category: "memory")
-
-    static func record() {
-        guard let (current, peak) = read() else { return }
-        logger.notice("Footprint \(megabytes(current), privacy: .public) MB, peak \(megabytes(peak), privacy: .public) MB")
-    }
-
-    /// The footprint now and at its peak, in bytes.
-    static func read() -> (current: UInt64, peak: UInt64)? {
-        var info = task_vm_info_data_t()
-        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
-        let result = withUnsafeMutablePointer(to: &info) {
-            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
-            }
-        }
-        guard result == KERN_SUCCESS else { return nil }
-        return (info.phys_footprint, UInt64(max(info.ledger_phys_footprint_peak, 0)))
-    }
-
-    private static func megabytes(_ bytes: UInt64) -> String {
-        String(format: "%.1f", Double(bytes) / 1_048_576)
     }
 }

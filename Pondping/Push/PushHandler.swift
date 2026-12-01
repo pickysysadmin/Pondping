@@ -56,6 +56,9 @@ nonisolated struct PushHandler: Sendable {
     /// the extension says otherwise, so a test or a new caller can't make one
     /// by accident.
     var criticalAlerts: CriticalAlerts.Gate = .off
+    /// Called after each step with its name, so the extension can measure
+    /// its memory step by step (#24).
+    var checkpoint: @Sendable (String) -> Void = { _ in }
 
     func handle(userInfo: [AnyHashable: Any]) async -> Outcome {
         guard let payload = PushPayload(userInfo: userInfo) else { return .generic(.notARelayPayload) }
@@ -68,11 +71,13 @@ nonisolated struct PushHandler: Sendable {
               let stored = try? await subscriptions.subscriptions(),
               let target = RelayTargets(servers: servers, subscriptions: stored).target(for: payload.hash)
         else { return .generic(.noMatchingSubscription) }
+        checkpoint("lookup")
 
         guard let address = try? NtfyServerURL(target.server.baseURL) else { return .generic(.serverUnreadable) }
         // Read while the phone is locked: the items are saved
         // `AfterFirstUnlockThisDeviceOnly` (#3).
         let login = target.server.authKind == .none ? nil : (try? credentials.load(for: address)) ?? nil
+        checkpoint("keychain")
 
         let fetched: NtfyMessage?
         do {
@@ -82,6 +87,7 @@ nonisolated struct PushHandler: Sendable {
         }
         // Gone already: a short `cache-duration`, or deleted in the meantime.
         guard let fetched, fetched.event == .message else { return .generic(.messageGone) }
+        checkpoint("fetch")
 
         let id = MessageID(subscriptionID: target.subscription.id, ntfyID: fetched.id)
         let snapshot: MessageSnapshot
@@ -94,9 +100,11 @@ nonisolated struct PushHandler: Sendable {
         } catch {
             return .generic(.storeFailed)
         }
+        checkpoint("upsert")
 
         let muted = Set(stored.filter(\.isMuted).map(\.id))
         let badge = (try? await messages.unreadCounts())?.badgeCount(mutedSubscriptionIDs: muted)
+        checkpoint("badge")
         // From the fetched message, not the stored row: `apple` isn't stored.
         // The generic outcomes above never get here, so a push whose message
         // couldn't be read is never critical.

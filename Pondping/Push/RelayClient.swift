@@ -31,16 +31,51 @@ nonisolated struct RelayRegistration: Sendable, Equatable, Encodable {
         case sandbox
         case production
 
-        /// A debug build is signed with the development `aps-environment`
-        /// and gets sandbox tokens. TestFlight and App Store builds are
-        /// release builds with production tokens. Sending a token to the
-        /// wrong host fails with `BadDeviceToken`, and the relay deletes it.
-        static var current: Environment {
+        /// Sending a token to the wrong host fails with `BadDeviceToken`, and
+        /// the relay deletes it. The token's environment follows how the app
+        /// was *signed*, not how it was compiled: a Release build run from
+        /// Xcode is development-signed and gets sandbox tokens (#24 measures
+        /// the extension in exactly that build). So the embedded provisioning
+        /// profile decides. App Store and TestFlight builds carry none, and
+        /// fall back to production; so does anything the profile can't settle.
+        static let current: Environment = profileEnvironment(Bundle.main) ?? {
             #if DEBUG
             .sandbox
             #else
             .production
             #endif
+        }()
+
+        /// The `aps-environment` in the bundle's embedded profile, if it has
+        /// one. The profile is a signed CMS envelope around a plain XML plist,
+        /// so the plist is cut out of it rather than verifying the signature:
+        /// this only picks an APNs host, and a wrong pick fails closed.
+        static func profileEnvironment(_ bundle: Bundle) -> Environment? {
+            #if os(macOS)
+            let url = bundle.bundleURL.appending(path: "Contents/embedded.provisionprofile")
+            let key = "com.apple.developer.aps-environment"
+            #else
+            let url = bundle.bundleURL.appending(path: "embedded.mobileprovision")
+            let key = "aps-environment"
+            #endif
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            return environment(inProfile: data, key: key)
+        }
+
+        static func environment(inProfile data: Data, key: String) -> Environment? {
+            guard let start = data.range(of: Data("<?xml".utf8)),
+                  let end = data.range(of: Data("</plist>".utf8), in: start.lowerBound..<data.endIndex),
+                  let plist = try? PropertyListSerialization.propertyList(
+                      from: data[start.lowerBound..<end.upperBound], format: nil
+                  ) as? [String: Any],
+                  let entitlements = plist["Entitlements"] as? [String: Any],
+                  let value = entitlements[key] as? String
+            else { return nil }
+            switch value {
+            case "development": return .sandbox
+            case "production": return .production
+            default: return nil
+            }
         }
     }
 

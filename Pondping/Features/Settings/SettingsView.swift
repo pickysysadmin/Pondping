@@ -36,6 +36,8 @@ struct SettingsView: View {
     @State private var relayURLDraft = ""
     /// The server whose Instant Push sheet is open (#13).
     @State private var pushSetupServer: ServerSnapshot?
+    /// The extension's last push, measured (#24).
+    @State private var extensionMemory: ExtensionMemoryReport?
 
     var body: some View {
         @Bindable var settings = environment.settings
@@ -457,6 +459,8 @@ struct SettingsView: View {
             files: environment.attachments.files
         )
         attachmentBytes = environment.attachments.files?.totalSize() ?? 0
+        extensionMemory = UserDefaults(suiteName: PondpingSchema.appGroupIdentifier)
+            .flatMap { ExtensionMemoryReport.load(from: UserDefaultsSettingsStore(defaults: $0)) }
     }
 
     // MARK: - About
@@ -473,6 +477,17 @@ struct SettingsView: View {
                     .monospacedDigit()
                     .foregroundStyle(Palette.secondaryText)
                     .accessibilityIdentifier("settings.about.build")
+            }
+            // So a release build's extension can be checked without a
+            // debugger (#24). Only sizes; shown once a push has come in.
+            if let extensionMemory {
+                LabeledContent("Last Push Memory") {
+                    Text("\(ExtensionMemoryReport.megabytes(extensionMemory.peak)) peak")
+                        .monospacedDigit()
+                        .foregroundStyle(Palette.secondaryText)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("settings.about.extensionMemory")
             }
             Button("Acknowledgements") { isShowingAcknowledgements = true }
                 .accessibilityIdentifier("settings.about.acknowledgements")

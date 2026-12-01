@@ -53,9 +53,11 @@ NSE: store the message, rewrite the notification, set the badge
   `aps-environment`, and the Mac app carries `com.apple.developer.aps-environment`.
   Check both with `codesign` after any entitlements change. The extension needs neither:
   APNs registration is the app's.
-- `RelayRegistration.Environment.current` is `sandbox` under `DEBUG` and `production`
-  otherwise. Debug builds have sandbox tokens; TestFlight and App Store builds are release
-  builds with production tokens. A mismatch makes APNs answer `BadDeviceToken`, and the
+- `RelayRegistration.Environment.current` comes from the `aps-environment` in the
+  embedded provisioning profile (#24), so a Release build run from Xcode, which has
+  sandbox tokens, registers as `sandbox`. TestFlight and App Store builds have no profile
+  and register as `production`. With no readable profile, it's `sandbox` under `DEBUG`
+  and `production` otherwise. A mismatch makes APNs answer `BadDeviceToken`, and the
   relay deletes the token.
 - The new bundle ID `ca.pickysysadmin.Pondping.NotificationService` and the two
   capabilities need provisioning: a device or Mac build has to run once from Xcode, or with
@@ -129,6 +131,9 @@ NSE: store the message, rewrite the notification, set the badge
   `ca.pickysysadmin.Pondping.storeDidChange` (`StoreChangeSignal`). The running app
   reloads both panes, the badge and the download queue. Darwin notifications aren't
   queued for a suspended app, so the app also reloads when it becomes active.
+- **Memory (#24):** 4–6 MB without a debugger, flat with the store's size. Each push
+  saves a per-step report to the App Group (`MemoryProbe`), and Settings → About shows
+  its peak. Keep the extension to lookups by key and counts. See `17-extension-memory.md`.
 - **Known race:** the app's launch-time orphan sweep (#10) could delete an image the
   extension has installed but not yet recorded. The window is a few milliseconds, and the
   next sweep downloads it again.

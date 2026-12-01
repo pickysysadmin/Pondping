@@ -268,10 +268,12 @@ attachment.
 **The log line didn't help.** In a log archive from the iPhone (`sudo log collect
 --device-name … --last 10m`, over USB), the extension's run is complete, from the
 keychain read to "Received replacement content", but none of Pondping's own `Logger`
-lines appear. A test program with the same subsystem and category does log, the same
-`task_info` read works outside the extension, and the code is in the build's
-`.debug.dylib`. Why the line is missing is still open. The first thing to check is
-whether a breakpoint on `MemoryFootprint.record()` hits.
+lines appear.
+
+**Resolved in #24 (`17-extension-memory.md`).** The extension now saves a per-step report
+to the App Group, which Settings → About shows and `devicectl` can copy off the phone.
+Without a debugger, a Release build peaks at 4–6 MB, whatever the store's size. The
+numbers above were the debugger's overhead, and the inbox wasn't needed.
 
 ## Open questions for later issues
 
