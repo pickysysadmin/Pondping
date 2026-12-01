@@ -105,7 +105,8 @@ Written 2026-11-29. Builds on #8's deep link (`07-last-read.md`) and #12's push
   still shows briefly. The next reconcile removes it, because `upsert` keeps read state.
 - No tests cover it end to end: push is off in unit and UI test hosts, so nothing calls
   `updateBadge` there. `DeliveredNotificationsTests` covers the rule and the store
-  lookup. Check it by hand on a device.
+  lookup. Checked by hand on an iPhone (2026-12-01): reading in the app cleared the
+  lock-screen notification.
 
 ## Background refresh (`BackgroundRefresh`)
 
