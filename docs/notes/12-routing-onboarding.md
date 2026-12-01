@@ -116,7 +116,8 @@ Written 2026-11-29. Builds on #8's deep link (`07-last-read.md`) and #12's push
 - No tests cover it end to end: push is off in unit and UI test hosts, so nothing calls
   `updateBadge` there. `DeliveredNotificationsTests` covers the rule and the store
   lookup. Checked by hand on an iPhone (2026-12-01): reading in the app cleared the
-  lock-screen notification. The Mac still needs checking with the relay-only fallback.
+  lock-screen notification. Checked on the Mac the same day, with the relay-only
+  fallback: reading in the app cleared it from Notification Centre.
 - **To debug it on the Mac:** in `/usr/bin/log show --predicate 'process == "Pondping"'`
   (zsh's own `log` builtin shadows the tool), each check shows as `Getting delivered
   notifications` / `Got N delivered notifications`, and a removal as a following
