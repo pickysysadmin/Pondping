@@ -261,7 +261,7 @@ first suspect.
 - **A topic shows its newest 500 messages.** `MessageListModel.fetchLimit` bounds every
   load, which is why a 10,000-message topic scrolls and reloads cheaply. Older messages
   are reachable only by search. Paging further back on reaching the end would be a
-  feature, not a fix, and isn't in #17's scope.
+  feature, not a fix, and isn't in #17's scope. It's #23.
 - **`LinkTests.testLinkToNewServerAddsItFirst` now scrolls to its row.** The 44-point
   server header buttons made each header taller, and on an iPhone the third server's
   section starts below the fold, where a lazy list hasn't made the row yet.
