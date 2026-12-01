@@ -7,6 +7,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
+import UserNotifications
 
 /// A deterministic store for XCUITest, seeded at launch behind a second launch
 /// argument (#4). Adapted from Pondscroll's `UITestFixture`.
@@ -52,6 +53,19 @@ enum UITestFixture {
     /// Followed by a fixture ntfy id (`fx5m3`). After seeding, the app opens
     /// that message as a notification tap would (`AppEnvironment.open`, #8).
     static let deepLinkArgument = "-PondpingUITestDeepLink"
+
+    /// Followed by a fixture ntfy id. After seeding, the app posts a real
+    /// local notification for that message, a few seconds out, for the test
+    /// to tap on Springboard (#25). `deepLinkArgument` goes straight to the
+    /// handler, so it never covered the delegate or the system's tap.
+    static let notifyArgument = "-PondpingUITestNotify"
+
+    static var isNotifyRequested: Bool {
+        ProcessInfo.processInfo.arguments.contains(notifyArgument)
+    }
+
+    /// Long enough for the test to answer the permission alert and go home.
+    static let notifyDelay: TimeInterval = 10
 
     // MARK: - Shape
 
@@ -239,10 +253,30 @@ enum UITestFixture {
         return data as Data
     }
 
+    /// Posts the notification `notifyArgument` asks for, built the way the
+    /// extension builds a real one, so the tap carries the same `userInfo`.
+    static func postRequestedNotification(in store: SwiftDataStore) async {
+        guard let id = await target(of: notifyArgument, in: store),
+              let message = try? await store.message(id: id),
+              let subscription = try? await store.subscriptions().first(where: { $0.id == id.subscriptionID })
+        else { return }
+        let center = UNUserNotificationCenter.current()
+        guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
+        let content = UNMutableNotificationContent()
+        PushNotificationContent(message: message, subscription: subscription, badge: nil).apply(to: content)
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: notifyDelay, repeats: false)
+        try? await center.add(UNNotificationRequest(identifier: "uitest.notify", content: content, trigger: trigger))
+    }
+
     /// The message `deepLinkArgument` names, if it's in the store.
     static func deepLinkTarget(in store: SwiftDataStore) async -> MessageID? {
+        await target(of: deepLinkArgument, in: store)
+    }
+
+    /// The fixture message named after `argument`, if it's in the store.
+    private static func target(of argument: String, in store: SwiftDataStore) async -> MessageID? {
         let arguments = ProcessInfo.processInfo.arguments
-        guard let flag = arguments.firstIndex(of: deepLinkArgument), flag + 1 < arguments.count else { return nil }
+        guard let flag = arguments.firstIndex(of: argument), flag + 1 < arguments.count else { return nil }
         let ntfyID = arguments[flag + 1]
         // `fx<topic>m<index>`.
         guard ntfyID.hasPrefix("fx"), let m = ntfyID.firstIndex(of: "m"),

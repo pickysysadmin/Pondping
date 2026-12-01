@@ -3,6 +3,7 @@
 //  Pondping
 //
 
+import os
 import SwiftUI
 
 /// The adaptive shell (#5): Pane 1 (subscriptions) in the sidebar and Pane 2
@@ -104,6 +105,7 @@ struct RootView: View {
             }
             // Otherwise the detail would go on showing a message from the
             // old scope.
+            if !path.isEmpty { RoutingLog.logger.notice("root: scope change pops \(path.count)") }
             path.removeAll()
             environment.readingSession.setScope(selection)
         }
@@ -180,8 +182,10 @@ struct RootView: View {
             // against what's in the store. A notification tap that launched
             // the app wins over the restore (#13).
             if let request = environment.openRequest {
+                RoutingLog.logger.notice("root: launch found open \(request.token)")
                 handleOpen(request)
             } else {
+                RoutingLog.logger.notice("root: launch restores the session")
                 await restoreSession()
             }
             if environment.shouldShowWelcome, sheet == nil {
@@ -259,14 +263,22 @@ struct RootView: View {
     /// Without a message (#13), it's a plain selection change, which pops
     /// whatever message was open.
     private func handleOpen(_ request: OpenMessageRequest) {
-        guard request.token != handledOpenToken else { return }
+        guard request.token != handledOpenToken else {
+            RoutingLog.logger.notice("root: open \(request.token) already handled")
+            return
+        }
         let scope = MessageScope.subscription(request.subscriptionID)
-        guard environment.sidebar.contains(scope) else { return }
+        guard environment.sidebar.contains(scope) else {
+            RoutingLog.logger.notice("root: open \(request.token) waits, topic not in sidebar (loaded \(environment.sidebar.hasLoaded))")
+            return
+        }
         handledOpenToken = request.token
         guard let id = request.messageID else {
+            RoutingLog.logger.notice("root: open \(request.token) has no message, topic only")
             if selection == scope { path.removeAll() } else { selection = scope }
             return
         }
+        RoutingLog.logger.notice("root: open \(request.token) on a message, same topic \(selection == scope), path \(path.count)")
         environment.messageList.land(on: id)
         if selection != scope {
             restoringScope = scope
@@ -316,6 +328,7 @@ struct RootView: View {
         restoringScope = scope
         selection = scope
         guard let id = session.openMessageID else { return }
+        RoutingLog.logger.notice("root: restore wants a message open")
         guard (try? await environment.store.message(id: id)) != nil else {
             environment.readingSession.setOpenMessageID(nil)
             return

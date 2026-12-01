@@ -3,6 +3,7 @@
 //  Pondping
 //
 
+import os
 import SwiftUI
 #if canImport(UIKit)
 import UIKit
@@ -265,6 +266,7 @@ struct MessageDetailView: View {
             // load of a stale restore, which `RootView` already guards.
             message = nil
             hasLoaded = true
+            RoutingLog.logger.notice("detail: message not in the store, closing")
             if path.last == messageID { path.removeLast() }
             return
         }

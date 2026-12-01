@@ -33,6 +33,28 @@ Written 2026-11-29. Builds on #8's deep link (`07-last-read.md`) and #12's push
   XCUITest: launch, go home, `app.terminate()`, `xcrun simctl push booted …` in a loop
   from the shell, then tap the Springboard banner (`NotificationShortLookView`). Don't
   go back to the `async` forms of `UNUserNotificationCenterDelegate`.
+- **The pending message waits until the list is on screen (#25).** After the crash fix, a
+  cold-launch tap on an iPhone opened the topic but not the message. The launch task set
+  `pendingMessageID` while the collapsed split view still showed the sidebar.
+  `MessageListView` was built, so its `onChange` pushed `path = [id]`, but its stack
+  wasn't on screen and the push was dropped silently, with no pop and no error.
+  `restorePendingMessage` now returns early until `onAppear` has set `isOnScreen`, and
+  `onAppear` pushes it. The simulator never reproduced this, even with the fixture
+  seeded into the App Group store so the system's cold relaunch had data. It launches
+  fast enough that the column is up first. Only the device log showed it.
+- **`NotificationTapTests` taps a real notification** on Springboard, with the app in the
+  background and in front. `-PondpingUITestNotify <ntfyID>` makes the seeded app post a
+  local notification for that message, built with `PushNotificationContent` like a
+  pushed one, 10 seconds out, and lets the router listen in a UI-test launch. A cold
+  launch can't be tested this way: the system relaunches the app without the test's
+  arguments, so the in-memory fixture is gone. Check that case by hand on a device.
+- **`RoutingLog`** (subsystem `ca.pickysysadmin.Pondping`, category `routing`) logs each
+  step of a tap, from the router to the pushed detail, at `.notice`, with no content.
+  To read it after reproducing on the iPhone, run `sudo /usr/bin/log collect
+  --device-udid <udid> --last 15m --output <dir>/dev.logarchive`, then `/usr/bin/log
+  show <archive> --predicate 'subsystem BEGINSWITH "ca.pickysysadmin.Pondping"'`. It
+  needs root, so Eric runs the collect. In zsh, `log` is a builtin, so use the full
+  path.
 - **A push that kept the generic "New message"** (the extension's fetch failed) has no
   Pondping ids, only the relay's hash. A tap on it opens the topic the hash names
   (`OpenMessageRequest` with no message) and runs a catch-up.

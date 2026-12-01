@@ -365,7 +365,9 @@ final class AppEnvironment {
         let router = NotificationRouter.shared
         let pushCheck = self.pushCheck
         router.isPushCheck = { pushCheck.didReceivePush(hash: $0) }
-        if pushEnabled {
+        // And for the UI test that taps a real notification (#25), which has
+        // no APNs but needs the tap handled.
+        if pushEnabled || (uiTesting && UITestFixture.isNotifyRequested) {
             router.listen { [weak self] event in await self?.handle(event) }
         }
     }
@@ -667,6 +669,7 @@ final class AppEnvironment {
         if let target = await UITestFixture.deepLinkTarget(in: store) {
             await handle(.open(target))
         }
+        await UITestFixture.postRequestedNotification(in: store)
         // The seed writes the store directly, not through sync, so nothing
         // else reloads the panes after it. A sync that started alongside it
         // can have drawn them half-seeded (#7).

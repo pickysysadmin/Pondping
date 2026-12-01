@@ -4,7 +4,17 @@
 //
 
 import Foundation
+import os
 import UserNotifications
+
+/// Where a notification tap goes, step by step, from the delegate to the
+/// pushed detail (#25). A cold-launch tap on a device landed on the topic and
+/// not the message, and no simulator run reproduced it. Events and outcomes
+/// only, never message content, and it stays on the device. Read it with
+/// Console, filtered to the subsystem.
+nonisolated enum RoutingLog {
+    static let logger = Logger(subsystem: "ca.pickysysadmin.Pondping", category: "routing")
+}
 
 /// The notification centre's delegate (#13): what a tap, a button, or a push
 /// arriving with the app in front does.
@@ -27,6 +37,16 @@ final class NotificationRouter: NSObject {
         case markRead(MessageID)
         /// One of the message's view actions, by its position among them.
         case view(MessageID, index: Int)
+
+        /// The case's name, for `RoutingLog`.
+        var kind: String {
+            switch self {
+            case .open: "open"
+            case .openHash: "openHash"
+            case .markRead: "markRead"
+            case .view: "view"
+            }
+        }
     }
 
     static let shared = NotificationRouter()
@@ -50,9 +70,11 @@ final class NotificationRouter: NSObject {
 
     func deliver(_ event: Event) async {
         guard let handler else {
+            RoutingLog.logger.notice("router: \(event.kind, privacy: .public) kept until a handler attaches")
             pending.append(event)
             return
         }
+        RoutingLog.logger.notice("router: \(event.kind, privacy: .public) delivered")
         await handler(event)
     }
 
@@ -108,6 +130,9 @@ extension NotificationRouter: UNUserNotificationCenterDelegate {
     ) {
         let content = response.notification.request.content
         let event = Self.event(actionIdentifier: response.actionIdentifier, userInfo: content.userInfo)
+        if case nil = event {
+            RoutingLog.logger.notice("router: response with nothing to do")
+        }
         Task { @MainActor in
             if let event { await deliver(event) }
             completionHandler()

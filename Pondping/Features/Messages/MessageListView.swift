@@ -3,6 +3,7 @@
 //  Pondping
 //
 
+import os
 import SwiftUI
 
 /// Pane 2, the message list (#7). Adapted from Pondscroll's `ArticleListView`.
@@ -45,6 +46,12 @@ struct MessageListView: View {
     /// published while the view isn't built (a sync reload while an iPhone
     /// shows Pane 1), so it's performed when the view gets to it, once.
     @State private var performedScrollToken: Int?
+    /// Whether the list is on screen, so `pendingMessageID` waits until it
+    /// is (#25). A cold-launch tap on an iPhone set the pending message while
+    /// the collapsed split view still showed the sidebar. The list was built,
+    /// but its stack wasn't on screen, and the pushed message was dropped
+    /// silently, leaving the reader on the topic.
+    @State private var isOnScreen = false
     #if os(macOS)
     /// Which rows are on screen, from their frames (#16). Not observed: it
     /// changes on every scroll tick and only reports to the model.
@@ -148,6 +155,11 @@ struct MessageListView: View {
             .onChange(of: pendingMessageID) { _, _ in
                 restorePendingMessage()
             }
+            .onAppear {
+                isOnScreen = true
+                restorePendingMessage()
+            }
+            .onDisappear { isOnScreen = false }
             .onChange(of: path) { oldPath, newPath in
                 if let opened = newPath.last {
                     model.commitSeen()
@@ -619,7 +631,12 @@ struct MessageListView: View {
     /// Pushes the message a launch restore or deep link left waiting, once.
     private func restorePendingMessage() {
         guard let pending = pendingMessageID else { return }
+        guard isOnScreen else {
+            RoutingLog.logger.notice("list: pending message waits until the list is on screen")
+            return
+        }
         pendingMessageID = nil
+        RoutingLog.logger.notice("list: pending message pushed, already open \(path == [pending])")
         if path == [pending] {
             // Already open, so `path` won't change and nothing reloads: load
             // here, so the deep link's landing happens (#8).
