@@ -242,14 +242,28 @@ log stream --predicate 'subsystem == "ca.pickysysadmin.Pondping.NotificationServ
 
 On the Mac, or in Console with the device selected.
 
-**Not yet measured on a device.** On 2026-11-30 a message published to Eric's
-`PondpingTests` topic woke the Mac's extension, the DerivedData build with this
-logging, at 16:18:01. It exited without logging anything of Pondping's, not even
-"Not a relay payload", so `didReceive` never ran its code or its log didn't reach the
-store. That's worth a look in its own right. The number is still to be read on an
-iPhone, where the 24 MB limit applies: install a build, publish to a subscribed topic,
-and read the line above. If it's over about 18 MB, the store's `ModelContainer` is the
-first suspect.
+**Measured on 2026-11-30, on Eric's iPhone, with Xcode attached** (Attach to Process,
+Wait for launch), for one message on a subscribed topic:
+
+| Build | Memory gauge |
+|---|---|
+| Debug | 32.7 MB |
+| Release | 29.2 MB low, **49 MB peak** |
+
+Both are over the roughly 24 MB usually quoted for a Notification Service Extension.
+Apple doesn't publish the limit, and the debugger adds overhead of its own, so these are
+upper bounds rather than the number jetsam sees. They're still far enough over that the
+extension's memory has to be measured without a debugger and trimmed before release.
+The first suspects are opening the whole SwiftData store, and decoding an image
+attachment.
+
+**The log line didn't help.** In a log archive from the iPhone (`sudo log collect
+--device-name … --last 10m`, over USB), the extension's run is complete, from the
+keychain read to "Received replacement content", but none of Pondping's own `Logger`
+lines appear. A test program with the same subsystem and category does log, the same
+`task_info` read works outside the extension, and the code is in the build's
+`.debug.dylib`. Why the line is missing is still open. The first thing to check is
+whether a breakpoint on `MemoryFootprint.record()` hits.
 
 ## Open questions for later issues
 
