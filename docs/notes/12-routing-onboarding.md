@@ -96,17 +96,31 @@ Written 2026-11-29. Builds on #8's deep link (`07-last-read.md`) and #12's push
   every extension write and when the app comes back to the front. It reconciles: any
   delivered notification whose message isn't stored and unread is removed. That covers
   opening a message, Mark as Read, mark all read, a deleted topic and a retention prune.
-  Notifications without a message id are left alone: the push check's notice, and the
-  extension's generic fallback. One store call (`unreadMessageIDs(among:)`) answers for
-  the whole delivered set.
-- Request identifiers come from APNs, so notifications are matched on `userInfo`
-  (`NotificationRouter.messageID(in:)`), not by identifier.
+  One store call (`readStates(of:)`) answers for the whole delivered set.
+- Request identifiers come from APNs, so notifications are matched on `userInfo`, not by
+  identifier. There are two kinds, with different rules:
+  - **Rewritten** (the extension's `pondping_*` ids, `NotificationRouter.messageID(in:)`):
+    removed when the message is read **or missing**. The extension stores the message
+    before it shows the notification, so missing means deleted, pruned or replaced.
+  - **Relay-only** (the extension didn't finish, so the relay's generic push is shown):
+    the payload's `hash` goes through `RelayTargets` to a subscription, and `poll_id`
+    is the ntfy message id. Removed only when the message is stored **and read**,
+    because the app may not have fetched it yet.
+  - Neither, such as the push check's notice or a removed topic's push: left alone.
+- **The relay-only case is the usual one on the Mac.** The first version handled only
+  rewritten notifications and didn't work there. The log showed the system killing the
+  extension for "sluggish startup" on 43 of 50 pushes in a week, before it ran any of
+  our code (#27).
 - A push for a message the app had already streamed and the reader had already read
   still shows briefly. The next reconcile removes it, because `upsert` keeps read state.
 - No tests cover it end to end: push is off in unit and UI test hosts, so nothing calls
   `updateBadge` there. `DeliveredNotificationsTests` covers the rule and the store
   lookup. Checked by hand on an iPhone (2026-12-01): reading in the app cleared the
-  lock-screen notification.
+  lock-screen notification. The Mac still needs checking with the relay-only fallback.
+- **To debug it on the Mac:** in `/usr/bin/log show --predicate 'process == "Pondping"'`
+  (zsh's own `log` builtin shadows the tool), each check shows as `Getting delivered
+  notifications` / `Got N delivered notifications`, and a removal as a following
+  remove call. usernoted's `serviceExt` lines show whether the extension ran at all.
 
 ## Background refresh (`BackgroundRefresh`)
 

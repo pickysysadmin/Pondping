@@ -570,7 +570,7 @@ final class AppEnvironment {
     /// the lock screen agrees with the badge. Every caller here is already a
     /// read-state change, or a return to the app after one could have happened.
     private static func updateBadge(store: SwiftDataStore) async {
-        await DeliveredNotifications.removeRead(messages: store)
+        await DeliveredNotifications.removeRead(subscriptions: store, messages: store)
         guard let counts = try? await store.unreadCounts(),
               let subscriptions = try? await store.subscriptions() else { return }
         let muted = Set(subscriptions.filter(\.isMuted).map(\.id))
