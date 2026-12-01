@@ -128,6 +128,11 @@ checked with the rotor, and they still need a person with VoiceOver on a device:
 - VoiceOver and Full Keyboard Access in the Mac menus, and the iPad's menus with a
   hardware keyboard (#16).
 
+**Listened to on 2026-11-30.** On Eric's iPhone, VoiceOver reads the screen, and each
+message row reads as one sentence. On the Mac the message list couldn't be navigated at
+all: VO-arrow jumped back to the sidebar. That's recorded in #22, and #18 is told not to
+claim VoiceOver for the Mac until it's fixed.
+
 `AccessibilityTests` does assert what can be asserted: that a message row speaks as one
 line ending in its read state, and that every icon-only button has a label.
 
