@@ -81,6 +81,32 @@ Written 2026-11-29. Builds on #8's deep link (`07-last-read.md`) and #12's push
 - Mark as Read calls `setRead` and does **not** move the last-read marker. That's #8's
   rule: read state and the marker are separate.
 
+### Dismissing, and reading in the app (#26)
+
+- **Dismissing a notification doesn't mark its message read.** It's a decision, not a
+  gap. A swipe can mean "not now" as easily as "seen it", and Pondping treats unread as a
+  backlog. Mail and Messages don't count a dismissal as reading either. Also,
+  `.customDismissAction` reports single swipes but not a notification rolling off the
+  lock screen or being dropped by the system, so the count would follow the reader only
+  some of the time. If someone asks for it, the fallback is an opt-in setting, off by
+  default: `.customDismissAction` on the categories, plus a `.markRead` mapping for
+  `UNNotificationDismissActionIdentifier` in `NotificationRouter.event`.
+- **Reading in the app clears the notification.** `DeliveredNotifications.removeRead`
+  runs inside `AppEnvironment.updateBadge`, so it runs on every read-state change, on
+  every extension write and when the app comes back to the front. It reconciles: any
+  delivered notification whose message isn't stored and unread is removed. That covers
+  opening a message, Mark as Read, mark all read, a deleted topic and a retention prune.
+  Notifications without a message id are left alone: the push check's notice, and the
+  extension's generic fallback. One store call (`unreadMessageIDs(among:)`) answers for
+  the whole delivered set.
+- Request identifiers come from APNs, so notifications are matched on `userInfo`
+  (`NotificationRouter.messageID(in:)`), not by identifier.
+- A push for a message the app had already streamed and the reader had already read
+  still shows briefly. The next reconcile removes it, because `upsert` keeps read state.
+- No tests cover it end to end: push is off in unit and UI test hosts, so nothing calls
+  `updateBadge` there. `DeliveredNotificationsTests` covers the rule and the store
+  lookup. Check it by hand on a device.
+
 ## Background refresh (`BackgroundRefresh`)
 
 - `BGAppRefreshTask` `ca.pickysysadmin.Pondping.refresh` (the `fetch` mode plus the

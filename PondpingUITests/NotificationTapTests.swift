@@ -32,7 +32,11 @@ nonisolated final class NotificationTapTests: XCTestCase {
     @MainActor
     func testTappingANotificationInTheBackgroundOpensTheMessage() {
         let app = launchAndAllow()
+        // iOS only, or the Mac build of the UI tests fails: `press(_:)`
+        // doesn't exist there, and `setUp` skips the class on the Mac anyway.
+        #if os(iOS)
         XCUIDevice.shared.press(.home)
+        #endif
         tapBanner()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), "the tap should bring the app forward")
         assertOnTheMessage(in: app)

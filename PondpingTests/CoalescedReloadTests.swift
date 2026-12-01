@@ -44,7 +44,10 @@ struct CoalescedReloadTests {
             await gate.wait()
         }
         let first = Task { await reload() }
-        await Task.yield()
+        // Until the first run has begun, not a single yield: on a busy
+        // simulator one yield wasn't always enough, the write landed first,
+        // and the run saw [1, 1] (#26).
+        while state.seen.isEmpty { await Task.yield() }
         // A write after the first run began: that run can't have seen it.
         state.written = 1
         let second = Task { await reload() }

@@ -100,6 +100,10 @@ nonisolated protocol MessageStore: Sendable {
 
     func setRead(_ ids: [MessageID], _ isRead: Bool) async throws
 
+    /// Which of `ids` are stored and still unread. One call for the whole set
+    /// of delivered notifications (#26), rather than one lookup each.
+    func unreadMessageIDs(among ids: Set<MessageID>) async throws -> Set<MessageID>
+
     /// Marks every unread message in `scope` up to and including `cutoff` read,
     /// and moves each affected subscription's last-read marker forward to its
     /// newest message at or before the cutoff.

@@ -565,7 +565,12 @@ final class AppEnvironment {
 
     /// The icon's badge: unread messages outside muted topics (ntfy-ios PR
     /// 24). The extension sets the same number on each push it rewrites.
+    ///
+    /// Also clears the notifications of messages that are now read (#26), so
+    /// the lock screen agrees with the badge. Every caller here is already a
+    /// read-state change, or a return to the app after one could have happened.
     private static func updateBadge(store: SwiftDataStore) async {
+        await DeliveredNotifications.removeRead(messages: store)
         guard let counts = try? await store.unreadCounts(),
               let subscriptions = try? await store.subscriptions() else { return }
         let muted = Set(subscriptions.filter(\.isMuted).map(\.id))

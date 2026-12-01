@@ -278,6 +278,17 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         try modelContext.save()
     }
 
+    func unreadMessageIDs(among ids: Set<MessageID>) throws -> Set<MessageID> {
+        var unread: Set<MessageID> = []
+        for (subscriptionID, group) in Dictionary(grouping: ids, by: \.subscriptionID) {
+            let rows = try fetchMessages(withNtfyIDs: group.map(\.ntfyID), subscriptionID: subscriptionID)
+            for row in rows.values where !row.isRead {
+                unread.insert(MessageID(subscriptionID: subscriptionID, ntfyID: row.ntfyID))
+            }
+        }
+        return unread
+    }
+
     func markAllRead(in scope: MessageScope, through cutoff: Date) throws {
         let (anySubscription, subscriptionID) = resolve(scope)
         let unread = try modelContext.fetch(FetchDescriptor<Message>(
