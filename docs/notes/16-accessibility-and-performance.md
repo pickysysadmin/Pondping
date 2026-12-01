@@ -1,0 +1,269 @@
+# Accessibility and performance (#17)
+
+#17 was the release-quality pass. Its two acceptance criteria were a clean Accessibility
+Inspector audit and performance tests with recorded baselines. Both are now tests, not
+one-off checks:
+
+| Suite | What it checks |
+|---|---|
+| `PondpingUITests/AccessibilityTests` | Xcode's accessibility audit on every screen, at the default text size and at AX5, plus the labels the audit can't judge |
+| `PondpingTests/PerformanceTests` | Every store query and the list's row building against a 10,000-message topic in an on-disk store, against per-platform baselines |
+| `PondpingUITests/PerformanceTests` | Opening, scrolling, switching to and reading from that topic in the running app |
+| `PondpingTests/CoalescedReloadTests` | The reload coalescing that streaming now relies on |
+
+`ONLY=` in `scripts/run-tests.sh` runs one class or test, for example
+`ONLY=PondpingUITests/AccessibilityTests scripts/run-tests.sh ui ipad`. `GENTLE=1` skips
+both `PerformanceTests` classes, because their budgets assume a machine at full speed.
+
+## The audit as a test
+
+`XCUIApplication.performAccessibilityAudit()` is the audit Accessibility Inspector runs,
+driven from XCUITest. `AccessibilityTests` runs it on the sidebar, the message list, the
+detail, Settings, the empty sidebar, Add Server, Instant Push, Subscribe and the
+welcome. On iOS it runs each one twice, at the default size and at AX5
+(`UITest.largestTextSize`, a launch argument so a failed run can't leave the simulator at
+that size). The Mac has no Dynamic Type, so it runs once.
+
+Every issue on a screen is collected before the test fails, so one run lists all of them.
+A screen with issues attaches a screenshot to the result bundle
+(`xcrun xcresulttool export attachments`). The first iPhone run reported 70 issues and
+the first iPad run 64. Both now pass.
+
+### How the audit is run
+
+- **Dynamic Type only at AX5.** At the default size the audit called system `Form`
+  headers and footers, whose fonts are plain text styles, "partially unsupported", and
+  stopped at AX5. AX5 is where text that doesn't grow would show.
+- **Contrast in a pass of its own.** In a pass of every type, contrast issues came back
+  as a bare `SwiftUI.AccessibilityNode` with no element. On their own they carry the
+  element and its frame, which is what made them possible to place.
+
+### What was fixed
+
+- **Greys.** `secondaryText` was 4.3:1 on the sidebar and `tertiaryText` 2.9:1 on white
+  (Pondscroll's values). Every text colour in `Palette` now clears 4.5:1 on the
+  background, the sidebar and `selection`, in both appearances. Tertiary is now barely
+  lighter than secondary, because the 4.5:1 floor leaves no room for a third grey.
+- **The accent and the priority badge.** The accent red was 4.4:1 on white, and the badge
+  used the system red and orange, which are 3.6:1 and 2.2:1, for a caption-sized glyph.
+  All three are now custom adaptive colours above 4.5:1, including on the sticky row.
+- **Fonts with a text style.** `ListTypography` scaled `Font.system(size:)` by a
+  `@ScaledMetric` multiplier. That scaled correctly, but the font carries no text style,
+  so the audit called every list and detail font "partially unsupported". On iOS each
+  role is now `UIFontMetrics(forTextStyle:)` applied to the same base size, from the
+  environment's `dynamicTypeSize`. An experiment settled it: a `UIFontMetrics` font and a
+  plain text style both passed, and the old font failed. The Mac keeps
+  `Font.system(size:)`.
+- **Hit areas.** The sidebar's per-server "…" menu and the Settings server row's bolt
+  and trash buttons were bare glyphs of about 22 points. They're now 44 points
+  (`Metrics.tapTarget`).
+- **Labels.** The server header reads "Server ntfy.sh, Live". A bare "ntfy.sh" is what
+  the audit calls a label that isn't human-readable. Add Server's address field has an
+  explicit label, because `labelsHidden()` took it out of the tree on iOS 27.
+- **The iPad sidebar at AX5.** At 280 points, every name was cut to a few letters
+  ("Ba…"), and the monogram's letter outgrew its fixed tile and spilled over the name.
+  At the accessibility sizes the column now takes its maximum width, names wrap instead
+  of truncating, and the monogram is left out. It's hidden from VoiceOver anyway.
+
+`AccentColor` was briefly a deeper blue, then reverted: the flagged blue buttons turned
+out to be disabled ones (see below). On the Mac, an `AccentColor` would also override
+the user's own accent colour.
+
+### What the audit gets wrong, and why each exemption is safe
+
+`AccessibilityTests.exemption(for:in:sheet:largestText:)` waves through these cases. It
+prints every exempt issue with its reason, so a run shows what was let through. Each
+case was checked against a screenshot of the screen it came from:
+
+| Exemption | Evidence |
+|---|---|
+| Contrast "nearly passed" | A warning band, not a failure. It lands on the system's grouped-form header and footer greys, which Increase Contrast darkens |
+| Contrast on a disabled control | WCAG 1.4.3 exempts inactive controls. Add before an address is typed, Reset at the defaults, Test Connection |
+| Contrast and Dynamic Type on navigation-bar buttons | iOS 27 draws Cancel as black text on a white Liquid Glass capsule, which plainly passes. The bar caps its text size by design and offers the Large Content Viewer |
+| Contrast under the floating bottom bar | Rows scroll under its glass by design. The same list scrolled, and a six-message list that never reaches the bar, both pass |
+| Contrast behind a sheet | The list behind a sheet is dimmed on purpose |
+| Contrast under the iPad's glass sidebar | Sampled from the audit's own screenshot, the flagged sidebar text is 4.7:1 to 16:1, and the flagged "TODAY" header's frame runs on under the glass, where there's no text. The iPhone audits the same views at full width |
+| "Potentially inaccessible text" behind an iPad sheet | A form sheet leaves the panes visible and dimmed, and a modal sheet takes them out of the tree on purpose. iPhone sheets cover the screen, so the iPhone stays strict |
+| "May be clipped at larger Dynamic Type sizes", at the default size | A prediction. The AX5 run of the same screen tests it |
+| Text clipped on `addServer.address` and `sidebar.noInstantPush` | Both draw in full at the default size and at AX5. The flag survived every change tried: a 44-point field, padding, a fixed-size text, the text as its own element. The address placeholder uses under half the field's width at the default size |
+
+### The Mac: three checks, and #22 for the rest
+
+The Mac's audit has checks iOS doesn't run, and with all of them on, the first Mac run
+reported 49 to 101 issues a screen. Almost all came from how SwiftUI bridges to AppKit:
+"Unknown role" on the sidebar and message rows, which are single elements with their
+children ignored; "Element has no description" on SwiftUI's own groups and the list's
+outline; "Parent/Child mismatch" under a sheet; and "Action is missing" on toolbar
+menus, a picker and markdown links. Eric chose to run the Mac on **contrast, hit areas
+and element descriptions** for #17. **#22** owns turning the rest back on, which means
+giving the rows an AppKit role and checking them with VoiceOver on the Mac.
+
+The Mac-only exemptions:
+
+| Exemption | Evidence |
+|---|---|
+| Contrast on six named elements (`macContrastChecked`) | Sampled from the audit's own screenshots: 5.2:1 to 12.9:1 |
+| No description on a group, scroll view, outline or table, or the toolbar's "more toolbar items" | SwiftUI's containers, with nothing to describe |
+| "Unknown role" | The rows above. Tracked in #22 |
+
+Two real Mac findings were fixed. The text size readout said "Text size 17", which
+repeats its role ("text"), and is now "Font size 17". And Subscribe's footer example,
+"https://ntfy.example.com/mytopic", was a live link to ntfy.example.com: a `Text` built
+from a localized key turns URLs into links. It's now `Text(verbatim:)`. The toolbar's
+Add menu also has an explicit label. On the Mac a menu button reports its name as its
+`title`, which the label test accepts.
+
+An exemption is narrow by design: by audit type, by where the element is, and in two
+cases by identifier. A new screen gets no exemption it hasn't earned.
+
+### Not covered by the audit
+
+The audit can't judge what VoiceOver sounds like in use. The notes asked these to be
+checked with the rotor, and they still need a person with VoiceOver on a device:
+
+- the last-read divider ("New since you last read, above/below", #8),
+- the text size steppers ("Text size 17", #9),
+- the Usage by Topic rows (#11),
+- the order of the welcome's points and the push check's result (#13),
+- VoiceOver and Full Keyboard Access in the Mac menus, and the iPad's menus with a
+  hardware keyboard (#16).
+
+`AccessibilityTests` does assert what can be asserted: that a message row speaks as one
+line ending in its read state, and that every icon-only button has a label.
+
+## Performance
+
+### The store, with 10,000 messages
+
+`PondpingTests/PerformanceTests` seeds an on-disk store (the app's store is a file, and
+SQLite's index use is what's being measured) with one 10,000-message topic and four
+250-message topics. A quarter of the messages are read, every fifth is markdown, and
+there's a mix of priorities and tags. It then times each query as the median of seven
+runs after a warm-up.
+
+A measurement fails past **four times its baseline**, with a 25 ms floor below which
+nothing fails. That's loose enough for a hot machine and tight enough to catch a query
+that stopped using an index, a fetch that stopped being limited, or a per-row parse that
+came back. Every run prints its numbers against the baselines.
+
+Baselines, taken 2026-11-30 on the development MacBook Air:
+
+| Measurement | iPhone 17 simulator | Mac |
+|---|---|---|
+| Seed 10,000 messages (500-message batches) | 2.3 s | 1.75 s |
+| Unread counts | 1.2 ms | 0.9 ms |
+| Topic page (500 rows) | 28 ms | 24 ms |
+| Unread page, all topics (500 rows) | 13 ms | 14 ms |
+| Newest message | 2.2 ms | 0.8 ms |
+| Search a topic (in memory, #7) | 160 ms | 137 ms |
+| Message counts (Settings) | 0.5 ms | 0.5 ms |
+| Build and group 500 rows (markdown parse) | 21 ms | 19 ms |
+| **Reload both panes** | 45 ms | 46 ms |
+| Stream 10 new messages | 3.1 ms | 2.7 ms |
+| Open a message | 1.8 ms | 1.3 ms |
+| Mark 7,500 read | 2.4 s | 2.5 s |
+
+To retake them, run `scripts/run-tests.sh unit` and `unit mac` on a cool machine. Copy
+the printed `[Pondping perf]` lines into `Budget.iOS` and `Budget.mac`, and update this
+table.
+
+What the numbers say:
+
+- **Unread counts stay fast.** About a millisecond with 10,000 messages: one indexed
+  `fetchCount` per topic (Pondscroll #89's lesson, already in place).
+- **The list is bounded.** A load fetches 500 rows (`MessageListModel.fetchLimit`), so
+  the page and the row building cost the same whatever the topic's size. #7's note asked
+  for the markdown parse to be measured: 21 ms for 500 rows, a fifth of them markdown.
+- **Mark all read is the slow one**, at 2.4 s for 7,500 messages. It runs on the store
+  actor, off the main thread, and the list reloads when it's done. SwiftData has no batch
+  update, so it's row by row. Recorded as the baseline rather than fixed.
+- **Search** scans the topic in memory (#7's decision), so it grows with the topic: 160 ms
+  at 10,000, behind the 250 ms debounce.
+
+### Streaming: a burst cost a reload per message
+
+Every store change runs the app's reload: the sidebar's counts, the open list's
+500-row page and rows, the badge, and the relay's hash set. A live stream awaited that
+reload after every message before applying the next one. That's 45 ms with a large topic
+open, so a burst of 100 messages was 100 full reloads back to back, about 4.5 s of work.
+Streaming many topics shares one connection per server (#6), so the burst is the cost
+that grows, not the connection.
+
+Now the reload is a `CoalescedReload`. One runs at a time, and the changes that arrive
+during it share the next one. A caller that awaits it still returns only after a reload
+that started after its call, so anything that writes and then awaits still sees its
+write. The stream no longer waits: it applies the next message while the panes reload. A
+burst now costs the reload that was running plus one more. `CoalescedReloadTests` pins
+both halves.
+
+The connection side was already economical: one stream per server, ntfy's 45-second
+keepalive, a 90-second idle timeout, exponential backoff capped at 60 seconds, and every
+stream closed when the app leaves the foreground (iOS) (#6).
+
+### The UI, with 10,000 messages
+
+`-PondpingUITestFixtureLarge` adds "Firehose", 10,000 messages two hours apart with no
+attachments, so the downloader queues nothing while a test is timing the list.
+`PondpingUITests/PerformanceTests`, adapted from Pondscroll's, times opening it,
+scrolling twelve swipes each way, switching between it, Unread and a small topic, and
+four message round trips. These are tripwires with generous ceilings, not frame rates:
+a synthesized gesture costs more in the harness than the app spends drawing.
+
+Baselines, per operation:
+
+| Operation | iPhone 17 | iPad Pro 11-inch (M5) | Mac |
+|---|---|---|---|
+| Open the large topic | 3.1 s | 3.1 s | 8.3 s |
+| A swipe down / up | 2.6 / 2.6 s | 2.7 / 2.7 s | 0.54 / 0.48 s |
+| A scope switch | 5.9 s | 3.1 s | 7.0 s |
+| A message round trip | 6.0 s | 6.6 s | 9.8 s |
+
+Pondscroll measured the same shape of numbers for 120 articles (a swipe 2.7 s on an
+iPhone simulator, a round trip 6.7 s), which is the point: at 10,000 messages the cost
+is the harness's, not the list's, because a load is still a 500-row page.
+
+The ceilings are 15 s to open, 5 s a swipe, 10 s a switch and 15 s a round trip. The
+Mac's switch and round trip are the closest to theirs. Most of that is the harness:
+each step waits on an accessibility snapshot of a window with hundreds of rows, and on
+macOS 27 a snapshot is slow (#16 measured about 20 s a test there). The store's side of
+a switch is the 45 ms reload above.
+
+### The extension's memory
+
+iOS ends a Notification Service Extension that goes past about 24 MB, silently: the
+reader just gets the relay's generic text. The extension now logs its footprint and its
+peak (`phys_footprint`, the number jetsam counts) once per notification, under subsystem
+`ca.pickysysadmin.Pondping.NotificationService`, category `memory`. Only the numbers are
+logged. To read it on a device:
+
+```sh
+log stream --predicate 'subsystem == "ca.pickysysadmin.Pondping.NotificationService" AND category == "memory"'
+```
+
+On the Mac, or in Console with the device selected.
+
+**Not yet measured on a device.** On 2026-11-30 a message published to Eric's
+`PondpingTests` topic woke the Mac's extension, the DerivedData build with this
+logging, at 16:18:01. It exited without logging anything of Pondping's, not even
+"Not a relay payload", so `didReceive` never ran its code or its log didn't reach the
+store. That's worth a look in its own right. The number is still to be read on an
+iPhone, where the 24 MB limit applies: install a build, publish to a subscribed topic,
+and read the line above. If it's over about 18 MB, the store's `ModelContainer` is the
+first suspect.
+
+## Open questions for later issues
+
+- **`MacKeyboardTests.testTheWindowComesBackFromTheWindowMenu` is flaky in the full Mac
+  suite.** It failed twice inside full runs, at reselecting a topic in the reopened
+  window, and then passed five times in a row on its own, with and without #17's
+  streaming change. On clean `main` it passed once on its own.
+
+- **A topic shows its newest 500 messages.** `MessageListModel.fetchLimit` bounds every
+  load, which is why a 10,000-message topic scrolls and reloads cheaply. Older messages
+  are reachable only by search. Paging further back on reaching the end would be a
+  feature, not a fix, and isn't in #17's scope.
+- **`LinkTests.testLinkToNewServerAddsItFirst` now scrolls to its row.** The 44-point
+  server header buttons made each header taller, and on an iPhone the third server's
+  section starts below the fold, where a lazy list hasn't made the row yet.
+- **The iPad's `WindowGroup`** still shares one `MessageListModel` across Stage Manager
+  windows (#16's note). That's unchanged here.

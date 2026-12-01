@@ -63,7 +63,7 @@ final class AppSettings {
     nonisolated static let defaultFontSize: Double = 17
     /// Small enough to be dense, large enough to be an accessibility setting in
     /// its own right. Dynamic Type multiplies whatever is chosen here
-    /// (`ListTypography.dynamicTypeScale`), so the range is before scaling.
+    /// (`ListTypography.dynamicTypeSize`), so the range is before scaling.
     nonisolated static let fontSizeRange: ClosedRange<Double> = 12...28
     nonisolated static let fontSizeStep: Double = 1
 

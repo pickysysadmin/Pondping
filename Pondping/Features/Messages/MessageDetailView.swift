@@ -20,7 +20,7 @@ struct MessageDetailView: View {
 
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.openURL) private var openURL
-    @ScaledMetric(relativeTo: .body) private var dynamicTypeScale: Double = 1
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let messageID: MessageID
     @Binding var path: [MessageID]
@@ -43,7 +43,7 @@ struct MessageDetailView: View {
     /// Dynamic Type.
     private var typography: ListTypography {
         var typography = environment.settings.bodyTypography
-        typography.dynamicTypeScale = dynamicTypeScale
+        typography.dynamicTypeSize = dynamicTypeSize
         return typography
     }
 

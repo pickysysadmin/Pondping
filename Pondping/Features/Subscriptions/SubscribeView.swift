@@ -69,7 +69,10 @@ struct SubscribeView: View {
             } header: {
                 Text("Link")
             } footer: {
-                Text("Paste a topic link, such as ntfy://ntfy.example.com/mytopic or https://ntfy.example.com/mytopic, to fill in the fields below.")
+                // Verbatim (#17): as a localized key the example URL became a
+                // live link to ntfy.example.com, which the Mac's audit reported
+                // as a link with no human-readable label.
+                Text(verbatim: "Paste a topic link, such as ntfy://ntfy.example.com/mytopic or https://ntfy.example.com/mytopic, to fill in the fields below.")
             }
 
             if servers.count > 1 {

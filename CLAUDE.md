@@ -72,6 +72,7 @@ scripts/run-tests.sh             # UI tests, iPhone
 scripts/run-tests.sh ui both     # UI tests, iPhone then iPad
 scripts/run-tests.sh all both    # everything, before a release
 GENTLE=1 scripts/run-tests.sh    # slower and cooler: stays under ~80% CPU
+ONLY=PondpingUITests/AccessibilityTests scripts/run-tests.sh ui ipad   # one class or test
 scripts/bench-tests.sh           # measure CPU and wall time per mode
 ```
 

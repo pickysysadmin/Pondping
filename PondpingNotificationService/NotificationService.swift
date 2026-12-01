@@ -182,11 +182,47 @@ nonisolated private final class Delivery: @unchecked Sendable {
             defer { self.handler = nil }
             return (self.handler, best)
         }
+        if handler != nil { MemoryFootprint.record() }
         handler?(content)
     }
 
     func expire() {
         lock.withLock { work }?.cancel()
         finish()
+    }
+}
+
+/// The extension's memory, logged once per notification (#17).
+///
+/// iOS ends an extension that goes past about 24 MB, and it does so silently:
+/// the reader just gets the relay's generic text. This is the number that
+/// limit is measured against (`phys_footprint`, what jetsam counts), with the
+/// process's peak, so a release can be checked on a device from Console
+/// (subsystem `ca.pickysysadmin.Pondping.NotificationService`, category
+/// `memory`) without attaching Instruments. Only the numbers are logged.
+nonisolated enum MemoryFootprint {
+
+    private static let logger = Logger(subsystem: "ca.pickysysadmin.Pondping.NotificationService", category: "memory")
+
+    static func record() {
+        guard let (current, peak) = read() else { return }
+        logger.notice("Footprint \(megabytes(current), privacy: .public) MB, peak \(megabytes(peak), privacy: .public) MB")
+    }
+
+    /// The footprint now and at its peak, in bytes.
+    static func read() -> (current: UInt64, peak: UInt64)? {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else { return nil }
+        return (info.phys_footprint, UInt64(max(info.ledger_phys_footprint_peak, 0)))
+    }
+
+    private static func megabytes(_ bytes: UInt64) -> String {
+        String(format: "%.1f", Double(bytes) / 1_048_576)
     }
 }

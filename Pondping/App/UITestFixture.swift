@@ -40,6 +40,15 @@ enum UITestFixture {
         ProcessInfo.processInfo.arguments.contains(lastReadArgument)
     }
 
+    /// Adds `largeTopic`, 10,000 messages, for #17's performance tests. Its
+    /// own argument, because seeding it takes a few seconds that no other
+    /// test should pay.
+    static let largeArgument = "-PondpingUITestFixtureLarge"
+
+    static var isLargeRequested: Bool {
+        ProcessInfo.processInfo.arguments.contains(largeArgument)
+    }
+
     /// Followed by a fixture ntfy id (`fx5m3`). After seeding, the app opens
     /// that message as a notification tap would (`AppEnvironment.open`, #8).
     static let deepLinkArgument = "-PondpingUITestDeepLink"
@@ -72,6 +81,12 @@ enum UITestFixture {
     static let lastReadNewCount = 10
     /// Its index for `messageID(topicIndex:index:)`, after the base topics.
     static var lastReadTopicIndex: Int { topics.count }
+
+    /// #17's large topic: 10,000 messages two hours apart, the oldest quarter
+    /// read. No attachments, so the downloader has nothing to queue while a
+    /// performance test is timing the list.
+    static let largeTopic = FixtureTopic(server: "https://ntfy.pond.example:8443", topic: "firehose-Zt8w", displayName: "Firehose", isMuted: false, messageCount: 10_000)
+    static var largeTopicIndex: Int { topics.count + 1 }
 
     static var serverCount: Int { Set(topics.map(\.server)).count }
     static var messageCount: Int { topics.map(\.messageCount).reduce(0, +) }
@@ -160,6 +175,36 @@ enum UITestFixture {
         }
     }
 
+    /// Seeds `largeTopic` after `seed(into:)`, in the 500-message batches a
+    /// catch-up poll arrives in.
+    static func seedLargeTopic(into store: SwiftDataStore, now: Date = .now) async {
+        let fixture = largeTopic
+        do {
+            let server = try await store.addServer(try NtfyServerURL(fixture.server), authKind: .token, usesRelay: true)
+            let subscription = try await store.addSubscription(topic: fixture.topic, serverID: server.id)
+            try await store.rename(subscriptionID: subscription.id, to: fixture.displayName)
+            let decoder = JSONDecoder()
+            let indices = Array((0..<fixture.messageCount).reversed())
+            var read: [MessageID] = []
+            for start in stride(from: 0, to: indices.count, by: 500) {
+                let messages = try indices[start..<min(start + 500, indices.count)].map { index in
+                    try decoder.decode(NtfyMessage.self, from: Data(messageJSON(
+                        topicIndex: largeTopicIndex, index: index, topic: fixture.topic, now: now, allowsAttachments: false
+                    ).utf8))
+                }
+                try await store.upsert(messages, subscriptionID: subscription.id, advancesSyncMarker: true)
+                if read.count < readCount(for: fixture) {
+                    read += messages.prefix(readCount(for: fixture) - read.count).map {
+                        MessageID(subscriptionID: subscription.id, ntfyID: $0.id)
+                    }
+                }
+            }
+            try await store.setRead(read, true)
+        } catch {
+            print("[Pondping] UI test large topic failed to seed: \(error)")
+        }
+    }
+
     /// Writes a small generated PNG for `downloadedAttachmentID`, as if the
     /// downloader had fetched it before the server's copy expired.
     private static func installDownloadedAttachment(subscriptionID: UUID, store: SwiftDataStore, files: AttachmentFiles) async throws {
@@ -237,7 +282,7 @@ enum UITestFixture {
     /// Every string interpolated here is JSON-safe as written (no quotes,
     /// backslashes or newlines other than the escaped `\n`), which is what lets
     /// the payload be interpolated rather than encoded. Keep it that way.
-    private static func messageJSON(topicIndex: Int, index: Int, topic: String, now: Date) -> String {
+    private static func messageJSON(topicIndex: Int, index: Int, topic: String, now: Date, allowsAttachments: Bool = true) -> String {
         let time = Int(now.timeIntervalSince1970) - (index * 7_200) - 60
         let id = messageID(topicIndex: topicIndex, index: index)
         let headline = headlines[(topicIndex * 7 + index) % headlines.count]
@@ -250,7 +295,7 @@ enum UITestFixture {
         ]
 
         // A spread of the features #7 renders, on predictable indices.
-        switch index % 6 {
+        switch allowsAttachments || index % 6 != 3 ? index % 6 : 4 {
         case 0:
             // `###` delimiters, because the heading's `"##` would close a
             // `#` or `##` string.

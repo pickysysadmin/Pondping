@@ -117,6 +117,9 @@ struct AddServerView: View {
                         .textInputAutocapitalization(.never)
                         #endif
                         .autocorrectionDisabled()
+                        // `labelsHidden()` took the label out of the tree on
+                        // iOS 27, so VoiceOver read only the placeholder (#17).
+                        .accessibilityLabel("Server address")
                         .accessibilityIdentifier("addServer.address")
                 } header: {
                     Text("Server")

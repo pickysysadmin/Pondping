@@ -30,7 +30,7 @@ struct MessageListView: View {
     @State private var isSearching = false
     @State private var isConfirmingMarkAll = false
     @FocusState private var isSearchFocused: Bool
-    @ScaledMetric(relativeTo: .body) private var dynamicTypeScale: Double = 1
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// The `List`'s own selection on the Mac, cleared when the detail pops.
     /// Without it a Mac `List` keeps a selection nobody can clear, and
     /// clicking the row just read does nothing (Pondscroll).
@@ -61,7 +61,7 @@ struct MessageListView: View {
     /// `environment.settings` here is what makes a change apply live.
     private var typography: ListTypography {
         var typography = environment.settings.listTypography
-        typography.dynamicTypeScale = dynamicTypeScale
+        typography.dynamicTypeSize = dynamicTypeSize
         return typography
     }
 

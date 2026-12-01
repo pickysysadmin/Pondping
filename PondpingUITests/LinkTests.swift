@@ -70,7 +70,12 @@ nonisolated final class LinkTests: XCTestCase {
         XCTAssertFalse(UITest.element("pushSetup.done", in: app).exists, "Instant Push is skipped on the link path")
         UITest.element("subscribe.submit", in: app).tapOrClick()
 
-        XCTAssertTrue(UITest.element("sidebar.topic.fresh-7k", in: app).waitForExistence(timeout: 10),
+        // Scrolled to: the new server's section is the third, and since #17's
+        // 44-point header buttons it starts below an iPhone's fold, where a
+        // lazy list hasn't made the row yet.
+        UITest.showSidebar(in: app)
+        _ = UITest.element("sidebar.root", in: app).waitForExistence(timeout: 10)
+        XCTAssertTrue(UITest.scrollTo("sidebar.topic.fresh-7k", in: app),
                       "the topic appears under its new server")
     }
 

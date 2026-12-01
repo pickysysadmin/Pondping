@@ -24,6 +24,7 @@ struct RootView: View {
     @State private var selection: MessageScope?
     /// Both columns, explicitly. Left to the default, an iPad in portrait
     /// starts with the sidebar tucked away and the app opens on a bare list.
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var columnVisibility = NavigationSplitViewVisibility.all
     /// Pane 1 is the root of the collapsed stack. Belt and braces alongside
     /// the nil launch selection, which alone wasn't enough in Pondscroll.
@@ -61,9 +62,11 @@ struct RootView: View {
                 selection: $selection,
                 sheet: $sheet
             )
+            // As wide as it goes at the accessibility sizes (#17). At AX5 an
+            // iPad's 280-point sidebar cut every name to a few letters.
             .navigationSplitViewColumnWidth(
                 min: Metrics.sidebarMinWidth,
-                ideal: Metrics.sidebarIdealWidth,
+                ideal: dynamicTypeSize.isAccessibilitySize ? Metrics.sidebarMaxWidth : Metrics.sidebarIdealWidth,
                 max: Metrics.sidebarMaxWidth
             )
         } detail: {

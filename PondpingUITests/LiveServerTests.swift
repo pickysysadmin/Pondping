@@ -184,7 +184,7 @@ nonisolated final class LiveServerTests: XCTestCase {
         return row
     }
 
-    /// Waits for the server's header to read "<host>, Live".
+    /// Waits for the server's header to read "Server <host>, Live".
     @MainActor
     private func waitForLive(_ config: Config, in app: XCUIApplication) async {
         // As the sidebar shows it: the host, plus the port when one was given.
@@ -192,7 +192,7 @@ nonisolated final class LiveServerTests: XCTestCase {
         let bareHost = components?.host ?? config.server
         let host = components?.port.map { "\(bareHost):\($0)" } ?? bareHost
         let header = UITest.element("sidebar.server.\(host)", in: app)
-        let wentLive = await eventually(timeout: 20) { header.exists && header.text == "\(host), Live" }
+        let wentLive = await eventually(timeout: 20) { header.exists && header.text == "Server \(host), Live" }
         if !wentLive {
             print("[LiveServerTests] sidebar:\n\(UITest.element("sidebar.root", in: app).debugDescription)")
         }

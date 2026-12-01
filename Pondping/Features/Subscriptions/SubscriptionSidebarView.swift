@@ -14,6 +14,14 @@ import SwiftUI
 struct SubscriptionSidebarView: View {
 
     @Environment(AppEnvironment.self) private var environment
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    /// One line per name at the standard sizes, as a sidebar reads. At the
+    /// accessibility sizes a name wraps instead (#17): on an iPad at AX5 a
+    /// one-line name was cut to "Ba…".
+    private var nameLineLimit: Int? {
+        dynamicTypeSize.isAccessibilitySize ? nil : 1
+    }
     @Binding var selection: MessageScope?
     /// The root view's one sheet slot: settings (the gear, on iOS and iPadOS
     /// only), add server, subscribe and rename. macOS reaches Settings
@@ -163,6 +171,8 @@ struct SubscriptionSidebarView: View {
         } label: {
             Label("Add", systemImage: "plus")
         }
+        // Explicit: on the Mac a toolbar `Menu` reported an empty label (#17).
+        .accessibilityLabel("Add")
         .accessibilityIdentifier("sidebar.add")
     }
 
@@ -327,7 +337,7 @@ struct SubscriptionSidebarView: View {
                     .font(Typography.serverName)
                     .foregroundStyle(Palette.secondaryText)
                     .textCase(nil)
-                    .lineLimit(1)
+                    .lineLimit(nameLineLimit)
                 connectionIndicator(state)
             }
             .accessibilityElement(children: .ignore)
@@ -340,6 +350,10 @@ struct SubscriptionSidebarView: View {
             } label: {
                 Label("\(section.host) options", systemImage: "ellipsis.circle")
                     .labelStyle(.iconOnly)
+                    // The glyph alone was about 22 points square, which the
+                    // accessibility audit flags as too small to hit (#17).
+                    .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
+                    .contentShape(.rect)
             }
             .menuStyle(.button)
             .buttonStyle(.borderless)
@@ -386,9 +400,13 @@ struct SubscriptionSidebarView: View {
         }
     }
 
-    /// "ntfy.example.com, Live", or just the host while idle.
+    /// "Server ntfy.example.com, Live", or without the state while idle.
+    ///
+    /// "Server" first (#17): a bare host like "ntfy.sh" is what the
+    /// accessibility audit calls a label that isn't human-readable, and a
+    /// VoiceOver user moving by headings hears what the heading is.
     nonisolated static func serverHeaderLabel(host: String, state: SyncEngine.ServerState) -> String {
-        [host, connectionWord(state)].compactMap(\.self).joined(separator: ", ")
+        ["Server \(host)", connectionWord(state)].compactMap(\.self).joined(separator: ", ")
     }
 
     /// The server's problem and its no-instant-push label, when it has either.
@@ -409,11 +427,19 @@ struct SubscriptionSidebarView: View {
                     .accessibilityIdentifier("sidebar.serverProblem")
                 }
                 if section.lacksInstantPush {
-                    Label(AddServerView.noInstantPushText, systemImage: "bolt.slash")
-                        .foregroundStyle(Palette.tertiaryText)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(AddServerView.noInstantPushText)
-                        .accessibilityIdentifier("sidebar.noInstantPush")
+                    Label {
+                        // The text is the accessibility element and the
+                        // icon is hidden: as a `Label` with its children
+                        // ignored, the audit reported the element with no
+                        // identifier, so nothing could name it (#17).
+                        Text(AddServerView.noInstantPushText)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("sidebar.noInstantPush")
+                    } icon: {
+                        Image(systemName: "bolt.slash")
+                            .accessibilityHidden(true)
+                    }
+                    .foregroundStyle(Palette.tertiaryText)
                 }
             }
             .font(Typography.serverStatus)
@@ -425,7 +451,12 @@ struct SubscriptionSidebarView: View {
 
     private func topicRow(_ topic: SidebarModel.TopicRow) -> some View {
         HStack(spacing: Spacing.small) {
-            TopicIconView(monogram: topic.monogram)
+            // Not at the accessibility sizes (#17): its letter outgrew the
+            // fixed tile and spilled over the name, and the name needs the
+            // width more. It's hidden from VoiceOver anyway.
+            if !dynamicTypeSize.isAccessibilitySize {
+                TopicIconView(monogram: topic.monogram)
+            }
             row(
                 title: topic.title,
                 font: Typography.topicName,
@@ -596,7 +627,7 @@ struct SubscriptionSidebarView: View {
             Text(title)
                 .font(font)
                 .foregroundStyle(Palette.primaryText)
-                .lineLimit(1)
+                .lineLimit(nameLineLimit)
                 // Without this the title yields width to the spacer and
                 // truncates while there's still room beside the count.
                 .layoutPriority(1)

@@ -137,6 +137,10 @@ struct SettingsView: View {
                             Task { pushSetupServer = try? await environment.store.server(id: section.id) }
                         } label: {
                             Image(systemName: "bolt.badge.checkmark")
+                                // A bare glyph is under the 44-point minimum the
+                                // accessibility audit checks (#17).
+                                .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
+                                .contentShape(.rect)
                         }
                         .buttonStyle(.borderless)
                         .accessibilityLabel("Instant push for \(section.host)")
@@ -146,6 +150,10 @@ struct SettingsView: View {
                         pendingRemoval = section
                     } label: {
                         Image(systemName: "trash")
+                            // A bare glyph is under the 44-point minimum the
+                            // accessibility audit checks (#17).
+                            .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
+                            .contentShape(.rect)
                     }
                     .buttonStyle(.borderless)
                     .accessibilityLabel("Remove \(section.host)")

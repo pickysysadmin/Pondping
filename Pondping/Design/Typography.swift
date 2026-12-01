@@ -4,6 +4,9 @@
 //
 
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// A font family the user can pick (#9). Copied from Pondscroll's
 /// `AppFontFamily` (#5).
@@ -88,16 +91,22 @@ nonisolated struct ListTypography: Equatable, Sendable {
     var fontSize: Double
     var family: AppFontFamily
 
-    /// Dynamic Type's multiplier for this environment, which the caller reads
-    /// with `@ScaledMetric`. A `Font.system(size:)` ignores Dynamic Type, so
-    /// folding the scale in here keeps the accessibility sizes working on a
-    /// pane with a size setting of its own.
-    var dynamicTypeScale: Double = 1
+    /// The environment's Dynamic Type size, which the caller reads with
+    /// `@Environment(\.dynamicTypeSize)`. The user's size is the size at
+    /// Large, the default, and Dynamic Type scales it from there.
+    ///
+    /// **A text style behind every font on iOS** (#17). Until #17 this was a
+    /// `@ScaledMetric` multiplier on `Font.system(size:)`, which scaled
+    /// correctly but carries no text style, so the accessibility audit
+    /// reported every list and detail font as "Dynamic Type partially
+    /// unsupported". `UIFontMetrics` scales the same base size and tags the
+    /// font with its style, which the audit accepts (checked by experiment).
+    var dynamicTypeSize: DynamicTypeSize = .large
 
     static let `default` = ListTypography(fontSize: defaultFontSize, family: .system)
 
-    private func font(_ offset: Double, _ weight: Font.Weight = .regular) -> Font {
-        .system(size: (fontSize + offset) * dynamicTypeScale, weight: weight, design: family.design)
+    private func font(_ offset: Double, _ weight: Font.Weight = .regular, style: Font.TextStyle) -> Font {
+        scaled(size: fontSize + offset, weight: weight, design: family.design, style: style)
     }
 
     /// Metadata roles follow the user's size at a quarter of the rate, so the
@@ -109,13 +118,29 @@ nonisolated struct ListTypography: Equatable, Sendable {
 
     private func metadataFont(_ weight: Font.Weight = .regular) -> Font {
         let size = Self.metadataSize + (fontSize - Self.defaultFontSize) * Self.metadataRate
-        return .system(size: size * dynamicTypeScale, weight: weight, design: family.design)
+        return scaled(size: size, weight: weight, design: family.design, style: .caption)
+    }
+
+    /// `size` at the Large Dynamic Type size, scaled to this one as `style`
+    /// scales. The Mac has no Dynamic Type, so there it's `size` itself.
+    private func scaled(size: Double, weight: Font.Weight, design: Font.Design, style: Font.TextStyle) -> Font {
+        #if canImport(UIKit)
+        var descriptor = UIFont.systemFont(ofSize: size, weight: Self.uiWeight(weight)).fontDescriptor
+        if let systemDesign = Self.uiDesign(design), let designed = descriptor.withDesign(systemDesign) {
+            descriptor = designed
+        }
+        let base = UIFont(descriptor: descriptor, size: size)
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(dynamicTypeSize))
+        return Font(UIFontMetrics(forTextStyle: Self.uiStyle(style)).scaledFont(for: base, compatibleWith: traits))
+        #else
+        return .system(size: size, weight: weight, design: design)
+        #endif
     }
 
     /// The selected topic's name, or "Unread", at the top of the list.
-    var listTitle: Font { font(17, .bold) }
+    var listTitle: Font { font(17, .bold, style: .largeTitle) }
     /// "38 unread" beneath the list title.
-    var listSubtitle: Font { font(-2) }
+    var listSubtitle: Font { font(-2, style: .subheadline) }
     /// "TODAY", "MONDAY, JULY 13, 2026": date group headers.
     var dateHeader: Font { metadataFont(.semibold) }
     /// The topic name above a message title, in the Unread view.
@@ -123,9 +148,9 @@ nonisolated struct ListTypography: Equatable, Sendable {
     /// Arrival time, right-aligned on the message row.
     var messageTime: Font { metadataFont() }
     /// The message title in the list.
-    var messageTitle: Font { font(3) }
+    var messageTitle: Font { font(3, style: .title3) }
     /// The body's first lines beneath a row's title (#7).
-    var messagePreview: Font { font(-2) }
+    var messagePreview: Font { font(-2, style: .subheadline) }
     /// Text tags and the priority label on a row (#7).
     var messageTag: Font { metadataFont(.medium) }
 
@@ -136,12 +161,12 @@ nonisolated struct ListTypography: Equatable, Sendable {
     // setting, not the list's.
 
     /// The message's title at the top of the detail.
-    var detailTitle: Font { font(7, .bold) }
+    var detailTitle: Font { font(7, .bold, style: .title2) }
     /// Body paragraphs, list items and table cells.
-    var detailBody: Font { font(0) }
+    var detailBody: Font { font(0, style: .body) }
     /// Code blocks: monospaced, a step down so a wide line wraps less.
     var detailCode: Font {
-        .system(size: (fontSize - 2) * dynamicTypeScale, design: .monospaced)
+        scaled(size: fontSize - 2, weight: .regular, design: .monospaced, style: .callout)
     }
 
     /// Markdown headings: `#` is the size of the detail's title less one step,
@@ -149,6 +174,54 @@ nonisolated struct ListTypography: Equatable, Sendable {
     func detailHeading(level: Int) -> Font {
         let offsets: [Double] = [6, 4, 2, 1, 0, 0]
         let index = min(max(level, 1), offsets.count) - 1
-        return font(offsets[index], level <= 2 ? .bold : .semibold)
+        let style: Font.TextStyle = switch index {
+        case 0: .title2
+        case 1, 2: .title3
+        default: .headline
+        }
+        return font(offsets[index], level <= 2 ? .bold : .semibold, style: style)
     }
 }
+
+#if canImport(UIKit)
+nonisolated extension ListTypography {
+    fileprivate static func uiWeight(_ weight: Font.Weight) -> UIFont.Weight {
+        switch weight {
+        case .ultraLight: .ultraLight
+        case .thin: .thin
+        case .light: .light
+        case .medium: .medium
+        case .semibold: .semibold
+        case .bold: .bold
+        case .heavy: .heavy
+        case .black: .black
+        default: .regular
+        }
+    }
+
+    fileprivate static func uiDesign(_ design: Font.Design) -> UIFontDescriptor.SystemDesign? {
+        switch design {
+        case .serif: .serif
+        case .rounded: .rounded
+        case .monospaced: .monospaced
+        default: nil
+        }
+    }
+
+    fileprivate static func uiStyle(_ style: Font.TextStyle) -> UIFont.TextStyle {
+        switch style {
+        case .largeTitle: .largeTitle
+        case .title: .title1
+        case .title2: .title2
+        case .title3: .title3
+        case .headline: .headline
+        case .subheadline: .subheadline
+        case .callout: .callout
+        case .footnote: .footnote
+        case .caption: .caption1
+        case .caption2: .caption2
+        default: .body
+        }
+    }
+}
+#endif

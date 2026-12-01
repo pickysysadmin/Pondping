@@ -266,7 +266,10 @@ final class SyncEngine {
                 guard let subscriptionID = byTopic[message.topic] else { continue }
                 do {
                     try await apply([message], to: subscriptionID)
-                    await didChangeStore()
+                    // Not awaited (#17): the next message is applied while the
+                    // panes reload, and the app's `CoalescedReload` folds a
+                    // burst's reloads into one or two instead of one apiece.
+                    Task { await didChangeStore() }
                 } catch {
                     // A store write failing is rare and not the server's
                     // fault. The next catch-up re-fetches the message.

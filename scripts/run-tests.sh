@@ -49,6 +49,9 @@
 #   REPEAT=5 scripts/run-tests.sh ui     # repeat, keeping every bundle
 #   WORKERS=2 scripts/run-tests.sh ui    # UI tests on two simulator clones
 #   GENTLE=1 scripts/run-tests.sh ui     # slower, cooler: see rule 7
+#   ONLY=PondpingUITests/AccessibilityTests scripts/run-tests.sh ui
+#                                        # one class or test (space-separated
+#                                        # for several), within the target
 #
 #   7. GENTLE=1 trades speed for heat. macOS has no hard CPU cap (no cgroups,
 #      and `nice` only reorders work, it doesn't limit it), so this lowers
@@ -64,6 +67,8 @@
 #          to (accessibility, testmanagerd, the runner, the app, SpringBoard,
 #          backboardd). Marking those too failed the runner on an AX timeout.
 #        - One worker, so there's no clone.
+#        - The PerformanceTests classes are skipped, since their budgets
+#          assume full speed (#17).
 #      Measured on 2026-11-26: see docs/notes/04-gentle-test-runs.md.
 #
 set -u
@@ -230,15 +235,33 @@ run_one() { # target, parallel(yes/no), label
     flags=(-parallel-testing-enabled NO)
   fi
 
+  # ONLY narrows a run to the classes or tests it names (#17). Names outside
+  # this target are dropped, so `all` with an ONLY for one target skips the
+  # other target rather than running all of it.
+  local selection=(-only-testing:"$target")
+  if [[ -n "${ONLY:-}" ]]; then
+    selection=()
+    local name
+    for name in ${=ONLY}; do
+      [[ "$name" == "$target"/* ]] && selection+=(-only-testing:"$name")
+    done
+    if (( ${#selection} == 0 )); then
+      print "\n=== $target skipped: ONLY names nothing in it"
+      return 0
+    fi
+  fi
+
   local wrapper=()
   if [[ "$GENTLE" == "1" ]]; then
     wrapper=(taskpolicy -c utility)
     flags+=(-jobs 3)
+    # The performance tests' ceilings assume a machine at full speed (#17).
+    flags+=(-skip-testing:"$target"/PerformanceTests)
   fi
 
   print "\n=== $target on $DEVICE  ->  $bundle"
   "${wrapper[@]}" xcodebuild test -scheme Pondping -destination "$DESTINATION" \
-    -only-testing:"$target" "${flags[@]}" \
+    "${selection[@]}" "${flags[@]}" \
     -resultBundlePath "$bundle" > "$RESULTS/${label}.log" 2>&1
   # `rc`, not `status`: zsh makes `status` a read-only alias for `$?`.
   local rc=$?

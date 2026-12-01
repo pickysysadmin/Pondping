@@ -67,7 +67,9 @@ struct TypographyControls: View {
                     .monospacedDigit()
                     .frame(minWidth: 28)
                     .foregroundStyle(Palette.secondaryText)
-                    .accessibilityLabel("Text size \(sizeText)")
+                    // "Font size", not "Text size": the Mac's audit flagged a
+                    // label that repeats its role, "text" (#17).
+                    .accessibilityLabel("Font size \(sizeText)")
                     .accessibilityValue(sizeText)
                     .accessibilityIdentifier("type.\(target.rawValue).size")
 

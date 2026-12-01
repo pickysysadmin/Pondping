@@ -70,30 +70,50 @@ nonisolated enum Palette {
     )
 
     /// Server hosts, timestamps, unread counts.
+    ///
+    /// **Every text color here clears 4.5:1** on `background`, `sidebarBackground`
+    /// and `selection` (#17): WCAG AA for body text, which is what Xcode's
+    /// accessibility audit checks. Pondscroll's 0.45 grey was 4.3:1 on the
+    /// sidebar, and its tertiary grey 2.9:1 on white.
     static let secondaryText = Color.adaptive(
-        light: Color(red: 0.45, green: 0.45, blue: 0.47),
+        light: Color(red: 0.38, green: 0.38, blue: 0.40),
         dark: Color(red: 0.58, green: 0.58, blue: 0.60)
     )
 
-    /// Date group headers in the message list.
+    /// Date group headers in the message list. Barely lighter than
+    /// `secondaryText` in light mode and the same in dark: the 4.5:1 floor
+    /// leaves no room for a third grey, so the headers lean on their
+    /// weight and capitals instead (#17).
     static let tertiaryText = Color.adaptive(
-        light: Color(red: 0.60, green: 0.60, blue: 0.62),
-        dark: Color(red: 0.45, green: 0.45, blue: 0.47)
+        light: Color(red: 0.40, green: 0.40, blue: 0.42),
+        dark: Color(red: 0.58, green: 0.58, blue: 0.60)
     )
 
     // MARK: Accents
 
-    /// Links in message bodies, active filter state.
+    /// Links in message bodies, active filter state, and the tint of every
+    /// button. Pondscroll's light red was 4.4:1 on white; this one is 5.9:1, so a
+    /// sheet's Cancel and Done pass the audit (#17).
     static let accent = Color.adaptive(
-        light: Color(red: 0.85, green: 0.25, blue: 0.15),
-        dark: Color(red: 0.93, green: 0.35, blue: 0.25)
+        light: Color(red: 0.74, green: 0.18, blue: 0.10),
+        dark: Color(red: 0.96, green: 0.42, blue: 0.32)
     )
 
-    /// ntfy priority 5 and 4 on a message (#7). The system's red and orange,
-    /// which already adapt to dark mode and Increase Contrast, so the badge
-    /// reads as a warning rather than as the accent.
-    static let urgent = Color.red
-    static let high = Color.orange
+    /// ntfy priority 5 and 4 on a message (#7): a red and an orange, so the
+    /// badge reads as a warning rather than as the accent.
+    ///
+    /// Not the system's `.red` and `.orange` any more (#17). The badge is a
+    /// caption-sized glyph, and those are 3.6:1 and 2.2:1 on white, which the
+    /// accessibility audit failed. These clear 4.5:1 on the background and on
+    /// the sticky row's `selection`.
+    static let urgent = Color.adaptive(
+        light: Color(red: 0.80, green: 0.10, blue: 0.08),
+        dark: Color(red: 1.00, green: 0.42, blue: 0.38)
+    )
+    static let high = Color.adaptive(
+        light: Color(red: 0.60, green: 0.29, blue: 0.00),
+        dark: Color(red: 1.00, green: 0.62, blue: 0.04)
+    )
 
     /// Hairlines between date groups.
     static let separator = Color.adaptive(

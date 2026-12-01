@@ -20,6 +20,10 @@ enum UITest {
     static let seeded = base + ["-PondpingUITestFixture"]
     /// The second launch of a restore test: keeps what the first one wrote.
     static let keepSettings = "-PondpingUITestKeepSettings"
+    /// AX5, the largest Dynamic Type size, for this launch only (#17). A
+    /// launch argument rather than the simulator's setting, so a failed run
+    /// can't leave the simulator at that size for the next suite.
+    static let largestTextSize = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
 
     /// The corpus's shape, mirrored from `UITestFixture` in the app, which
     /// `UITestFixtureTests` pins.

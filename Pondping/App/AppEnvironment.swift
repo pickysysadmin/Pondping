@@ -267,7 +267,11 @@ final class AppEnvironment {
         // Every store change is also when the relay's set of hashes can move
         // (a subscribe, an unsubscribe, a removed server), and when the badge
         // can (#12). The registrar sends only if the set really changed.
-        let reload: @MainActor () async -> Void = {
+        //
+        // Coalesced (#17): one reload at a time, and the changes that arrive
+        // during one share the next, so a burst of streamed messages isn't a
+        // full reload apiece.
+        let panes = CoalescedReload {
             await sidebar.load()
             // An unsubscribed topic, or a removed server's, drops its critical
             // alerts opt-in (#15). Only after a good load: a failed one has
@@ -282,6 +286,7 @@ final class AppEnvironment {
             await Self.updateBadge(store: store)
             await push.storeDidChange()
         }
+        let reload: @MainActor () async -> Void = { await panes() }
 
         // The live-store test keeps its files next to its store, which its
         // reset removes. Every other test launch gets the scratch folder.
@@ -652,6 +657,9 @@ final class AppEnvironment {
         await UITestFixture.seed(into: store, files: attachments.files)
         if UITestFixture.isLastReadRequested {
             await UITestFixture.seedLastReadTopic(into: store)
+        }
+        if UITestFixture.isLargeRequested {
+            await UITestFixture.seedLargeTopic(into: store)
         }
         // A UI test's deep link arrives here, before the sidebar has loaded,
         // as a tap that launched the app does (#8, #13). It goes through the

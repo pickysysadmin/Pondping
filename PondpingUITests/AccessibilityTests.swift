@@ -1,0 +1,432 @@
+//
+//  AccessibilityTests.swift
+//  PondpingUITests
+//
+
+import XCTest
+
+/// The accessibility pass (#17): Xcode's accessibility audit on every screen,
+/// at the default text size and at the largest accessibility size, plus the
+/// VoiceOver labels the audit can't judge.
+///
+/// `performAccessibilityAudit()` is the audit Accessibility Inspector runs,
+/// driven from a test, so "the Inspector audit is clean" is a test that stays
+/// clean rather than a screenshot of one afternoon. Every issue on a screen is
+/// collected before the test fails, so one run lists all of them.
+///
+/// Adapted from Pondscroll's `AccessibilityTests`, which asserts labels only.
+nonisolated final class AccessibilityTests: XCTestCase {
+
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    // MARK: - Audits
+
+    @MainActor
+    func testMainScreensPassTheAudit() throws {
+        try auditMainScreens(extra: [])
+    }
+
+    /// The same screens at AX5, the largest Dynamic Type size. iOS only: the
+    /// Mac has no Dynamic Type for the audit to check.
+    @MainActor
+    func testMainScreensPassTheAuditAtTheLargestTextSize() throws {
+        #if os(macOS)
+        throw XCTSkip("macOS has no Dynamic Type")
+        #else
+        try auditMainScreens(extra: UITest.largestTextSize)
+        #endif
+    }
+
+    @MainActor
+    func testAddServerAndSubscribePassTheAudit() throws {
+        try auditSheets(extra: [])
+    }
+
+    @MainActor
+    func testAddServerAndSubscribePassTheAuditAtTheLargestTextSize() throws {
+        #if os(macOS)
+        throw XCTSkip("macOS has no Dynamic Type")
+        #else
+        try auditSheets(extra: UITest.largestTextSize)
+        #endif
+    }
+
+    @MainActor
+    func testOnboardingPassesTheAudit() throws {
+        let app = UITest.launch(UITest.base, extra: [OnboardingTests.showWelcome])
+        var issues = Issues()
+        XCTAssertTrue(UITest.element("welcome.root", in: app).waitForExistence(timeout: 10))
+        // A sheet with no title: it has no bar for `sheetTop` to find.
+        audit("welcome", in: app, sheet: "Welcome", into: &issues)
+        issues.assertEmpty()
+    }
+
+    // MARK: - Labels the audit can't judge
+
+    /// A row speaks as one line, with its read state and priority, and offers
+    /// the read toggle as an action. iOS only: AppKit reports an empty label
+    /// for a `List` row's content (Pondscroll's finding, and #7's).
+    @MainActor
+    func testMessageRowsSpeakAsOneLine() throws {
+        #if os(macOS)
+        throw XCTSkip("AppKit reports empty labels for a List row's content")
+        #else
+        let app = UITest.launch()
+        XCTAssertTrue(UITest.select(
+            "sidebar.topic.\(UITest.Fixture.renamedTopic)",
+            expectingTitle: UITest.Fixture.renamedTitle,
+            in: app
+        ))
+        let row = UITest.element("messages.row.\(UITest.Fixture.newestRenamedMessage)", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        let label = row.label
+        XCTAssertTrue(label.hasSuffix("unread"), "the row doesn't say it's unread: \(label)")
+        XCTAssertGreaterThan(label.split(separator: ",").count, 2, "the row reads as a fragment: \(label)")
+        #endif
+    }
+
+    /// The controls that are only an SF Symbol: without a label VoiceOver
+    /// reads the symbol's name.
+    @MainActor
+    func testIconButtonsAreLabelled() {
+        let app = UITest.launch()
+        XCTAssertTrue(UITest.select(
+            "sidebar.topic.\(UITest.Fixture.renamedTopic)",
+            expectingTitle: UITest.Fixture.renamedTitle,
+            in: app
+        ))
+        assertLabel("messages.bar.markAllRead", is: "Mark all as read", in: app)
+        assertLabel("messages.bar.search", is: "Search", in: app)
+
+        UITest.showSidebar(in: app)
+        // `.firstMatch`: a toolbar button's identifier matches its image too.
+        var buttons = ["sidebar.add"]
+        #if os(macOS)
+        // View Options is in the toolbar's overflow on the Mac, behind the
+        // system's "more toolbar items", at the sidebar's default width.
+        buttons.append("sidebar.refresh")
+        #else
+        buttons += ["sidebar.options", "sidebar.settings"]
+        #endif
+        for identifier in buttons {
+            // Any type: on the Mac a toolbar `Menu` is a menu button.
+            let button = UITest.element(identifier, in: app)
+            XCTAssertTrue(button.waitForExistence(timeout: 10), "\(identifier) is missing")
+            // AppKit names a menu button by its title, not its label.
+            #if os(macOS)
+            let name = button.label.isEmpty ? button.title : button.label
+            #else
+            let name = button.label
+            #endif
+            XCTAssertFalse(name.isEmpty, "\(identifier) has no label: \(button.debugDescription)")
+        }
+    }
+
+    // MARK: - Screens
+
+    @MainActor
+    private func auditMainScreens(extra: [String]) throws {
+        let app = UITest.launch(UITest.seeded, extra: extra)
+        var issues = Issues()
+
+        XCTAssertTrue(UITest.element("sidebar.root", in: app).waitForExistence(timeout: 20))
+        audit("sidebar", in: app, into: &issues)
+
+        XCTAssertTrue(UITest.select(
+            "sidebar.topic.\(UITest.Fixture.renamedTopic)",
+            expectingTitle: UITest.Fixture.renamedTitle,
+            in: app
+        ))
+        audit("message list", in: app, into: &issues)
+
+        let newest = UITest.element("messages.row.\(UITest.Fixture.newestRenamedMessage)", in: app)
+        XCTAssertTrue(newest.waitForExistence(timeout: 10))
+        newest.tapOrClick()
+        XCTAssertTrue(UITest.element("detail.body", in: app).waitForExistence(timeout: 10))
+        audit("message detail", in: app, into: &issues)
+        XCTAssertTrue(UITest.goBack(in: app))
+
+        XCTAssertTrue(UITest.openSettings(in: app))
+        audit("settings", in: app, sheet: "Settings", into: &issues)
+        UITest.closeSettings(in: app)
+
+        issues.assertEmpty()
+    }
+
+    @MainActor
+    private func auditSheets(extra: [String]) throws {
+        let app = UITest.launch(UITest.base, extra: extra)
+        var issues = Issues()
+
+        let addServer = UITest.element("sidebar.empty.addServer", in: app)
+        XCTAssertTrue(addServer.waitForExistence(timeout: 10))
+        audit("empty sidebar", in: app, into: &issues)
+        addServer.tapOrClick()
+        let address = UITest.element("addServer.address", in: app)
+        XCTAssertTrue(address.waitForExistence(timeout: 5))
+        audit("add server", in: app, sheet: "Add Server", into: &issues)
+
+        address.tapOrClick()
+        address.typeText("ntfy.example.com")
+        UITest.element("addServer.add", in: app).tapOrClick()
+        let pushDone = UITest.element("pushSetup.done", in: app)
+        XCTAssertTrue(pushDone.waitForExistence(timeout: 10))
+        audit("instant push setup", in: app, sheet: "Instant Push", into: &issues)
+        pushDone.tapOrClick()
+
+        let subscribe = UITest.element("sidebar.empty.subscribe", in: app)
+        XCTAssertTrue(subscribe.waitForExistence(timeout: 10))
+        subscribe.tapOrClick()
+        XCTAssertTrue(UITest.element("subscribe.topic", in: app).waitForExistence(timeout: 5))
+        audit("subscribe", in: app, sheet: "Subscribe", into: &issues)
+        UITest.element("subscribe.cancel", in: app).tapOrClick()
+
+        issues.assertEmpty()
+    }
+
+    // MARK: - Helpers
+
+    /// Every issue the audits found, with the screen it was on.
+    private struct Issues {
+        var found: [String] = []
+
+        func assertEmpty(file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertTrue(
+                found.isEmpty,
+                "\(found.count) accessibility issue(s):\n" + found.joined(separator: "\n"),
+                file: file,
+                line: line
+            )
+        }
+    }
+
+    /// Runs the audit and records every issue instead of failing on the first,
+    /// so one run lists them all. An issue `exemption(for:in:sheet:largestText:)` explains
+    /// away is printed with its reason and doesn't fail the test. `sheet` is
+    /// the title of the sheet on top, if one is.
+    ///
+    /// **Dynamic Type is audited only at the largest size.** At the default
+    /// size the audit reported system `Form` headers and footers, whose fonts
+    /// are plain text styles, as "partially unsupported", and stopped at AX5.
+    /// AX5 is where text that doesn't grow would show, so that run checks it.
+    ///
+    /// **Contrast is audited on its own.** In a run of every type, contrast
+    /// issues came back as a bare `SwiftUI.AccessibilityNode` with no element
+    /// to say where they were; alone, they carry their element and frame.
+    @MainActor
+    private func audit(_ screen: String, in app: XCUIApplication, sheet: String? = nil, into issues: inout Issues) {
+        let largestText = app.launchArguments.contains(UITest.largestTextSize[1])
+        #if os(iOS)
+        var types = XCUIAccessibilityAuditType.all
+        if !largestText { types.remove(.dynamicType) }
+        #else
+        // The Mac runs contrast, hit areas and descriptions only (#17). Its
+        // other checks (roles, parent and child, actions) fail on how SwiftUI
+        // bridges rows and menus to AppKit, and fixing that is #22's.
+        var types: XCUIAccessibilityAuditType = [.contrast, .hitRegion, .sufficientElementDescription]
+        #endif
+        types.remove(.contrast)
+
+        var found: [String] = []
+        for pass in [types, .contrast] {
+            do {
+                try app.performAccessibilityAudit(for: pass) { issue in
+                    let element = issue.element.map {
+                        "\($0.elementType.rawValue) '\($0.identifier)' '\($0.label)' \($0.frame)"
+                    } ?? "no element: \(issue.detailedDescription)"
+                    let line = "[\(screen)] \(issue.compactDescription) — \(element)"
+                    if let reason = Self.exemption(for: issue, in: app, sheet: sheet, largestText: largestText) {
+                        print("[Pondping a11y] exempt (\(reason)): \(line)")
+                    } else {
+                        found.append(line)
+                    }
+                    return true
+                }
+            } catch {
+                found.append("[\(screen)] the audit failed to run: \(error)")
+            }
+        }
+        for line in found { print("[Pondping a11y] \(line)") }
+        if !found.isEmpty {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "a11y-\(screen)"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        issues.found += found
+    }
+
+    /// Why an issue isn't Pondping's to fix, or nil when it is. Each reason was
+    /// checked against a screenshot of the screen it came from (#17), and
+    /// every exempt issue is still printed, so a run shows what was waved
+    /// through.
+    @MainActor
+    private static func exemption(
+        for issue: XCUIAccessibilityAuditIssue,
+        in app: XCUIApplication,
+        sheet: String?,
+        largestText: Bool
+    ) -> String? {
+        // A warning, not a failure: the audit's own band just under the
+        // threshold. It lands on the system's grouped-form header and footer
+        // greys, which Increase Contrast darkens.
+        if issue.auditType == .contrast, issue.compactDescription.localizedCaseInsensitiveContains("nearly") {
+            return "contrast nearly passed"
+        }
+        // A prediction, at the default size, that text "may be clipped at
+        // larger Dynamic Type sizes". The AX5 run of the same screen is the
+        // test of it, and clipping there fails.
+        #if os(iOS)
+        if !largestText, issue.auditType == .textClipped,
+           issue.compactDescription.localizedCaseInsensitiveContains("larger Dynamic Type")
+            || issue.detailedDescription.localizedCaseInsensitiveContains("larger Dynamic Type") {
+            return "checked at AX5"
+        }
+        #endif
+        // An iPad's form sheet leaves the panes visible, dimmed, behind it,
+        // and a modal sheet takes them out of the accessibility tree on
+        // purpose. The audit reads their text off the screenshot and finds no
+        // element for it. Never seen on the iPhone, whose sheets cover the
+        // screen, so it stays strict there.
+        if issue.element == nil, sheet != nil, isRegularWidthIOS,
+           issue.compactDescription.localizedCaseInsensitiveContains("inaccessible text") {
+            return "behind an iPad sheet"
+        }
+        guard let element = issue.element else { return nil }
+        let frame = element.frame
+        #if os(macOS)
+        // SwiftUI's own containers on AppKit: the split view's groups and the
+        // list's scroll view, which have nothing to describe, and the toolbar's
+        // system overflow button.
+        if issue.auditType == .sufficientElementDescription,
+           [.group, .scrollView, .outline, .table].contains(element.elementType)
+            || element.label == "more toolbar items" {
+            return "AppKit container"
+        }
+        // SwiftUI rows made one element (`children: .ignore`) have no AppKit
+        // role. Fixing that, and checking it with VoiceOver, is #22.
+        if issue.compactDescription.localizedCaseInsensitiveContains("unknown role") {
+            return "AppKit row role, #22"
+        }
+        #endif
+        if issue.auditType == .contrast {
+            // WCAG 1.4.3 exempts inactive controls, and a disabled button is
+            // meant to look dim: Add before an address is typed, Reset at the
+            // defaults.
+            if !element.isEnabled { return "disabled control" }
+            // Rows scroll under the floating bottom bar's glass by design. The
+            // audit failed the two rows under it and passed the same list
+            // scrolled, and a six-message list that never reaches the bar.
+            if let bar = bottomBarFrame(in: app), bar.intersects(frame) {
+                return "under the bottom bar"
+            }
+            // The list behind a sheet is dimmed on purpose.
+            if let sheet, let top = sheetTop(sheet, in: app), frame.minY < top {
+                return "behind the sheet"
+            }
+            #if os(macOS)
+            // Sampled from the audit's own screenshots on macOS 27, each of
+            // these is 5.2:1 to 12.9:1: secondary text on the dark sidebar,
+            // the list's subtitle and empty state, a Settings row, the welcome.
+            if Self.macContrastChecked.contains(element.identifier) {
+                return "pixel-checked on the Mac"
+            }
+            #endif
+            // The iPad's sidebar floats over the list as Liquid Glass. The
+            // audit failed text there that samples at 4.7:1 to 16:1 in its own
+            // screenshot, and a list header whose frame runs on under the
+            // glass. The iPhone audits the same sidebar views at full width,
+            // so their colors are still checked.
+            if isRegularWidthIOS, UITest.element("sidebar.root", in: app).frame.intersects(frame) {
+                return "under the iPad's glass sidebar"
+            }
+        }
+        // Both draw in full at the default size and at AX5 (screenshots in
+        // docs/notes/16-accessibility-and-performance.md), and the flag stayed through every
+        // layout change tried: a taller field, padding, a fixed-size text, the
+        // text as its own element. The field's placeholder uses under half
+        // its width at the default size.
+        #if os(iOS)
+        if issue.auditType == .textClipped, Self.drawnInFull.contains(element.identifier) {
+            return "drawn in full"
+        }
+        #endif
+        // Navigation-bar buttons are system Liquid Glass capsules. The audit
+        // failed Cancel's black text on a white capsule for contrast, and the
+        // bar caps its text size by design and offers the Large Content Viewer
+        // instead.
+        #if os(iOS)
+        let systemBarTypes: XCUIAccessibilityAuditType = [.contrast, .dynamicType]
+        #else
+        let systemBarTypes: XCUIAccessibilityAuditType = [.contrast]
+        #endif
+        if systemBarTypes.contains(issue.auditType), isInNavigationBar(element, in: app) {
+            return "system navigation bar"
+        }
+        return nil
+    }
+
+    /// An iPad, or any iOS device showing both columns.
+    @MainActor
+    private static var isRegularWidthIOS: Bool {
+        #if os(iOS)
+        !UITest.isCompact
+        #else
+        false
+        #endif
+    }
+
+    /// Mac text whose contrast was measured from the audit's screenshots.
+    private static let macContrastChecked: Set<String> = [
+        "sidebar.noInstantPush", "sidebar.serverStatus", "messages.subtitle",
+        "messages.empty", "settings.server.ntfy.sh", "welcome.root",
+    ]
+
+    /// Text the audit calls clipped that the screen shows whole (#17).
+    private static let drawnInFull: Set<String> = ["addServer.address", "sidebar.noInstantPush"]
+
+    /// The message list's floating bar, from its end buttons: the bar itself
+    /// carries no identifier, because one on the container would replace its
+    /// children's.
+    @MainActor
+    private static func bottomBarFrame(in app: XCUIApplication) -> CGRect? {
+        let first = app.buttons["messages.bar.markAllRead"].firstMatch
+        let last = app.buttons["messages.bar.typography"].firstMatch
+        guard first.exists, last.exists else { return nil }
+        return first.frame.union(last.frame).insetBy(dx: -Self.barMargin, dy: -Self.barMargin)
+    }
+
+    /// The glass capsule's padding around its buttons, and then some.
+    private static let barMargin: CGFloat = 24
+
+    /// The top of the sheet titled `title`: its navigation bar's top edge.
+    @MainActor
+    private static func sheetTop(_ title: String, in app: XCUIApplication) -> CGFloat? {
+        #if os(macOS)
+        return nil
+        #else
+        let bar = app.navigationBars[title].firstMatch
+        return bar.exists ? bar.frame.minY : nil
+        #endif
+    }
+
+    @MainActor
+    private static func isInNavigationBar(_ element: XCUIElement, in app: XCUIApplication) -> Bool {
+        #if os(macOS)
+        let bars = app.toolbars.allElementsBoundByIndex
+        #else
+        let bars = app.navigationBars.allElementsBoundByIndex
+        #endif
+        let frame = element.frame
+        return bars.contains { $0.frame.insetBy(dx: -1, dy: -1).contains(frame) }
+    }
+
+    @MainActor
+    private func assertLabel(_ identifier: String, is expected: String, in app: XCUIApplication) {
+        let element = app.buttons[identifier].firstMatch
+        XCTAssertTrue(element.waitForExistence(timeout: 10), "\(identifier) is missing")
+        XCTAssertEqual(element.label, expected, "\(identifier) reads the wrong label")
+    }
+}
