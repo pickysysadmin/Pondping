@@ -3,8 +3,8 @@
 
     python3 pondping_icon.py                      # writes out/AppIcon-1024.png + out/sheet.png (all variants)
     python3 pondping_icon.py --variant bell       # render another variant as out/AppIcon-1024.png
-    python3 pondping_icon.py --appiconset PATH    # also write PATH/AppIcon-1024.png + Contents.json (Xcode)
-    python3 pondping_icon.py --check AppIcon-1024.png   # exit 1 if the PNG's pixels differ from the code
+    python3 pondping_icon.py --appiconset PATH    # also write the light + dark PNGs and Contents.json (Xcode)
+    python3 pondping_icon.py --check PATH         # exit 1 if a PNG or appiconset's pixels differ from the code
 
 Everything is drawn in code on a 64x64 canvas and scaled x16 nearest-neighbour to
 1024x1024: opaque, square, no alpha (iOS applies the rounded mask itself).
@@ -203,7 +203,7 @@ def bell():
 
 
 def night():
-    """Example variation: the night scene with the '!' bubble (e.g. for a dark-mode icon)."""
+    """The iOS dark-mode icon: the night scene with the same '!' bubble."""
     cv = night_pond(cx=24)
     speech(cv, 39, 4, 57, 19, [(42, 16), (48, 18), (46, 24)])
     gp.sprite(ImageDraw.Draw(cv), BANG, 47, 8, BANG_COLS, outline=hexc("ffffff"))
@@ -225,6 +225,8 @@ def head():
 
 VARIANTS = {"pondping": pondping, "bell": bell, "night": night, "head": head}
 DEFAULT = "pondping"
+DARK_DEFAULT = "night"                    # iOS dark-appearance icon
+LIGHT_FILE, DARK_FILE = "AppIcon-1024.png", "AppIcon-Dark-1024.png"
 
 
 # ---------------------------------------------------------------- output
@@ -266,16 +268,18 @@ def sheet(icons, path):
     sh.save(path)
 
 
-def write_appiconset(img, folder):
-    """Write the 1024 PNG and point the existing Contents.json slots at it.
+def write_appiconset(img, dark, folder):
+    """Write the light and dark 1024 PNGs and point the existing Contents.json slots at them.
 
-    Pondping is multiplatform, so the set also has a dark iOS slot and the Mac sizes. Rewriting
-    Contents.json from scratch (iOS-only) would silently drop the Mac icon (#30). Instead this
-    fills the iOS light + dark slots and the Mac 512@2x slot, leaving any other entries alone;
-    actool derives the smaller Mac sizes from the 1024.
+    Pondping is multiplatform, so the set has iOS light and dark slots plus the Mac sizes.
+    Rewriting Contents.json from scratch (iOS-only) would silently drop the Mac icon (#30).
+    Instead this fills the iOS light slot and the Mac 512@2x slot with the day icon and the
+    iOS dark slot with the night one, leaving any other entries alone. The Mac has no dark
+    app icon slot, so it always shows the day icon; actool derives its smaller sizes.
     """
     folder.mkdir(parents=True, exist_ok=True)
-    img.save(folder / "AppIcon-1024.png")
+    img.save(folder / LIGHT_FILE)
+    dark.save(folder / DARK_FILE)
     path = folder / "Contents.json"
     contents = json.loads(path.read_text()) if path.exists() else {
         "images": [{"idiom": "universal", "platform": "ios", "size": "1024x1024"},
@@ -284,34 +288,56 @@ def write_appiconset(img, folder):
                    {"idiom": "mac", "scale": "2x", "size": "512x512"}],
         "info": {"author": "xcode", "version": 1}}
     for slot in contents["images"]:
-        if slot.get("platform") == "ios" or (slot.get("idiom") == "mac" and slot.get("size") == "512x512"
-                                             and slot.get("scale") == "2x"):
-            slot["filename"] = "AppIcon-1024.png"
+        is_dark = any(a.get("value") == "dark" for a in slot.get("appearances", []))
+        if slot.get("platform") == "ios":
+            slot["filename"] = DARK_FILE if is_dark else LIGHT_FILE
+        elif slot.get("idiom") == "mac" and slot.get("size") == "512x512" and slot.get("scale") == "2x":
+            slot["filename"] = LIGHT_FILE
     path.write_text(json.dumps(contents, indent=2) + "\n")
+
+
+def same_pixels(png, img):
+    old = Image.open(png).convert("RGB")
+    return old.size == img.size and ImageChops.difference(old, img.convert("RGB")).getbbox() is None
+
+
+def check(target, variant, dark_variant):
+    """A PNG is compared with --variant; an .appiconset folder has both its PNGs compared."""
+    pairs = ([(target / LIGHT_FILE, variant), (target / DARK_FILE, dark_variant)] if target.is_dir()
+             else [(target, variant)])
+    ok = True
+    for png, name in pairs:
+        if same_pixels(png, render(name)):
+            print(f"OK: {png} ({name})")
+        else:
+            print(f"DIFFERS: {png} is not what the code draws for '{name}'")
+            ok = False
+    return ok
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--variant", default=DEFAULT, choices=sorted(VARIANTS))
+    ap.add_argument("--dark-variant", default=DARK_DEFAULT, choices=sorted(VARIANTS),
+                    help="the iOS dark-appearance icon")
     ap.add_argument("--out", type=pathlib.Path, default=HERE / "out")
     ap.add_argument("--appiconset", type=pathlib.Path, help="e.g. Pondping/Assets.xcassets/AppIcon.appiconset")
-    ap.add_argument("--check", type=pathlib.Path, help="compare this PNG against the rendered --variant")
+    ap.add_argument("--check", type=pathlib.Path,
+                    help="compare a PNG (against --variant) or an .appiconset folder (both icons) with the code")
     a = ap.parse_args()
 
-    img = render(a.variant)
     if a.check:
-        old = Image.open(a.check).convert("RGB")
-        same = old.size == img.size and ImageChops.difference(old, img.convert("RGB")).getbbox() is None
-        print("OK" if same else f"DIFFERS: {a.check} is not what the code draws for '{a.variant}'")
-        sys.exit(0 if same else 1)
+        sys.exit(0 if check(a.check, a.variant, a.dark_variant) else 1)
 
+    img, dark = render(a.variant), render(a.dark_variant)
     a.out.mkdir(parents=True, exist_ok=True)
-    img.save(a.out / "AppIcon-1024.png")
+    img.save(a.out / LIGHT_FILE)
+    dark.save(a.out / DARK_FILE)
     sheet({n: render(n) for n in VARIANTS}, a.out / "sheet.png")
-    print(f"wrote {a.out / 'AppIcon-1024.png'} ({a.variant}) + {a.out / 'sheet.png'}")
+    print(f"wrote {a.out / LIGHT_FILE} ({a.variant}), {a.out / DARK_FILE} ({a.dark_variant}) + {a.out / 'sheet.png'}")
     if a.appiconset:
-        write_appiconset(img, a.appiconset)
-        print(f"wrote {a.appiconset}/AppIcon-1024.png + Contents.json")
+        write_appiconset(img, dark, a.appiconset)
+        print(f"wrote {a.appiconset}/{LIGHT_FILE}, {DARK_FILE} + Contents.json")
 
 
 if __name__ == "__main__":

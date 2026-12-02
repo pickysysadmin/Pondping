@@ -11,7 +11,7 @@ Pondping-specific drawing in `pondping_icon.py`.
 |---|---|
 | `pondping_icon.py` | The generator: scenes, the app icon, example variants, CLI |
 | `goosepix.py` | The toolkit: goose geometry, palette, rasteriser, rim shading, outline, sprites, gradients |
-| `out/AppIcon-1024.png` | Render output, gitignored. The shipped copy is in `Pondping/Assets.xcassets/AppIcon.appiconset/` |
+| `out/AppIcon-1024.png`, `out/AppIcon-Dark-1024.png` | Render output, gitignored. The shipped copies are in `Pondping/Assets.xcassets/AppIcon.appiconset/` |
 | `out/sheet.png` | Every variant masked like iOS at 256/120/60/40 px on dark and light backgrounds |
 
 Only **Pillow** is needed. No numpy, no browser, no fonts (the sheet labels fall back to
@@ -28,17 +28,21 @@ From the repo root, with `PY=/tmp/goosevenv/bin/python` and `PYTHONDONTWRITEBYTE
 so no `__pycache__` lands in `docs/`:
 
 ```bash
-$PY docs/logos/pondping_icon.py                          # out/AppIcon-1024.png + out/sheet.png
-$PY docs/logos/pondping_icon.py --variant night          # render a different variant as the icon
+$PY docs/logos/pondping_icon.py                          # out/AppIcon-1024.png, out/AppIcon-Dark-1024.png, out/sheet.png
+$PY docs/logos/pondping_icon.py --variant bell           # a different variant as the day icon
+$PY docs/logos/pondping_icon.py --dark-variant head      # a different variant as the dark icon
 $PY docs/logos/pondping_icon.py --appiconset Pondping/Assets.xcassets/AppIcon.appiconset
-$PY docs/logos/pondping_icon.py --check Pondping/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
+$PY docs/logos/pondping_icon.py --check Pondping/Assets.xcassets/AppIcon.appiconset
 ```
 
-- `--appiconset` writes `AppIcon-1024.png` and points the existing `Contents.json` at it: the
-  iOS light and dark slots and the Mac 512@2x slot. Other entries are left alone, so the Mac
-  icon survives (#30). Xcode derives every smaller size from the 1024.
-- `--check` exits 1 if the committed PNG's pixels differ from what the code draws. Run it after
-  touching either the code or the PNG. It compares pixels, not bytes, so a Pillow upgrade that
+- `--appiconset` writes `AppIcon-1024.png` (`--variant`, default `pondping`) into the iOS light
+  slot and the Mac 512@2x slot, and `AppIcon-Dark-1024.png` (`--dark-variant`, default `night`)
+  into the iOS dark slot. It edits the existing `Contents.json` rather than rewriting it, so
+  the Mac entries survive (#30). Xcode derives every smaller size from the 1024s.
+- The Mac has no dark app-icon slot, so it always shows the day icon.
+- `--check` exits 1 if committed pixels differ from what the code draws. Given the
+  `.appiconset` folder it checks both icons; given a single PNG it checks it against
+  `--variant`. Run it after touching either the code or a PNG. It compares pixels, not bytes, so a Pillow upgrade that
   changes PNG compression won't trip it.
 
 ## How the style works
@@ -97,14 +101,14 @@ Building blocks in `pondping_icon.py`:
 | `gp.palette(**overrides)` | Goose colours, e.g. `gp.palette(body="7a4e2e")` for night |
 | `gp.scarf(...)`, `gp.toque(...)` | Wardrobe (draw after the goose), e.g. a seasonal icon |
 
-Included examples: `bell` (bell in the bubble), `night` (a starting point for a dark-mode
-icon), `head` (close-up crop). The dark slot currently reuses the day icon. For a separate
-dark or tinted icon, render a variant to its own PNG and set it as that slot's `filename` in
-`Contents.json` (the `--appiconset` writer would then need to skip that slot).
+Variants: `pondping` (the day icon), `night` (the iOS dark-mode icon: same goose and bubble on
+a night pond), and the examples `bell` (bell in the bubble) and `head` (close-up crop). There's
+no tinted icon yet; iOS tints the day icon itself. A tinted one would be another slot with the
+`tinted` appearance and another file in `write_appiconset`.
 
 The Mac gets the same square image, and actool shrinks it for 16 and 32 pt, which a 64 px
 pixel grid can't do crisply. If that matters later, an Icon Composer `.icon` built from a
 separate background and goose layer is the fix.
 
 To ship a new icon: render it, review `out/sheet.png`, then run with `--appiconset` and
-commit the PNG together with the code change.
+commit the PNGs together with the code change.
