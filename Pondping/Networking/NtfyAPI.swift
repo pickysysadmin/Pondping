@@ -17,6 +17,8 @@ nonisolated protocol NtfyAPI: Sendable {
     func verifyCredentials() async throws
     /// A live subscription that reconnects by itself (`NtfySubscription`).
     func events(topics: [String]) -> AsyncStream<NtfySubscription.Event>
+    /// Marks a sequence read on the server (#28). See `NtfyClient.clear`.
+    func clear(topic: String, sequenceID: String) async throws
 }
 
 /// Builds the API for one server with its credentials.
@@ -49,6 +51,8 @@ nonisolated struct OfflineNtfyAPI: NtfyAPI {
     }
 
     func verifyCredentials() async throws {}
+
+    func clear(topic: String, sequenceID: String) async throws {}
 
     func events(topics: [String]) -> AsyncStream<NtfySubscription.Event> {
         // Connected, then quiet until cancelled.

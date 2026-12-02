@@ -29,6 +29,7 @@ nonisolated final class SettingsTests: XCTestCase {
             "settings.messageOrder",
             "settings.reading.marksReadOnOpen",
             "settings.reading.rendersMarkdown",
+            "settings.reading.syncsReadState",
             "settings.notifications.status",
             "settings.storage.attachmentPolicy",
             "settings.storage.sizeLimit",
@@ -36,6 +37,9 @@ nonisolated final class SettingsTests: XCTestCase {
             "settings.about.acknowledgements",
         ] {
             XCTAssertTrue(UITest.scrollTo(identifier, in: app), "\(identifier) should be in Settings")
+            if identifier == "settings.reading.syncsReadState" {
+                XCTAssertTrue(UITest.isOn(identifier, in: app), "read sync is on by default (#28)")
+            }
         }
 
         UITest.element("settings.about.acknowledgements", in: app).tapOrClick()

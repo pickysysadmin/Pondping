@@ -116,9 +116,12 @@ struct RootView: View {
             environment.readingSession.setOpenMessageID(path.last)
         }
         // Every read-state change reloads the sidebar, so its total is the
-        // signal for the Dock and Home Screen badge (#16).
+        // signal for the Dock and Home Screen badge (#16), and for sending
+        // the reads to the server (#28). Separate tasks, so a slow server
+        // never holds up the badge.
         .onChange(of: environment.sidebar.totalUnread) {
             Task { await environment.refreshBadge() }
+            Task { await environment.readSync.send() }
         }
         .onChange(of: environment.openRequest) { _, request in
             if let request { handleOpen(request) }
@@ -161,6 +164,8 @@ struct RootView: View {
                     await environment.pruner.pruneIfDue()
                     await environment.sync.startLive()
                 }
+                // Reads queued while offline, or before a quit (#28).
+                Task { await environment.readSync.send() }
             case .background:
                 environment.sync.stopLive()
                 environment.pruner.scheduleBackgroundPrune()

@@ -88,6 +88,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         var result = RemovalResult()
         for subscription in subscriptions {
             result.merge(try deleteMessages(subscriptionID: subscription.id))
+            try deletePendingClears(subscriptionID: subscription.id)
             modelContext.delete(subscription)
         }
         try modelContext.delete(model: Server.self, where: #Predicate { $0.id == serverID })
@@ -127,6 +128,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     @discardableResult
     func deleteSubscription(id: UUID) throws -> RemovalResult {
         let result = try deleteMessages(subscriptionID: id)
+        try deletePendingClears(subscriptionID: id)
         let subscriptionID = id
         try modelContext.delete(model: Subscription.self, where: #Predicate { $0.id == subscriptionID })
         try modelContext.save()
@@ -190,6 +192,10 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
                 row.apply(message)
                 row.isRead = false
                 row.readAt = nil
+                // A clear queued for the old content would name this
+                // sequence, and so clear the new content, unread, everywhere
+                // (#28).
+                try dropClears(for: [row])
                 known[message.id] = row
                 inserted.append(row.messageID)
             } else if let row = Message(message, subscriptionID: subscriptionID) {
@@ -266,14 +272,21 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
 
     func setRead(_ ids: [MessageID], _ isRead: Bool) throws {
         let now = Date.now
+        var changed: [Message] = []
         for (subscriptionID, group) in Dictionary(grouping: ids, by: \.subscriptionID) {
             let rows = try fetchMessages(withNtfyIDs: group.map(\.ntfyID), subscriptionID: subscriptionID)
             // Only on a real transition, so marking a read message read again
-            // doesn't move when it was first read.
+            // doesn't move when it was first read, or queue a second clear.
             for row in rows.values where row.isRead != isRead {
                 row.isRead = isRead
                 row.readAt = isRead ? now : nil
+                changed.append(row)
             }
+        }
+        if isRead {
+            try enqueueClears(for: changed)
+        } else {
+            try dropClears(for: changed)
         }
         try modelContext.save()
     }
@@ -305,6 +318,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
             row.isRead = true
             row.readAt = now
         }
+        try enqueueClears(for: unread)
 
         // The marker goes to the newest message the reader saw, read or not,
         // so a message they'd already opened individually still counts as
@@ -365,6 +379,34 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
             row.isRead = true
             row.readAt = now
         }
+        try modelContext.save()
+    }
+
+    // MARK: - Read sync (#28)
+
+    func pendingClears(limit: Int) throws -> [PendingClearSnapshot] {
+        var descriptor = FetchDescriptor<PendingClear>(
+            sortBy: [SortDescriptor(\.messageTime, order: .reverse)]
+        )
+        descriptor.fetchLimit = limit
+        return try modelContext.fetch(descriptor).map {
+            PendingClearSnapshot(subscriptionID: $0.subscriptionID, sequenceID: $0.sequenceID)
+        }
+    }
+
+    func removePendingClears(_ clears: [PendingClearSnapshot]) throws {
+        guard !clears.isEmpty else { return }
+        for (subscriptionID, group) in Dictionary(grouping: clears, by: \.subscriptionID) {
+            for row in try fetchPendingClears(sequenceIDs: group.map(\.sequenceID), subscriptionID: subscriptionID) {
+                modelContext.delete(row)
+            }
+        }
+        try modelContext.save()
+    }
+
+    func removeAllPendingClears() throws {
+        guard try modelContext.fetchCount(FetchDescriptor<PendingClear>()) > 0 else { return }
+        try modelContext.delete(model: PendingClear.self)
         try modelContext.save()
     }
 
@@ -484,6 +526,45 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
 
         try modelContext.delete(model: Message.self, where: predicate)
         return RemovalResult(messageCount: count, attachmentLocalPaths: paths)
+    }
+
+    /// Queues a clear for each row's sequence, once (#28). The caller saves,
+    /// in the same save as the read state, so a read is never stored without
+    /// its clear or the other way round.
+    private func enqueueClears(for rows: [Message]) throws {
+        for (subscriptionID, group) in Dictionary(grouping: rows, by: \.subscriptionID) {
+            var queued = Set(try fetchPendingClears(sequenceIDs: group.map(\.sequenceID), subscriptionID: subscriptionID)
+                .map(\.sequenceID))
+            for row in group where queued.insert(row.sequenceID).inserted {
+                modelContext.insert(PendingClear(subscriptionID: subscriptionID, sequenceID: row.sequenceID, messageTime: row.time))
+            }
+        }
+    }
+
+    /// Drops the queued clears for these rows' sequences. The caller saves.
+    private func dropClears(for rows: [Message]) throws {
+        for (subscriptionID, group) in Dictionary(grouping: rows, by: \.subscriptionID) {
+            for row in try fetchPendingClears(sequenceIDs: group.map(\.sequenceID), subscriptionID: subscriptionID) {
+                modelContext.delete(row)
+            }
+        }
+    }
+
+    /// A gone subscription's queued clears. The caller saves.
+    private func deletePendingClears(subscriptionID: UUID) throws {
+        try modelContext.delete(model: PendingClear.self, where: #Predicate { $0.subscriptionID == subscriptionID })
+    }
+
+    private func fetchPendingClears(sequenceIDs: [String], subscriptionID: UUID) throws -> [PendingClear] {
+        var found: [PendingClear] = []
+        let unique = Array(Set(sequenceIDs))
+        for start in stride(from: 0, to: unique.count, by: Self.fetchBatchSize) {
+            let batch = Array(unique[start..<min(start + Self.fetchBatchSize, unique.count)])
+            found += try modelContext.fetch(FetchDescriptor<PendingClear>(predicate: #Predicate {
+                $0.subscriptionID == subscriptionID && batch.contains($0.sequenceID)
+            }))
+        }
+        return found
     }
 
     /// A scope as the two values a message predicate needs. `anySubscription` is

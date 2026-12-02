@@ -240,6 +240,39 @@ nonisolated final class Message {
     }
 }
 
+// MARK: - PendingClear
+
+/// A read the server hasn't been told about yet (#28).
+///
+/// ntfy's `PUT /<topic>/<sequence_id>/clear` is how the web app and Pondping
+/// on the reader's other devices learn that a message was read. The request
+/// can't always go at once: the device is offline, or a mark-all is more
+/// requests than the server's rate limit lets through in one go. So the read
+/// is written here in the same save as the read state itself, and
+/// `ReadSyncSender` works through the rows. A row in the store survives a
+/// quit, which an in-memory queue wouldn't.
+///
+/// Keyed by sequence rather than message id, because that's what a clear
+/// names, and an update (#6) keeps the sequence while changing the id.
+@Model
+nonisolated final class PendingClear {
+    #Unique<PendingClear>([\.subscriptionID, \.sequenceID])
+
+    /// `Subscription.id`. The server and topic are looked up when it's sent,
+    /// so a server's change of address in between doesn't strand it.
+    var subscriptionID: UUID
+    var sequenceID: String
+    /// The message's server time, so the newest reads go first: the ones
+    /// still in the server's cache and on the reader's other screens.
+    var messageTime: Date
+
+    init(subscriptionID: UUID, sequenceID: String, messageTime: Date) {
+        self.subscriptionID = subscriptionID
+        self.sequenceID = sequenceID
+        self.messageTime = messageTime
+    }
+}
+
 // MARK: - Schema
 
 /// The first schema, named so the next one can be migrated *to* rather than
@@ -259,12 +292,24 @@ nonisolated enum PondpingSchemaV1: VersionedSchema {
     }
 }
 
-/// Empty on purpose. See `PondpingSchemaV1`. Adding a version means adding it
-/// to `schemas` *and* the stage that gets rows there.
-nonisolated enum PondpingMigrationPlan: SchemaMigrationPlan {
-    static var schemas: [any VersionedSchema.Type] { [PondpingSchemaV1.self] }
+/// Adds `PendingClear`, the outbox for read sync (#28). Every V1 model is
+/// unchanged, so the stage to it is lightweight.
+nonisolated enum PondpingSchemaV2: VersionedSchema {
+    static var versionIdentifier: Schema.Version { Schema.Version(2, 0, 0) }
 
-    static var stages: [MigrationStage] { [] }
+    static var models: [any PersistentModel.Type] {
+        [Server.self, Subscription.self, Message.self, PendingClear.self]
+    }
+}
+
+/// Adding a version means adding it to `schemas` *and* the stage that gets
+/// rows there. See `PondpingSchemaV1`.
+nonisolated enum PondpingMigrationPlan: SchemaMigrationPlan {
+    static var schemas: [any VersionedSchema.Type] { [PondpingSchemaV1.self, PondpingSchemaV2.self] }
+
+    static var stages: [MigrationStage] {
+        [.lightweight(fromVersion: PondpingSchemaV1.self, toVersion: PondpingSchemaV2.self)]
+    }
 }
 
 /// The one place a container is built, so the app, the extension and the tests
@@ -273,7 +318,7 @@ nonisolated enum PondpingSchema {
 
     static let appGroupIdentifier = "group.ca.pickysysadmin.Pondping"
 
-    static var models: [any PersistentModel.Type] { PondpingSchemaV1.models }
+    static var models: [any PersistentModel.Type] { PondpingSchemaV2.models }
 
     /// Where a container keeps its rows.
     nonisolated enum Location: Sendable, Equatable {

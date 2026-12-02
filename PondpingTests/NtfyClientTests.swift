@@ -109,6 +109,44 @@ struct NtfyClientTests {
         #expect(StubURLProtocol.requests.first?.authorization == "Bearer tk_AgQdq7mVBoFD37zQVN29RhuMzNIz2")
     }
 
+    // MARK: Clear (#28)
+
+    @Test("A clear is a PUT to the sequence's clear path, with the credentials")
+    func clearRequest() async throws {
+        StubURLProtocol.install { _ in .ok(#"{"id":"c1","event":"message_clear","topic":"alerts","sequence_id":"s1"}"#) }
+        defer { StubURLProtocol.reset() }
+
+        try await makeClient(.token("tk_AgQdq7mVBoFD37zQVN29RhuMzNIz2")).clear(topic: "alerts", sequenceID: "s1")
+
+        let request = try #require(StubURLProtocol.requests.first)
+        #expect(request.method == "PUT")
+        #expect(request.path == "/alerts/s1/clear")
+        #expect(request.authorization == "Bearer tk_AgQdq7mVBoFD37zQVN29RhuMzNIz2")
+    }
+
+    @Test("A clear for read-only credentials is unauthorized; an old server's 404 is a plain failure")
+    func clearRefusals() async throws {
+        StubURLProtocol.install { _ in .status(403) }
+        await #expect(throws: NtfyError.unauthorized(status: 403)) {
+            try await makeClient().clear(topic: "alerts", sequenceID: "s1")
+        }
+        StubURLProtocol.install { _ in .status(404) }
+        await #expect(throws: NtfyError.httpFailure(status: 404)) {
+            try await makeClient().clear(topic: "alerts", sequenceID: "s1")
+        }
+        StubURLProtocol.reset()
+    }
+
+    @Test("A sequence id that would change the URL is never requested")
+    func clearInvalidSequence() async {
+        StubURLProtocol.install { _ in .ok("") }
+        defer { StubURLProtocol.reset() }
+        await #expect(throws: NtfyError.invalidTopic("a/b")) {
+            try await makeClient().clear(topic: "alerts", sequenceID: "a/b")
+        }
+        #expect(StubURLProtocol.requests.isEmpty)
+    }
+
     @Test("401 and 403 are unauthorized, and not worth retrying")
     func unauthorized() async throws {
         for status in [401, 403] {

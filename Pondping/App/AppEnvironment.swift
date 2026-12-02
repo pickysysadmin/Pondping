@@ -92,6 +92,8 @@ final class AppEnvironment {
     let messageList: MessageListModel
     let credentials: any NtfyCredentialStoring
     let sync: SyncEngine
+    /// Tells the server what the reader read (#28).
+    let readSync: ReadSyncSender
     let subscriptionManager: SubscriptionManager
     let attachments: AttachmentDownloader
     /// Retention (#11).
@@ -334,8 +336,17 @@ final class AppEnvironment {
             didRemove: removeFiles
         )
         self.sync = sync
+        let readSync = ReadSyncSender(
+            subscriptions: store,
+            messages: store,
+            credentials: credentials,
+            makeAPI: makeAPI,
+            isEnabled: { settings.syncsReadState }
+        )
+        self.readSync = readSync
         self.backgroundRefresh = BackgroundRefresh {
             await sync.refresh()
+            await readSync.send()
             await pruner.pruneIfDue()
             guard pushEnabled else { return }
             PushTokenBroker.shared.listen(Self.tokenHandler(push))
@@ -444,6 +455,9 @@ final class AppEnvironment {
         case .markRead(let id):
             try? await store.setRead([id], true)
             await extensionDidChangeStore()
+            // Can be a background launch with no window, so nothing else
+            // would send it (#28).
+            await readSync.send()
         case .view(let id, let index):
             guard let message = try? await store.message(id: id) else { return }
             let actions = NotificationActions.viewActions(message.actions)

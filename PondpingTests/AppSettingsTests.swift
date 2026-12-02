@@ -26,6 +26,7 @@ struct AppSettingsTests {
         #expect(settings.messageOrder == .newestFirst)
         #expect(settings.marksReadOnOpen == true)
         #expect(settings.rendersMarkdown == true)
+        #expect(settings.syncsReadState == true)
         #expect(settings.isListTypographyDefault)
         #expect(settings.isBodyTypographyDefault)
     }
@@ -44,6 +45,7 @@ struct AppSettingsTests {
         first.messageOrder = .oldestFirst
         first.marksReadOnOpen = false
         first.rendersMarkdown = false
+        first.syncsReadState = false
 
         let second = AppSettings(storage: storage)
         #expect(second.listFontSize == 20)
@@ -56,6 +58,7 @@ struct AppSettingsTests {
         #expect(second.messageOrder == .oldestFirst)
         #expect(second.marksReadOnOpen == false)
         #expect(second.rendersMarkdown == false)
+        #expect(second.syncsReadState == false)
     }
 
     @Test("The list and the body are separate settings")

@@ -1,0 +1,128 @@
+# Read sync across devices (#28)
+
+These decisions were made on 2026-12-01. Before this, reading a message on the iPhone left it
+unread on the Mac and in the ntfy web UI.
+
+## What's there
+
+| File | Contents |
+|------|----------|
+| `Persistence/Models.swift` | `PendingClear`, `PondpingSchemaV2`, and the first stage in `PondpingMigrationPlan` (lightweight, V1 → V2) |
+| `Persistence/SwiftDataStore.swift` | Queues clears in `setRead` and `markAllRead`, drops them on unread, on an update and on unsubscribe, plus `pendingClears(limit:)`, `removePendingClears(_:)` and `removeAllPendingClears()` |
+| `Networking/NtfyClient.swift` | `clear(topic:sequenceID:)`, which is `PUT <base>/<topic>/<seq>/clear`. It's also on `NtfyAPI` |
+| `Sync/ReadSyncSender.swift` | Drains the queue |
+| `Features/Settings/AppSettings.swift`, `SettingsView.swift` | `syncsReadState`, shown in the Reading section as "Sync Read Status with Server" |
+| `App/AppEnvironment.swift`, `App/RootView.swift` | Where the sender is built and what triggers it |
+
+## How ntfy does it
+
+ntfy 2.16 added `PUT /<topic>/<sequence_id>/clear`, with the alias `/read`. A `GET` form of it
+arrived in 2.25. The call publishes a `message_clear` event for the sequence. The ntfy docs say
+the web app and the Android app use it to mark the message read and dismiss its notification.
+Pondping already acted on it: `SyncEngine.apply` calls `markRead(sequenceIDs:)` (#6), and #26
+then removes the delivered banner. So the only new part was sending it.
+
+These were checked in the server's `server/server.go` on `main`:
+- **Write access is required.** The route is wrapped in `authorizeTopicWrite` and
+  `limitRequestsWithTopic`, so read-only credentials get a 403.
+- **The clear is stored in the message cache**, like any message. A device that was offline
+  gets it on its next `since=` poll.
+- **It isn't forwarded upstream.** `handleActionMessage` dispatches without the `upstream`
+  flag, so the relay never hears of it. That also means no "New message" push appears on
+  the other devices.
+- **A message published without a sequence id gets `SequenceID = ID`.** Clearing by
+  `Message.sequenceID`, which defaults to `ntfyID`, therefore matches plain messages too.
+
+**The web UI doesn't go the other way.** Its `Api.js` has no clear call. `markNotificationRead`
+and `markNotificationsRead` in `SubscriptionManager.js` only write to its local IndexedDB. A
+read in Pondping reaches the web UI, but a read in the web UI doesn't reach Pondping. That
+would need a change in ntfy itself.
+
+## Decisions
+
+**On by default, with a switch.** Eric decided this, because it sends something new off the
+device. It goes only to the reader's own ntfy server, which already has every message, and it
+carries a sequence id and nothing else. Nothing new reaches the relay, Cloudflare or Apple.
+Turning the switch off empties the queue without sending, so turning it back on doesn't
+release a backlog of old reads.
+
+**A persistent outbox, not an in-memory queue.** This was also Eric's call. A mark-all can be
+hundreds of requests. ntfy's default visitor limit is a burst of 60 and then one every 5 s,
+and the device may be offline. `PendingClear` rows survive a quit. That needed schema V2, the
+first real migration stage. It's lightweight because V2 only adds an entity, and
+`ReadSyncTests.migratesFromV1` opens a V1 file to prove it.
+
+**What queues a clear:**
+- `setRead(_, true)`, but only when a row really goes from unread to read. Every
+  reader-initiated read goes through it: opening a message, the swipe, the detail's toggle,
+  and the notification's Mark as Read.
+- `markAllRead`, for every row it marks.
+
+**What doesn't:**
+- **`markRead(sequenceIDs:)`, which is a clear from the server.** Echoing it back would bounce
+  every read between devices forever.
+- **The last-read marker and seen rows.** The marker is a position, not read state (#8).
+
+**What drops one:**
+- **Marking the message unread before the clear is sent.** ntfy has no "unclear", so unread
+  stays local once the clear has gone.
+- **An update (#6) to the sequence.** It's new, unread content, and a clear queued for the old
+  content would clear it everywhere.
+- **Unsubscribing, or removing the server.**
+
+The outbox is keyed by `(subscriptionID, sequenceID)`. A sequence is what a clear names, and
+it survives an update's change of id. Clears go **newest message first**, because those are
+the ones still in the server's cache and on the reader's other screens.
+
+## The sender
+
+`ReadSyncSender` runs one drain at a time, coalesced with `CoalescedReload`. It reads 50 rows
+per batch, and reloads servers and subscriptions for each batch. Responses:
+
+| Response | What happens |
+|---|---|
+| 2xx | The row goes |
+| 401/403 | The row goes, and the topic is skipped **for this launch**. Read-only credentials are the server's choice, not an error to show |
+| 404/405 | The row goes, and the whole server is skipped for this launch. It's older than 2.16 |
+| Another non-retryable 4xx, or an invalid sequence id | The row goes |
+| 429, 5xx, 408, `URLError` | Everything stays, the drain stops, and a retry is scheduled after 30 s, 60 s, 2, 5, then 10 min |
+
+**Stopping on a retryable failure** rather than moving to the next row keeps a rate limit from
+being hammered. With a second server, the first server's 429 delays the second one's clears
+too. That's acceptable at one or two servers.
+
+**Triggers:**
+- A change of `sidebar.totalUnread` in `RootView`, which is how every in-app read shows up.
+- Coming to the foreground.
+- Background refresh.
+- The router's `.markRead`, which can be a background launch with no window.
+- Flipping the setting.
+
+An empty queue costs one fetch.
+
+## Tests
+
+- **`ReadSyncTests`** covers the queue and the sender against `StubNtfyAPI`. The stub now
+  records clears and takes a `clearHandler`. The suite has 14 tests, including a V1 → V2
+  migration.
+- **`NtfyClientTests`** covers the clear request and its refusals.
+- **`AppSettingsTests`** covers the default and the round trip.
+- **The Settings UI test** checks that the switch is there and on.
+- **A UI-test helper fix.** The longer Reading footer moved where `scrollTo` stops, and in the
+  full suite it left Retention's picker under the navigation bar. A tap there opened no menu.
+  `UITest.choose` now swipes the row clear of the bar before tapping it. Before the fix, the
+  suite failed twice in a row with this change and passed on the base commit.
+
+## Checked by hand
+
+Not yet. On Eric's server, which needs ntfy 2.16 or later:
+1. Mark a message read on the iPhone.
+2. The ntfy web UI should show it read.
+3. Pondping on the Mac should mark it read, and clear its banner, on its next sync (live
+   stream or foreground).
+
+## For later issues
+
+- A skipped topic or server is forgotten at relaunch. If credentials gain write access mid-launch,
+  reads keep going unsynced until the next launch.
+- If ntfy's web app ever sends clears, the other direction works with no change here.

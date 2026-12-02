@@ -368,6 +368,16 @@ enum UITest {
     static func choose(_ option: String, in identifier: String, app: XCUIApplication) {
         let picker = element(identifier, in: app)
         XCTAssertTrue(picker.waitForExistence(timeout: 5), "\(identifier) should exist")
+        #if !os(macOS)
+        // `scrollTo` stops as soon as a row exists, which can leave it under
+        // the navigation bar. A tap there goes to the bar and no menu opens.
+        // #28's longer Reading footer moved Retention's picker there in the
+        // full suite.
+        let bar = app.navigationBars.firstMatch
+        if bar.exists, picker.frame.minY < bar.frame.maxY + 8 {
+            app.swipeDown()
+        }
+        #endif
         picker.tapOrClick()
         #if os(macOS)
         let item = app.menuItems[option]

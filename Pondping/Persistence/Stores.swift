@@ -98,6 +98,11 @@ nonisolated protocol MessageStore: Sendable {
 
     func unreadCounts() async throws -> UnreadCounts
 
+    /// Marks messages read or unread, as the reader asked. A message that
+    /// goes from unread to read also queues a clear for the server (#28), in
+    /// the same save. One that goes back to unread drops its queued clear if
+    /// it hasn't gone yet. ntfy has no "unclear", so unread stays on this
+    /// device.
     func setRead(_ ids: [MessageID], _ isRead: Bool) async throws
 
     /// Whether each of `ids` is read, for those that are stored: a missing id
@@ -112,6 +117,8 @@ nonisolated protocol MessageStore: Sendable {
     /// The cutoff is the newest message the reader could see when they asked,
     /// never `.now`, for the reason Pondscroll found: a message that arrives
     /// between the list drawing and the tap would be marked read unseen.
+    ///
+    /// Queues a clear for each message it marks (#28), as `setRead` does.
     func markAllRead(in scope: MessageScope, through cutoff: Date) async throws
 
     /// The topic's last-read marker (#8), or nil if the reader has never
@@ -133,7 +140,19 @@ nonisolated protocol MessageStore: Sendable {
     /// dismissed elsewhere, which for a reader means "seen", so it marks the
     /// messages read. The last-read marker stays put: that's where the reader
     /// got to here, not on another device.
+    ///
+    /// It **doesn't** queue a clear (#28). The server already knows, and
+    /// sending the clear back would bounce every read between devices.
     func markRead(sequenceIDs: [String], subscriptionID: UUID) async throws
+
+    /// The reads still to be sent as clears (#28), for messages newest first.
+    func pendingClears(limit: Int) async throws -> [PendingClearSnapshot]
+
+    /// Forgets queued clears: sent, refused for good, or no longer wanted.
+    func removePendingClears(_ clears: [PendingClearSnapshot]) async throws
+
+    /// Forgets every queued clear, for when read sync is switched off (#28).
+    func removeAllPendingClears() async throws
 
     /// Records a downloaded attachment (#10), relative to the App Group
     /// container, or clears it with nil.

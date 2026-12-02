@@ -79,6 +79,7 @@ final class AppSettings {
         static let messageOrder = "ca.pickysysadmin.Pondping.messages.order"
         static let marksReadOnOpen = "ca.pickysysadmin.Pondping.reading.marksReadOnOpen"
         static let rendersMarkdown = "ca.pickysysadmin.Pondping.reading.rendersMarkdown"
+        static let syncsReadState = "ca.pickysysadmin.Pondping.reading.syncsReadState"
         static let attachmentPolicy = "ca.pickysysadmin.Pondping.attachments.policy"
         static let attachmentSizeLimit = "ca.pickysysadmin.Pondping.attachments.sizeLimit"
         static let messageRetention = "ca.pickysysadmin.Pondping.retention.messages"
@@ -217,6 +218,15 @@ final class AppSettings {
         didSet { storage.setBool(rendersMarkdown, forKey: Key.rendersMarkdown) }
     }
 
+    /// Whether reading a message tells the ntfy server, so the web app and
+    /// Pondping on the reader's other devices mark it read too (#28). On by
+    /// default: it goes only to the reader's own server, it carries a message
+    /// id and nothing else, and it isn't forwarded to the relay
+    /// (`ReadSyncSender`). Off, the queue of unsent reads is emptied.
+    var syncsReadState = true {
+        didSet { storage.setBool(syncsReadState, forKey: Key.syncsReadState) }
+    }
+
     // MARK: Storage (#10)
 
     /// When attachments download by themselves. Always by default: the point
@@ -318,6 +328,9 @@ final class AppSettings {
         }
         if let stored = storage.bool(forKey: Key.rendersMarkdown) {
             rendersMarkdown = stored
+        }
+        if let stored = storage.bool(forKey: Key.syncsReadState) {
+            syncsReadState = stored
         }
         if let stored = storage.string(forKey: Key.attachmentPolicy).flatMap(AttachmentDownloadPolicy.init(rawValue:)) {
             attachmentPolicy = stored

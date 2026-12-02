@@ -119,9 +119,28 @@ nonisolated struct NtfyClient: Sendable {
         }
     }
 
+    /// Tells the server a message was read (#28):
+    /// `PUT <base>/<topic>/<sequence_id>/clear`. ntfy 2.16+ publishes a
+    /// `message_clear` for the sequence, which the web app, the Android app
+    /// and Pondping on the reader's other devices take as "read". It isn't
+    /// forwarded upstream, so the relay never hears of it.
+    ///
+    /// It needs **write** access to the topic, so read-only credentials get a
+    /// 403 (`.unauthorized`). A server older than 2.16 has no such route and
+    /// answers 404. The sequence id is checked like a topic, because the
+    /// server's route takes the same characters and a `/` would change the URL.
+    func clear(topic: String, sequenceID: String) async throws {
+        guard NtfyTopic.isValid(sequenceID) else { throw NtfyError.invalidTopic(sequenceID) }
+        let url = try server.url(topics: [topic], suffix: sequenceID + "/clear")
+        var request = makeRequest(url, query: [], timeout: Self.pollTimeout)
+        request.httpMethod = "PUT"
+        let (_, response) = try await session.data(for: request)
+        try Self.check(response)
+    }
+
     /// Publishes a plain-text message (`POST <base>/<topic>`) and returns the
-    /// server's copy of it. Pondping is a reader, so only the push health
-    /// check (#13) publishes, to a throwaway topic of its own.
+    /// server's copy of it. The push health check (#13) publishes, to a
+    /// throwaway topic of its own. The only other write is `clear` (#28).
     ///
     /// A server that refuses the write answers 403, which `check` turns into
     /// `.unauthorized`, the same as a refused read.

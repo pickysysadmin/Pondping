@@ -162,6 +162,13 @@ nonisolated struct RemovalResult: Sendable, Equatable {
     var attachmentLocalPaths: [String] = []
 }
 
+/// One read waiting to be sent to the server as a clear (#28). The pair is
+/// also its identity in the store.
+nonisolated struct PendingClearSnapshot: Sendable, Hashable {
+    let subscriptionID: UUID
+    let sequenceID: String
+}
+
 nonisolated enum PersistenceError: Error, Equatable {
     case subscriptionNotFound(UUID)
     case serverNotFound(UUID)

@@ -27,7 +27,15 @@ nonisolated final class StubNtfyAPI: @unchecked Sendable {
         let continuation: AsyncStream<NtfySubscription.Event>.Continuation
     }
 
+    /// A read-sync clear (#28).
+    struct Clear: Equatable {
+        let server: String
+        let topic: String
+        let sequenceID: String
+    }
+
     private let lock = NSLock()
+    private var _clears: [Clear] = []
     private var _polls: [Poll] = []
     private var _streams: [Stream] = []
     private var _credentialsSeen: [NtfyCredentials?] = []
@@ -36,8 +44,11 @@ nonisolated final class StubNtfyAPI: @unchecked Sendable {
     var pollHandler: @Sendable (Poll) throws -> [NtfyMessage] = { _ in [] }
     var configHandler: @Sendable (String) throws -> NtfyServerConfig? = { NtfyServerConfig(baseURL: $0) }
     var verifyHandler: @Sendable (NtfyCredentials?) throws -> Void = { _ in }
+    /// Answers a clear. Defaults to success.
+    var clearHandler: @Sendable (Clear) throws -> Void = { _ in }
 
     var polls: [Poll] { lock.withLock { _polls } }
+    var clears: [Clear] { lock.withLock { _clears } }
     var streams: [Stream] { lock.withLock { _streams } }
     var credentialsSeen: [NtfyCredentials?] { lock.withLock { _credentialsSeen } }
 
@@ -57,6 +68,11 @@ nonisolated final class StubNtfyAPI: @unchecked Sendable {
     fileprivate func recordPoll(_ poll: Poll) throws -> [NtfyMessage] {
         lock.withLock { _polls.append(poll) }
         return try pollHandler(poll)
+    }
+
+    fileprivate func recordClear(_ clear: Clear) throws {
+        lock.withLock { _clears.append(clear) }
+        try clearHandler(clear)
     }
 
     fileprivate func openStream(server: String, topics: [String]) -> AsyncStream<NtfySubscription.Event> {
@@ -84,6 +100,10 @@ nonisolated final class StubNtfyAPI: @unchecked Sendable {
 
         func events(topics: [String]) -> AsyncStream<NtfySubscription.Event> {
             stub.openStream(server: server, topics: topics)
+        }
+
+        func clear(topic: String, sequenceID: String) async throws {
+            try stub.recordClear(Clear(server: server, topic: topic, sequenceID: sequenceID))
         }
     }
 }
