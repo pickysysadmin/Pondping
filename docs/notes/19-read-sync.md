@@ -115,11 +115,10 @@ An empty queue costs one fetch.
 
 ## Checked by hand
 
-Not yet. On Eric's server, which needs ntfy 2.16 or later:
-1. Mark a message read on the iPhone.
-2. The ntfy web UI should show it read.
-3. Pondping on the Mac should mark it read, and clear its banner, on its next sync (live
-   stream or foreground).
+Passed on 2026-12-01, on Eric's server (ntfy 2.16 or later):
+1. Marked a message read on the iPhone.
+2. The ntfy web UI showed it read.
+3. Pondping on the Mac marked it read, and cleared its banner, on its next sync.
 
 ## For later issues
 
