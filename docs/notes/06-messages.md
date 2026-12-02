@@ -48,7 +48,8 @@ The issue asked for a dependency-free renderer first. It's enough, so there's no
   rely on it. `MarkdownDocument.keepSoftBreak` turns Foundation's `.softBreak` run
   (a `" "`) into a `"\n"` tagged `.lineBreak`. Code blocks and hard breaks don't
   change. Row previews still flatten every newline, and push banners now keep them,
-  the same as plain-text bodies.
+  the same as plain-text bodies. Checked on an iPhone on 2026-12-01 against the
+  login alert from the issue: one line per field, matching the web app.
 - **HTML in markdown is shown as text**, because Foundation doesn't interpret it.
   That's the safe answer anyway.
 - Pondscroll renders articles in a web view. A web view for a two-line notification
