@@ -41,9 +41,14 @@ The issue asked for a dependency-free renderer first. It's enough, so there's no
   copies the whole title and body for that reason.
 - **No syntax highlighting** in code blocks. The language hint is kept in the model for
   later.
-- **Soft line breaks are spaces**, as CommonMark (and ntfy's web app) treat them.
-  A publisher who wants line breaks in markdown needs two spaces, a backslash, or a
-  blank line. Plain-text messages keep every newline.
+- **Soft line breaks are line breaks (#29).** CommonMark renders a single newline as
+  a space, and this note first claimed ntfy's web app did too. It doesn't: it draws
+  markdown inside `white-space: pre-line` (`web/src/components/Notifications.jsx`), so
+  one fact per line stays one per line, and publishers such as server-login alerts
+  rely on it. `MarkdownDocument.keepSoftBreak` turns Foundation's `.softBreak` run
+  (a `" "`) into a `"\n"` tagged `.lineBreak`. Code blocks and hard breaks don't
+  change. Row previews still flatten every newline, and push banners now keep them,
+  the same as plain-text bodies.
 - **HTML in markdown is shown as text**, because Foundation doesn't interpret it.
   That's the safe answer anyway.
 - Pondscroll renders articles in a web view. A web view for a two-line notification

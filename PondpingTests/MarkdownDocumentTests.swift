@@ -175,6 +175,30 @@ struct MarkdownDocumentTests {
         #expect(rows.map { $0.map(text) } == [["1", "2"]])
     }
 
+    @Test("A single newline is a line break, as in ntfy's web app (#29)")
+    func softBreaksAreLineBreaks() {
+        let source = "Username: eric\nRoles: Administrator\n\n- one\n  two\n\n> q\n> r"
+        let blocks = MarkdownDocument.blocks(from: source)
+        guard case .paragraph(let paragraph) = blocks.first else {
+            Issue.record("expected a paragraph: \(blocks)"); return
+        }
+        #expect(text(paragraph) == "Username: eric\nRoles: Administrator")
+        guard case .list(_, let items) = blocks[1], case .paragraph(let item) = items.first?.blocks.first else {
+            Issue.record("expected a list: \(blocks)"); return
+        }
+        #expect(text(item) == "one\ntwo")
+        guard case .quote(let quoted) = blocks[2], case .paragraph(let q) = quoted.first else {
+            Issue.record("expected a quote: \(blocks)"); return
+        }
+        #expect(text(q) == "q\nr")
+        // Hard breaks were already line breaks and stay single.
+        let hard = MarkdownDocument.blocks(from: "a  \nb\\\nc")
+        guard case .paragraph(let h) = hard.first else {
+            Issue.record("expected a paragraph"); return
+        }
+        #expect(text(h) == "a\nb\nc")
+    }
+
     @Test("Plain text for a preview separates the blocks")
     func plainText() {
         let blocks = MarkdownDocument.blocks(from: "## Summary\n\nAll **5** jobs finished.\n\n- one\n- two")

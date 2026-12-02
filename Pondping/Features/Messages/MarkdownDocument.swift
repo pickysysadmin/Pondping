@@ -58,6 +58,7 @@ nonisolated enum MarkdownDocument {
         for run in parsed.runs {
             var text = AttributedString(parsed[run.range])
             Self.neutraliseImage(in: &text, imageURL: run.imageURL)
+            Self.keepSoftBreak(in: &text, intent: run.inlinePresentationIntent)
             // Outermost first, which is the order the tree is walked in.
             let path = (run.presentationIntent?.components ?? []).reversed()
             var node = root
@@ -111,6 +112,24 @@ nonisolated enum MarkdownDocument {
         if text.link == nil {
             text.link = imageURL
         }
+    }
+
+    /// **A single newline is a line break, as in ntfy's web app (#29).**
+    /// CommonMark calls it a soft break and renders it as a space, but ntfy's
+    /// web app draws markdown inside `white-space: pre-line`, so publishers
+    /// write one fact per line and expect it to stay that way. #7 assumed the
+    /// web app followed CommonMark, and server logins came out as one run-on
+    /// line. Foundation gives a soft break its own `" "` run tagged
+    /// `.softBreak`, so only that run changes; code blocks and hard breaks
+    /// are untouched.
+    private static func keepSoftBreak(
+        in text: inout AttributedString,
+        intent: InlinePresentationIntent?
+    ) {
+        guard let intent, intent.contains(.softBreak) else { return }
+        var lineBreak = AttributedString("\n", attributes: text.runs.first?.attributes ?? .init())
+        lineBreak.inlinePresentationIntent = intent.subtracting(.softBreak).union(.lineBreak)
+        text = lineBreak
     }
 
     // MARK: - Tree
