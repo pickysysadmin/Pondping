@@ -14,6 +14,7 @@ outline is eric/Pondping#1.
 | Path | Contents |
 |------|----------|
 | `docs/notes/` | Architecture, decisions, and feature notes, with one file per topic |
+| `docs/logos/` | The app icon generator (#30): pixel-art goose drawn in Python + Pillow, its rules, variants and a preview sheet. Change the code and regenerate; never hand-edit the icon PNG |
 
 ### `docs/notes/`
 

@@ -23,3 +23,6 @@ docs/DEV_INSTANCE.md
 
 # Test result bundles and logs from scripts/run-tests.sh
 TestResults/
+
+# Icon generator render output (the shipped copy lives in the AppIcon set)
+docs/logos/out/AppIcon-1024.png

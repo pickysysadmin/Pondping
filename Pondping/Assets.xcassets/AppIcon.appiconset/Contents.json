@@ -4,7 +4,7 @@
       "idiom": "universal",
       "platform": "ios",
       "size": "1024x1024",
-      "filename": "Pondping_Icon.png"
+      "filename": "AppIcon-1024.png"
     },
     {
       "appearances": [
@@ -16,7 +16,7 @@
       "idiom": "universal",
       "platform": "ios",
       "size": "1024x1024",
-      "filename": "Pondping_Icon.png"
+      "filename": "AppIcon-1024.png"
     },
     {
       "idiom": "mac",
@@ -67,7 +67,7 @@
       "idiom": "mac",
       "scale": "2x",
       "size": "512x512",
-      "filename": "Pondping_Icon.png"
+      "filename": "AppIcon-1024.png"
     }
   ],
   "info": {
