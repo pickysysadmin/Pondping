@@ -118,7 +118,8 @@ An empty queue costs one fetch.
 Passed on 2026-12-01, on Eric's server (ntfy 2.16 or later):
 1. Marked a message read on the iPhone.
 2. The ntfy web UI showed it read.
-3. Pondping on the Mac marked it read, and cleared its banner, on its next sync.
+3. Pondping on the Mac marked it read on its next sync, and its notification left
+   Notification Center.
 
 ## For later issues
 
