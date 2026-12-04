@@ -70,8 +70,9 @@ debugger, on topics on his own server. Each row is one report (sizes in MB):
 - Opening the store costs about 0.7 MB. SwiftData opens it lazily.
 - The image isn't decoded in the extension. It's downloaded to a file, copied, and handed
   to `UNNotificationAttachment`, and the system makes the thumbnail in another process.
-  Images over 5 MB (`PushAttachmentLoader.sizeLimit`) and non-`image/*` files are left for
-  the app, as before.
+  Files over 5 MB (`PushAttachmentLoader.sizeLimit`) are left for the app. Since #33,
+  files of every type are downloaded, streamed to disk the same way, so the type doesn't
+  change the memory.
 - An ntfy body over 4 KB becomes an attachment on the server, so a long markdown message
   arrives as a file, not as a bigger body.
 

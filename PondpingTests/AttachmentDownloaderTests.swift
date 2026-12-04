@@ -254,6 +254,40 @@ struct AttachmentDownloaderTests {
         #expect(try await snapshot(id).attachment?.localPath != nil)
     }
 
+    /// Background refresh awaits the sweep, and iOS cancels it when the
+    /// task's time is up (#33). The file under way must stay queued, not
+    /// count as failed for the rest of the launch.
+    @Test("Cancelling the caller stops the sweep and leaves its files queued")
+    func cancellation() async throws {
+        let downloader = makeDownloader()
+        try await receive("a1", attachment("a.png"))
+        try await receive("a2", attachment("b.png"))
+        let (started, signal) = AsyncStream.makeStream(of: Void.self)
+        fetcher.whileDownloading {
+            signal.yield()
+            try? await Task.sleep(for: .seconds(30))
+        }
+        fetcher.respond { _ in
+            try Task.checkCancellation()
+            return Data("ok".utf8)
+        }
+
+        let refresh = Task { await downloader.downloadPending() }
+        var iterator = started.makeAsyncIterator()
+        _ = await iterator.next()
+        refresh.cancel()
+        await refresh.value
+
+        #expect(fetcher.requests.count == 1)
+        #expect(try await store.messagesAwaitingAttachment(now: clock.now).count == 2)
+
+        // The next sweep (the app opened) fetches both, the cut-off one too.
+        fetcher.whileDownloading {}
+        await downloader.downloadPending()
+        #expect(fetcher.requests.count == 3)
+        #expect(try await store.messagesAwaitingAttachment(now: clock.now).isEmpty)
+    }
+
     @Test("A download whose message changed attachment meanwhile is thrown away")
     func raceWithUpdate() async throws {
         let downloader = makeDownloader()

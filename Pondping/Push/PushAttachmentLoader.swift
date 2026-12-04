@@ -5,27 +5,55 @@
 
 import Foundation
 
-/// Downloads a pushed message's image in the Notification Service Extension
-/// and keeps it, so the notification can show it and the app has it too (#10,
-/// #12).
+/// Downloads a pushed message's attachment in the Notification Service
+/// Extension and keeps it, so the app has it even if it isn't opened before
+/// the server's copy expires (#10, #12, #33). An image also goes on the
+/// notification.
 ///
 /// The same rules as the app's `AttachmentDownloader`, through the same
 /// `AttachmentPolicy`: the reader's policy and cap (read from the App Group
 /// mirror, `ExtensionPreferences`), and only files on the subscription's own
 /// server. An external link waits for a tap in the app, decided in #10.
 ///
-/// Two limits are tighter than the app's, because the extension has about 30
-/// seconds and a memory ceiling of a few tens of megabytes:
-/// - **Images only**, since that's all a notification can usefully preview
-///   here. Other files are left for the app's next sweep
-///   (`messagesAwaitingAttachment`).
-/// - **At most `sizeLimit`**, whatever the reader's cap. A bigger image is left
-///   for the app too.
+/// **Every type, not only images (#33).** Until #33 this fetched `image/*`
+/// only and left other files for the app's next sweep. But the app sweeps
+/// only when it's opened, or in a background refresh iOS may not run before
+/// the server's copy expires (three hours by default). A 9 kB `.txt` that
+/// arrived at night said "Expired" by morning, which is the bug #10 set out
+/// to fix. The extension is the one place that reliably runs while the
+/// server still has the file.
+///
+/// **At most `sizeLimit`**, whatever the reader's cap, because the extension
+/// has about 30 seconds and the notification waits for the download. A bigger
+/// file is left for the app's sweep. Memory isn't the limit: the fetcher
+/// streams to disk in 256 KB chunks, and nothing is decoded here
+/// (`17-extension-memory.md`).
 nonisolated struct PushAttachmentLoader: Sendable {
 
     /// Settings' smallest cap, well under the 10 MB Apple allows for an image
     /// attachment, so it arrives in a few seconds on a slow connection.
     static let sizeLimit = AttachmentSizeLimit.mb5
+
+    /// Whether a kept file also goes on the notification. Only images: a
+    /// notification can't usefully preview a log or a PDF, and the system
+    /// refuses types it doesn't know. Everything else is only kept.
+    static func showsInNotification(_ attachment: AttachmentSnapshot) -> Bool {
+        attachment.type?.lowercased().hasPrefix("image/") == true
+    }
+
+    /// What the extension does with this attachment: the app's decision, with
+    /// the cap lowered to `sizeLimit`. Separate from `load` so the tests can
+    /// check it without a store.
+    static func decide(
+        _ attachment: AttachmentSnapshot,
+        origin: AttachmentOrigin,
+        preferences: AttachmentPreferences,
+        now: Date
+    ) -> AttachmentDecision {
+        var capped = preferences
+        if (capped.sizeLimit.bytes ?? .max) > (sizeLimit.bytes ?? .max) { capped.sizeLimit = sizeLimit }
+        return AttachmentPolicy.decide(attachment, hasLocalCopy: false, origin: origin, preferences: capped, now: now)
+    }
 
     let files: AttachmentFiles
     let fetcher: any AttachmentFetching
@@ -33,12 +61,11 @@ nonisolated struct PushAttachmentLoader: Sendable {
     let messages: any MessageStore
     let preferences: AttachmentPreferences
 
-    /// The installed file, or nil when the message has no image to show or
-    /// it isn't to be fetched here. Errors are swallowed: a missing image
-    /// never stops the text from showing.
+    /// The kept file, or nil when the message has no attachment or it isn't
+    /// to be fetched here. Errors are swallowed: a missing file never stops
+    /// the text from showing, and the app's sweep tries again.
     func load(_ message: MessageSnapshot, server: ServerSnapshot, now: Date = .now) async -> URL? {
         guard let attachment = message.attachment,
-              attachment.type?.lowercased().hasPrefix("image/") == true,
               let url = URL(string: attachment.url),
               ["https", "http"].contains(url.scheme?.lowercased() ?? "")
         else { return nil }
@@ -46,15 +73,7 @@ nonisolated struct PushAttachmentLoader: Sendable {
         if let existing = files.existingFile(for: attachment.localPath) { return existing }
 
         let origin = AttachmentOrigin.of(url, serverAddresses: [server.baseURL, server.reportedBaseURL].compactMap { $0 })
-        var capped = preferences
-        if (capped.sizeLimit.bytes ?? .max) > (Self.sizeLimit.bytes ?? .max) { capped.sizeLimit = Self.sizeLimit }
-        let decision = AttachmentPolicy.decide(
-            attachment,
-            hasLocalCopy: false,
-            origin: origin,
-            preferences: capped,
-            now: now
-        )
+        let decision = Self.decide(attachment, origin: origin, preferences: preferences, now: now)
         guard case .download(let allowsExpensiveNetwork, let maxBytes) = decision else { return nil }
 
         var login: NtfyCredentials?

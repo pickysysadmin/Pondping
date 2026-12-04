@@ -140,6 +140,9 @@ for `fx0m3`, whose server copy expired a minute after it was sent: that's the ac
 case in the UI. `fx0m15` has expired with no copy, and `fx1m3` is an external link on
 `files.elsewhere.example`.
 
+**#33 closed a gap:** the extension fetched only images, and background refresh never
+swept, so a pushed text file still expired overnight. See `20-background-attachments.md`.
+
 ## Tests
 
 - `AttachmentPolicyTests`: every policy, size limits at and over the cap, unknown sizes,

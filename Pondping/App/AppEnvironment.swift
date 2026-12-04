@@ -348,9 +348,18 @@ final class AppEnvironment {
             await sync.refresh()
             await readSync.send()
             await pruner.pruneIfDue()
-            guard pushEnabled else { return }
-            PushTokenBroker.shared.listen(Self.tokenHandler(push))
-            await push.keepFresh(registerForRemote: AppDelegate.registerForRemoteNotifications)
+            if pushEnabled {
+                PushTokenBroker.shared.listen(Self.tokenHandler(push))
+                await push.keepFresh(registerForRemote: AppDelegate.registerForRemoteNotifications)
+            }
+            // Awaited, and last (#33). Sync queues a sweep only when it wrote
+            // something, and a message the extension already stored isn't
+            // new to it, so files the extension left (over its 5 MB cap,
+            // waiting for Wi-Fi, or cut off by its 30 s) were never fetched
+            // here. Unawaited, the sweep was suspended with the app anyway.
+            // Last, because it can take the rest of the task's time, and iOS
+            // cancelling it leaves the files queued.
+            await attachments.downloadPending()
         }
         self.pushCheck = Self.makePushCheck(
             push: push,

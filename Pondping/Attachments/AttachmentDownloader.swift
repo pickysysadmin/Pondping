@@ -129,16 +129,29 @@ final class AttachmentDownloader {
     /// running asks that sweep to go round once more instead of starting a
     /// second one, because sync calls this after every write and a live
     /// stream can write several times a second.
+    ///
+    /// Cancelling the caller cancels the sweep (#33). Background refresh
+    /// awaits this, and when iOS ends the task the download under way stops
+    /// with a `CancellationError`, which leaves the file queued. Without
+    /// that, the app is suspended mid-download, the request fails as a
+    /// network error, and the file counts as failed until the next launch.
     func downloadPending() async {
+        let task: Task<Void, Never>
+        let startedHere: Bool
         if let sweepTask {
             needsAnotherSweep = true
-            await sweepTask.value
-            return
+            (task, startedHere) = (sweepTask, false)
+        } else {
+            task = Task { await sweep() }
+            sweepTask = task
+            startedHere = true
         }
-        let task = Task { await sweep() }
-        sweepTask = task
-        await task.value
-        sweepTask = nil
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        if startedHere { sweepTask = nil }
     }
 
     /// The reader changed the policy or the size limit. Earlier failures may

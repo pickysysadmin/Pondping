@@ -118,14 +118,20 @@ nonisolated final class NotificationService: UNNotificationServiceExtension {
             messages: store,
             preferences: ExtensionPreferences.appGroup()?.attachmentPreferences ?? AttachmentPreferences()
         )
-        guard let file = await loader.load(message, server: server),
-              let copy = PushAttachmentLoader.notificationCopy(of: file),
+        // Every type is kept (#33), so the app has it after the server's copy
+        // expires. Only an image goes on the notification.
+        guard let file = await loader.load(message, server: server) else { return }
+        probe.mark("attachment")
+        defer { StoreChangeSignal.post() }
+        guard let kept = message.attachment, PushAttachmentLoader.showsInNotification(kept) else {
+            delivery.setOutcome("rewritten.file")
+            return
+        }
+        guard let copy = PushAttachmentLoader.notificationCopy(of: file),
               let attachment = try? UNNotificationAttachment(identifier: "image", url: copy)
         else { return }
-        probe.mark("attachment")
         delivery.update { $0.attachments = [attachment] }
         delivery.setOutcome("rewritten.image")
-        StoreChangeSignal.post()
     }
 
     /// What `CriticalAlerts` needs from this device (#15). Without the build

@@ -123,12 +123,13 @@ NSE: store the message, rewrite the notification, set the badge
 - **Badge** = unread messages outside muted topics (`UnreadCounts.badgeCount`). The
   extension sets it on each rewrite, and the app sets the same number after every store
   change (ntfy-ios PR 24). This answers #4's question about muted topics and the badge.
-- **Images:** `PushAttachmentLoader` downloads an `image/*` attachment on the
-  subscription's own server, under the reader's policy and cap, which it reads from the App
-  Group mirror (`ExtensionPreferences`). The cap is also lowered to 5 MB. The file goes
-  through `AttachmentFiles.install` and `setAttachmentLocalPath`, as in the app, and a
-  *copy* goes to `UNNotificationAttachment`, which moves what it's given. Other files, and
-  bigger images, are left for the app's next sweep.
+- **Attachments:** `PushAttachmentLoader` downloads an attachment of any type (#33; until
+  then images only) on the subscription's own server, under the reader's policy and cap,
+  which it reads from the App Group mirror (`ExtensionPreferences`). The cap is also
+  lowered to 5 MB. The file goes through `AttachmentFiles.install` and
+  `setAttachmentLocalPath`, as in the app. For an image, a *copy* goes to
+  `UNNotificationAttachment`, which moves what it's given. Bigger files are left for the
+  app's sweep, which background refresh now runs too. See `20-background-attachments.md`.
 - **Telling the app:** after a write the extension posts the Darwin notification
   `ca.pickysysadmin.Pondping.storeDidChange` (`StoreChangeSignal`). The running app
   reloads both panes, the badge and the download queue. Darwin notifications aren't
