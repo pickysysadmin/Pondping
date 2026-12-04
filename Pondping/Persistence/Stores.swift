@@ -143,7 +143,13 @@ nonisolated protocol MessageStore: Sendable {
     ///
     /// It **doesn't** queue a clear (#28). The server already knows, and
     /// sending the clear back would bounce every read between devices.
-    func markRead(sequenceIDs: [String], subscriptionID: UUID) async throws
+    ///
+    /// A row the reader marked unread at or after `clearedAt` stays unread
+    /// (#34). ntfy has no "unclear", and its cache hands the same clear back
+    /// on every `since=` poll until a newer message moves the marker past it,
+    /// so without this a pull-to-refresh undid the reader's unread. A clear
+    /// sent after the unread, from any device, still wins.
+    func markRead(sequenceIDs: [String], clearedAt: Date, subscriptionID: UUID) async throws
 
     /// The reads still to be sent as clears (#28), for messages newest first.
     func pendingClears(limit: Int) async throws -> [PendingClearSnapshot]

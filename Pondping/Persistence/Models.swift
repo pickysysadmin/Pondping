@@ -182,6 +182,12 @@ nonisolated final class Message {
     /// and decoded on the way out (`MessageSnapshot.actions`).
     var actionsJSON: Data?
     var isRead: Bool
+    /// When the read state last changed by the reader's hand: when it was read,
+    /// or, on an unread row, when it was marked unread (#34). That second
+    /// meaning lets a replayed server clear lose to a later unread without a
+    /// new column and a V3 schema. Nil on an unread row that was never read
+    /// here, or that an update (#6) made new again. `MessageSnapshot.readAt`
+    /// only shows the first meaning.
     var readAt: Date?
 
     // Attachment metadata, flattened. Nil `attachmentURL` means no attachment.

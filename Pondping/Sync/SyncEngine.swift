@@ -339,7 +339,11 @@ final class SyncEngine {
                 didRemove(removed)
             case .messageClear:
                 try await flush()
-                try await messages.markRead(sequenceIDs: [message.effectiveSequenceID], subscriptionID: subscriptionID)
+                try await messages.markRead(
+                    sequenceIDs: [message.effectiveSequenceID],
+                    clearedAt: message.time,
+                    subscriptionID: subscriptionID
+                )
             default:
                 continue
             }

@@ -274,7 +274,8 @@ nonisolated extension Message {
             icon: icon,
             actions: actionsJSON.flatMap { try? JSONDecoder().decode([NtfyAction].self, from: $0) } ?? [],
             isRead: isRead,
-            readAt: readAt,
+            // An unread row's `readAt` is when it was marked unread (#34).
+            readAt: isRead ? readAt : nil,
             attachment: attachmentURL.map { url in
                 AttachmentSnapshot(
                     name: attachmentName ?? "attachment",

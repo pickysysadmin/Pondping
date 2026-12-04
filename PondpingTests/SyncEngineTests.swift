@@ -88,6 +88,96 @@ struct SyncEngineTests {
         #expect(stored.first { $0.id.ntfyID == "a3" }?.isRead == false)
     }
 
+    // MARK: Unread over a replayed clear (#34)
+
+    /// ntfy's cache hands a clear back on every `since=` poll until a newer
+    /// message moves the marker past it. These play the reader's own read
+    /// coming back from the server after they marked the message unread.
+    private func serveMessageAndClear(clearTime: Int = 1_700_000_001) {
+        stub.pollHandler = { poll in
+            guard poll.topics == ["alerts"] else { return [] }
+            let clear = ntfyEvent("c1", event: "message_clear", sequenceID: "s1", time: clearTime)
+            return poll.since == .all ? [ntfyEvent("a1", sequenceID: "s1"), clear] : [clear]
+        }
+    }
+
+    private func isRead(_ ntfyID: String) async throws -> Bool? {
+        try await store.message(id: MessageID(subscriptionID: alerts.id, ntfyID: ntfyID))?.isRead
+    }
+
+    @Test("A message marked unread stays unread when a refresh replays the clear it already had")
+    func unreadSurvivesReplayedClear() async throws {
+        serveMessageAndClear()
+        let engine = makeEngine()
+        await engine.refresh()
+        #expect(try await isRead("a1") == true, "the clear applies the first time")
+
+        try await store.setRead([MessageID(subscriptionID: alerts.id, ntfyID: "a1")], false)
+        await engine.refresh()
+
+        #expect(stub.polls.last { $0.topics == ["alerts"] }?.since == .id("a1"), "the same clear comes back from the cache")
+        #expect(try await isRead("a1") == false)
+    }
+
+    @Test("The unread also outlasts a relaunch, whose refresh comes from a fresh engine")
+    func unreadSurvivesRelaunch() async throws {
+        serveMessageAndClear()
+        await makeEngine().refresh()
+        try await store.setRead([MessageID(subscriptionID: alerts.id, ntfyID: "a1")], false)
+
+        // Background refresh runs the same catch-up through a new engine.
+        await makeEngine().refresh()
+        await makeEngine().refresh()
+
+        #expect(try await isRead("a1") == false)
+    }
+
+    @Test("An unread before the clear first arrives still wins, as when the reader's clear went out before the next poll")
+    func unreadBeatsClearSeenLate() async throws {
+        try await store.upsert([ntfyEvent("a1", sequenceID: "s1")], subscriptionID: alerts.id, advancesSyncMarker: true)
+        let id = MessageID(subscriptionID: alerts.id, ntfyID: "a1")
+        try await store.setRead([id], true)
+        try await store.removeAllPendingClears()   // sent
+        try await store.setRead([id], false)
+        serveMessageAndClear()
+
+        await makeEngine().refresh()
+
+        #expect(try await isRead("a1") == false)
+    }
+
+    @Test("A clear sent after the unread, from any device, marks it read again")
+    func laterClearWins() async throws {
+        try await store.upsert([ntfyEvent("a1", sequenceID: "s1")], subscriptionID: alerts.id, advancesSyncMarker: true)
+        let id = MessageID(subscriptionID: alerts.id, ntfyID: "a1")
+        try await store.setRead([id], true)
+        try await store.setRead([id], false)
+        serveMessageAndClear(clearTime: Int(Date.now.timeIntervalSince1970) + 60)
+
+        await makeEngine().refresh()
+
+        #expect(try await isRead("a1") == true)
+    }
+
+    @Test("A message never marked unread here is still read by a clear, and its snapshot keeps readAt nil while unread")
+    func clearReadsUntouchedMessage() async throws {
+        try await store.upsert([ntfyEvent("a1", sequenceID: "s1")], subscriptionID: alerts.id, advancesSyncMarker: true)
+        let id = MessageID(subscriptionID: alerts.id, ntfyID: "a1")
+        try await store.setRead([id], true)
+        try await store.setRead([id], false)
+        #expect(try await store.message(id: id)?.readAt == nil, "an unread row's stored time isn't a read time")
+
+        try await store.upsert([ntfyEvent("b1", sequenceID: "s2", time: 1_700_000_000)], subscriptionID: alerts.id, advancesSyncMarker: false)
+        stub.pollHandler = { poll in
+            poll.topics == ["alerts"] ? [ntfyEvent("c2", event: "message_clear", sequenceID: "s2", time: 1_700_000_001)] : []
+        }
+
+        await makeEngine().refresh()
+
+        #expect(try await isRead("b1") == true)
+        #expect(try await isRead("a1") == false)
+    }
+
     @Test("A delete hands its attachment files on for removal (#10)")
     func deleteRemovesFiles() async throws {
         let attachment = NtfyAttachment(name: "a.png", url: "https://ntfy.example.com/file/a.png")

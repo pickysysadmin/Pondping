@@ -86,7 +86,7 @@ struct ReadSyncTests {
     func serverClearDoesNotEcho() async throws {
         try await store.upsert([ntfyEvent("a1", sequenceID: "s1")], subscriptionID: alerts.id, advancesSyncMarker: true)
 
-        try await store.markRead(sequenceIDs: ["s1"], subscriptionID: alerts.id)
+        try await store.markRead(sequenceIDs: ["s1"], clearedAt: TestDate.reference, subscriptionID: alerts.id)
 
         #expect(try await store.message(id: id("a1"))?.isRead == true)
         #expect(try await queued().isEmpty)

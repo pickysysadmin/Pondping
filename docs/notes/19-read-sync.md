@@ -65,7 +65,8 @@ first real migration stage. It's lightweight because V2 only adds an entity, and
 
 **What drops one:**
 - **Marking the message unread before the clear is sent.** ntfy has no "unclear", so unread
-  stays local once the clear has gone.
+  stays local once the clear has gone. See "Unread after the clear has gone" below for how it
+  stays unread.
 - **An update (#6) to the sequence.** It's new, unread content, and a clear queued for the old
   content would clear it everywhere.
 - **Unsubscribing, or removing the server.**
@@ -73,6 +74,37 @@ first real migration stage. It's lightweight because V2 only adds an entity, and
 The outbox is keyed by `(subscriptionID, sequenceID)`. A sequence is what a clear names, and
 it survives an update's change of id. Clears go **newest message first**, because those are
 the ones still in the server's cache and on the reader's other screens.
+
+## Unread after the clear has gone (#34)
+
+Decided on 2026-12-04. Marking a message unread didn't survive a pull-to-refresh once its
+clear had been sent. The catch-up polls `since=<newest message id>`, and only `message`
+events move that marker. So ntfy's cache hands back every clear published after the newest
+message on **every** poll, until a newer message arrives or the cache expires (12 hours by
+default). `markRead(sequenceIDs:)` then marked the row read again. The clear could also
+reach the device for the first time after the unread, if the reader was quick.
+
+**The reader's later unread wins over an earlier clear.** `setRead(_, false)` now stamps
+`readAt` with when the row was marked unread, and `markRead(sequenceIDs:clearedAt:)` skips
+an unread row whose stamp is at or after the clear's server time. A clear published
+**after** the unread, from this device or any other, still marks it read: that's a newer
+read, and the reader's latest action is what should stand.
+
+- **No schema change.** `readAt` was stored but only ever surfaced through
+  `MessageSnapshot.readAt`, which still shows nil on an unread row. The column's doc
+  comment carries both meanings. A new column would have meant schema V3 and a migration
+  stage for one date.
+- **Nothing new leaves the device.** The fix only decides how an incoming clear is applied.
+- **It doesn't know whose clear it was**, and doesn't need to. That also covers ntfy's
+  Android app's clears, and a clear another Pondping sent before the unread.
+- **Relaunch and background refresh** go through the same store and `SyncEngine.apply`,
+  so the stamp holds across both.
+- **Clock skew.** The clear's time is the server's, in whole seconds, and the stamp is the
+  device's. A device clock running behind the server by more than the gap between the
+  read and the unread lets a replayed clear through. ntfy's events carry nothing better.
+- **Not chosen: moving the catch-up marker past clears and deletes.** It would stop the
+  replay, but not a clear first seen after the unread, and `since=<id of a clear>` would
+  lean on how ntfy's cache looks up non-message ids.
 
 ## The sender
 
@@ -105,6 +137,9 @@ An empty queue costs one fetch.
 - **`ReadSyncTests`** covers the queue and the sender against `StubNtfyAPI`. The stub now
   records clears and takes a `clearHandler`. The suite has 14 tests, including a V1 → V2
   migration.
+- **`SyncEngineTests`** has five #34 tests: an unread outlasting a replayed clear, a
+  relaunch and repeated refreshes, a clear first seen after the unread, a clear newer than
+  the unread winning, and a clear still reading an untouched message.
 - **`NtfyClientTests`** covers the clear request and its refusals.
 - **`AppSettingsTests`** covers the default and the round trip.
 - **The Settings UI test** checks that the switch is there and on.

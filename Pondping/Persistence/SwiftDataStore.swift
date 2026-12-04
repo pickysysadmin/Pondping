@@ -279,7 +279,9 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
             // doesn't move when it was first read, or queue a second clear.
             for row in rows.values where row.isRead != isRead {
                 row.isRead = isRead
-                row.readAt = isRead ? now : nil
+                // On an unread row it's when the reader marked it unread, which
+                // `markRead(sequenceIDs:)` weighs a server clear against (#34).
+                row.readAt = now
                 changed.append(row)
             }
         }
@@ -372,10 +374,17 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         return RemovalResult(messageCount: rows.count, attachmentLocalPaths: paths)
     }
 
-    func markRead(sequenceIDs: [String], subscriptionID: UUID) throws {
+    func markRead(sequenceIDs: [String], clearedAt: Date, subscriptionID: UUID) throws {
         let now = Date.now
         let rows = try fetchMessages(withSequenceIDs: sequenceIDs, subscriptionID: subscriptionID)
         for row in rows where !row.isRead {
+            // The reader's unread came after this clear: most likely the
+            // reader's own clear (#28), replayed by a later poll (#34). The
+            // clear's time is the server's, in whole seconds, and the unread's
+            // is this device's, so a clock skew wider than the gap between the
+            // two taps lets the clear through. ntfy's events carry nothing
+            // closer to go by.
+            if let markedUnreadAt = row.readAt, clearedAt <= markedUnreadAt { continue }
             row.isRead = true
             row.readAt = now
         }
