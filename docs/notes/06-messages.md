@@ -100,6 +100,14 @@ the topic menu, so it was **deferred**. It's noted on #9.
   list last loaded, never `.now` (#4). It also **clears the sticky message**: the
   sticky row is a last chance to mark one message unread, and "mark everything read"
   means the reader is done, so Unread should be empty.
+- **The confirmation hangs off the bar's mark-all button** (#35, 2026-12-04). It was on
+  the list, and a dialog's popover points at the view it's attached to, so on the iPhone
+  and iPad it came up mid-screen, pointing at the first row. On the button it's a popover
+  just above the bar, with its arrow on the button. On the Mac a confirmation dialog is
+  expected to stay a sheet from the window's top wherever it's attached. That wasn't
+  seen in this session, because the Mac UI tests need Eric at the machine. The menu
+  bar's Mark All (⌘K, #16) sets the same flag, and the bar is on screen whenever the list
+  is.
 - **The font button** is in the bar, disabled, until #9 gives it something to open.
 - **Reloads:** sync's `didChangeStore` now reloads the list after the sidebar, so
   messages that arrive, are deleted or are cleared show up in both panes. The list also
@@ -154,7 +162,8 @@ back from the detail keeps the view instance, so it still doesn't load twice.
 - `ReadingSessionTests` round-trips the open message and rejects garbage.
 - `MessageFlowTests` (UI) opens a message (read on open, still listed when you come
   back), toggles All and Unread, and marks all read through the confirmation. It's
-  green on iPhone and iPad.
+  green on iPhone and iPad. Since #35 it also checks that the confirmation sits in the
+  lower half of the window, by the button (not on the Mac), and keeps a screenshot of it.
 
 **UI-test changes.** `messages.root` is now a `List`, and UIKit doesn't report a
 collection view as hittable, so `UITest.showSidebar` and the relaunch test check

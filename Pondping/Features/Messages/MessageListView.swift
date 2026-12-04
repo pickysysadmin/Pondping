@@ -107,19 +107,6 @@ struct MessageListView: View {
             .safeAreaInset(edge: .bottom) {
                 bottomBar
             }
-            .confirmationDialog(
-                "Mark all as read?",
-                isPresented: $isConfirmingMarkAll,
-                titleVisibility: .visible
-            ) {
-                Button("Mark \(model.scopeUnreadCount) as Read", role: .destructive) {
-                    Task { await markAllRead() }
-                }
-                .accessibilityIdentifier("messages.markAllRead.confirm")
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("Every unread message in \(title) is marked read. The search field doesn't narrow this.")
-            }
             .task(id: scope) {
                 // Pushing the detail is a disappearance for this pane, so the
                 // task reruns on the way back. The guard stops that from
@@ -496,6 +483,23 @@ struct MessageListView: View {
             .foregroundStyle(model.scopeUnreadCount == 0 ? Palette.tertiaryText : Palette.secondaryText)
             .accessibilityLabel("Mark all as read")
             .accessibilityIdentifier("messages.bar.markAllRead")
+            // On the button, not the list (#35). A dialog's popover points at
+            // the view it's attached to, and on the list that was the first
+            // row, mid-screen. The menu bar's Mark All (#16) sets the same
+            // flag, and the bar is on screen whenever the list is.
+            .confirmationDialog(
+                "Mark all as read?",
+                isPresented: $isConfirmingMarkAll,
+                titleVisibility: .visible
+            ) {
+                Button("Mark \(model.scopeUnreadCount) as Read", role: .destructive) {
+                    Task { await markAllRead() }
+                }
+                .accessibilityIdentifier("messages.markAllRead.confirm")
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Every unread message in \(title) is marked read. The search field doesn't narrow this.")
+            }
 
             Spacer(minLength: 0)
 

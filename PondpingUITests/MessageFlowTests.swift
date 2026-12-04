@@ -48,6 +48,17 @@ nonisolated final class MessageFlowTests: XCTestCase {
             NSPredicate(format: "label BEGINSWITH 'Mark ' AND label ENDSWITH 'as Read'")
         ).firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), "mark all read should ask first")
+        #if !os(macOS)
+        // Anchored on the bar's button, not mid-screen on the first row
+        // (#35). The Mac shows it as a sheet from the window's top instead.
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "mark-all-confirmation"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        let window = app.windows.firstMatch.frame
+        XCTAssertGreaterThan(confirm.frame.midY, window.midY,
+                             "the confirmation should sit by the bottom bar's button, not mid-screen")
+        #endif
         confirm.tapOrClick()
         XCTAssertTrue(UITest.waitForText("0 unread", of: subtitle))
         XCTAssertTrue(UITest.element("messages.empty", in: app).waitForExistence(timeout: 5),
