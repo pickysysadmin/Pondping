@@ -107,7 +107,10 @@ the topic menu, so it was **deferred**. It's noted on #9.
   expected to stay a sheet from the window's top wherever it's attached. That wasn't
   seen in this session, because the Mac UI tests need Eric at the machine. The menu
   bar's Mark All (⌘K, #16) sets the same flag, and the bar is on screen whenever the list
-  is.
+  is. Checked by hand on the iPhone 17 simulator with the device-interaction skill on
+  2026-12-04: the popover's bottom edge meets the button's top edge with the arrow on
+  it, a tap outside dismisses it without reaching the row underneath, and confirming
+  empties Unread and disables the button.
 - **The font button** is in the bar, disabled, until #9 gives it something to open.
 - **Reloads:** sync's `didChangeStore` now reloads the list after the sidebar, so
   messages that arrive, are deleted or are cleared show up in both panes. The list also
