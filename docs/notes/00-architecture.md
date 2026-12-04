@@ -188,9 +188,12 @@ request on to ntfy.sh.
 
 ## Deferred
 
-- **JWE end-to-end encryption** (#19). ntfy has no native encryption yet. The format
-  proposed in [ntfy issue 69](https://github.com/binwiederhier/ntfy/issues/69) is JWE
-  `dir` / `A256GCM`. It would be client-side and opt-in, and needs publishers to encrypt.
+- **JWE end-to-end encryption** (#19): **won't implement** (2026-12-04). ntfy has no
+  native encryption, and the format proposed in
+  [ntfy issue 69](https://github.com/binwiederhier/ntfy/issues/69) (JWE `dir` /
+  `A256GCM`) isn't settled upstream. Building against a moving spec risks shipping a
+  format nobody else publishes, and it would add work to the memory-constrained
+  extension (`17-extension-memory.md`). Reopen #19 if ntfy settles on a format.
 - **Relay forwarding to ntfy.sh** (Relay#6).
 
 ## Project setup decisions (#2)

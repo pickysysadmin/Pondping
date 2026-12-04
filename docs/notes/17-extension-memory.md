@@ -104,7 +104,8 @@ unread fetch instead of a count. Keep the extension to lookups by key and counts
 
 - **Last Push Memory** goes above about 12 MB, or reports with `expired` / a generic
   outcome show up where a rewrite was expected.
-- The extension gains work: decoding images (for example, to resize), decryption (#19),
+- The extension gains work: decoding images (for example, to resize), decryption (#19, if it's
+  ever reopened),
   or anything that fetches lists from the store.
 - Apple documents a lower limit.
 
