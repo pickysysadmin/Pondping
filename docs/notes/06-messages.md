@@ -103,9 +103,9 @@ the topic menu, so it was **deferred**. It's noted on #9.
 - **The confirmation hangs off the bar's mark-all button** (#35, 2026-12-04). It was on
   the list, and a dialog's popover points at the view it's attached to, so on the iPhone
   and iPad it came up mid-screen, pointing at the first row. On the button it's a popover
-  just above the bar, with its arrow on the button. On the Mac a confirmation dialog is
-  expected to stay a sheet from the window's top wherever it's attached. That wasn't
-  seen in this session, because the Mac UI tests need Eric at the machine. The menu
+  just above the bar, with its arrow on the button. On the Mac it's the system's
+  alert-style dialog centred over the window, wherever it's attached, which is the
+  platform's convention for a confirmation (seen on 2026-12-04). The menu
   bar's Mark All (⌘K, #16) sets the same flag, and the bar is on screen whenever the list
   is. Checked by hand on the iPhone 17 simulator with the device-interaction skill on
   2026-12-04: the popover's bottom edge meets the button's top edge with the arrow on
@@ -166,7 +166,8 @@ back from the detail keeps the view instance, so it still doesn't load twice.
 - `MessageFlowTests` (UI) opens a message (read on open, still listed when you come
   back), toggles All and Unread, and marks all read through the confirmation. It's
   green on iPhone and iPad. Since #35 it also checks that the confirmation sits in the
-  lower half of the window, by the button (not on the Mac), and keeps a screenshot of it.
+  lower half of the window, by the button (not on the Mac), and keeps a screenshot of it on
+  every platform. It and `MacKeyboardTests.testMenusReachTheActions` (⌘K) passed on the Mac.
 
 **UI-test changes.** `messages.root` is now a `List`, and UIKit doesn't report a
 collection view as hittable, so `UITest.showSidebar` and the relaunch test check
