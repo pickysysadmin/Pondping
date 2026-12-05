@@ -114,7 +114,8 @@ dismissed, which is the stream of toasts principle 2 rules out. A reader who wan
 picks Alerts in System Settings ▸ Notifications ▸ Pondping. Critical alerts are
 unchanged (#15).
 
-**Open at login and a menu bar extra are in the backlog** (eric/Pondping#21). Opening at
+**Open at login and a menu bar extra were in the backlog** (eric/Pondping#21, done
+2026-12-04; see `21-mac-login-and-menu-bar.md`). Opening at
 login is a few lines of `SMAppService`, but the app would open its window at every login.
 Telling a login launch apart needs the launch Apple Event, and a menu bar extra is a
 second way into a one-window app. Neither is trivial, and push doesn't need the app

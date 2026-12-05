@@ -116,11 +116,12 @@ struct RootView: View {
             environment.readingSession.setOpenMessageID(path.last)
         }
         // Every read-state change reloads the sidebar, so its total is the
-        // signal for the Dock and Home Screen badge (#16), and for sending
-        // the reads to the server (#28). Separate tasks, so a slow server
-        // never holds up the badge.
+        // signal for the Dock and Home Screen badge (#16), the Mac's menu bar
+        // extra (#21), and for sending the reads to the server (#28).
+        // Separate tasks, so a slow server never holds up the badge.
         .onChange(of: environment.sidebar.totalUnread) {
             Task { await environment.refreshBadge() }
+            Task { await environment.refreshMenuBar() }
             Task { await environment.readSync.send() }
         }
         .onChange(of: environment.openRequest) { _, request in
@@ -174,10 +175,9 @@ struct RootView: View {
             }
         }
         .task {
-            // Before the store is read: the fixture *is* the store for a
-            // seeded UI-test run, and a no-op for every other launch.
-            await environment.seedUITestFixtureIfRequested()
-            await environment.sidebar.load()
+            // The fixture, then the sidebar, once per launch (#21). A Mac
+            // window reopened after ⌘W finds it done.
+            await environment.prepareStore()
             // A link that launched the app (#14), before the restore, so a
             // topic it opens is what the restore below finds requested.
             if let request = environment.linkRequest {
@@ -196,15 +196,10 @@ struct RootView: View {
             if environment.shouldShowWelcome, sheet == nil {
                 sheet = .welcome
             }
-            // Before the attachment sweep, so it doesn't download a file the
-            // prune is about to remove (#11).
-            await environment.pruner.prune()
-            environment.startBackgroundPruning()
-            await environment.startAttachments()
-            // After the sidebar load, so the first registration has every
-            // subscription to hash (#12). Not awaited: the first launch's
-            // permission prompt would hold the first sync until it's answered.
-            Task { await environment.startPush() }
+            // The prune, the schedulers, attachments and push (#21). The
+            // Mac's `AppDelegate` has usually started them already, because
+            // a login launch has no window to start them from.
+            await environment.startServices()
             if scenePhase == .active {
                 await environment.sync.startLive()
             }

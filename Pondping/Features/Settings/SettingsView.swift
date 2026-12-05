@@ -9,6 +9,7 @@ import UserNotifications
 import UIKit
 #else
 import AppKit
+import ServiceManagement
 #endif
 
 /// The settings pane (#9). A sheet on iOS and iPadOS, and the `Settings` scene
@@ -38,6 +39,10 @@ struct SettingsView: View {
     @State private var pushSetupServer: ServerSnapshot?
     /// The extension's last push, measured (#24).
     @State private var extensionMemory: ExtensionMemoryReport?
+    #if os(macOS)
+    /// Open at Login (#21), read from the system each time Settings opens.
+    @State private var loginItem = LoginItem()
+    #endif
 
     var body: some View {
         @Bindable var settings = environment.settings
@@ -47,6 +52,9 @@ struct SettingsView: View {
             appearanceSection($settings)
             readingSection($settings)
             notificationsSection
+            #if os(macOS)
+            macSection($settings)
+            #endif
             storageSection($settings)
             retentionSection($settings)
             usageSection
@@ -327,6 +335,51 @@ struct SettingsView: View {
         }
         .onAppear { relayURLDraft = environment.settings.relayURL.absoluteString }
     }
+
+    #if os(macOS)
+    // MARK: - Mac (#21)
+
+    /// Open at Login and the menu bar extra. Both off until the reader turns
+    /// them on.
+    private func macSection(_ settings: Bindable<AppSettings>) -> some View {
+        Section {
+            Toggle("Open at Login", isOn: Binding(
+                get: { loginItem.isEnabled },
+                set: { loginItem.setEnabled($0) }
+            ))
+            .accessibilityIdentifier("settings.mac.opensAtLogin")
+
+            if loginItem.requiresApproval {
+                Button("Allow in Login Items…") {
+                    SMAppService.openSystemSettingsLoginItems()
+                }
+                .accessibilityIdentifier("settings.mac.openLoginItems")
+            }
+
+            Toggle("Show in Menu Bar", isOn: settings.showsMenuBarExtra)
+                .accessibilityIdentifier("settings.mac.showsMenuBarExtra")
+                .onChange(of: environment.settings.showsMenuBarExtra) {
+                    Task { await environment.refreshMenuBar() }
+                }
+        } header: {
+            Text("Mac")
+        } footer: {
+            Text(macFooter)
+        }
+        .onAppear { loginItem.refresh() }
+    }
+
+    private var macFooter: String {
+        var text = "Open at Login starts Pondping hidden when you log in, so ntfy.sh topics and background refresh keep up while the window is closed. Show in Menu Bar puts your unread count and newest messages in the menu bar."
+        if loginItem.requiresApproval {
+            text += " Pondping is turned off in System Settings ▸ General ▸ Login Items, so it won't open at login until you allow it there."
+        }
+        if let failure = loginItem.failure {
+            text += " \(failure)"
+        }
+        return text
+    }
+    #endif
 
     private var pushStatusText: String {
         if environment.push.authorization == .denied { return "Notifications are off" }

@@ -13,7 +13,7 @@ import SwiftUI
 /// protocols, never a `ModelContext`.
 @main
 struct PondpingApp: App {
-    @State private var environment = AppEnvironment()
+    @State private var environment: AppEnvironment
 
     // The APNs token callbacks (#12). The delegate only forwards them, through
     // `PushTokenBroker`, so it holds no state of its own.
@@ -22,6 +22,15 @@ struct PondpingApp: App {
     #else
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     #endif
+
+    init() {
+        let environment = AppEnvironment()
+        _environment = State(initialValue: environment)
+        #if os(macOS)
+        // A login launch has no window to start them from (#21).
+        AppDelegate.startServices = { Task { await environment.startServices() } }
+        #endif
+    }
 
     var body: some Scene {
         #if os(macOS)
@@ -50,6 +59,10 @@ struct PondpingApp: App {
                 .preferredColorScheme(environment.settings.theme.colorScheme)
                 .frame(minWidth: 520, minHeight: 560)
         }
+
+        // The unread count and the newest messages, when Settings turns it
+        // on (#21).
+        PondpingMenuBarExtra(environment: environment)
         #else
         WindowGroup {
             root
@@ -98,7 +111,14 @@ enum MainWindow {
     static var opener: OpenWindowAction?
 
     /// Opens the window, or brings it forward if it's open.
+    ///
+    /// Activates the app too (#21). A notification click activates it
+    /// already, but the menu bar extra doesn't, and a login launch is hidden
+    /// until something activates it. Without this the window opened behind
+    /// the app in front.
     static func show() {
+        NSApplication.shared.unhide(nil)
+        NSApplication.shared.activate()
         opener?(id: id)
     }
 }

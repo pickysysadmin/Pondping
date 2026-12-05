@@ -5,6 +5,7 @@
 
 import Foundation
 import Observation
+import os
 import SwiftData
 import UserNotifications
 
@@ -90,6 +91,8 @@ final class AppEnvironment {
     /// Pane 2 (#7). Here rather than in the view, so sync can reload it with
     /// the sidebar after every write.
     let messageList: MessageListModel
+    /// The Mac's menu bar extra (#21). Loaded only while it's shown.
+    let menuBar: MenuBarModel
     let credentials: any NtfyCredentialStoring
     let sync: SyncEngine
     /// Tells the server what the reader read (#28).
@@ -248,6 +251,8 @@ final class AppEnvironment {
         self.sidebar = sidebar
         let messageList = MessageListModel(messages: store, session: readingSession, settings: settings)
         self.messageList = messageList
+        let menuBar = MenuBarModel(subscriptions: store, messages: store)
+        self.menuBar = menuBar
 
         // A test run gets neither the Keychain nor the network. The Keychain
         // outlives installs and is shared by every launch on a simulator
@@ -284,6 +289,7 @@ final class AppEnvironment {
                 )
             }
             await messageList.load()
+            if settings.showsMenuBarExtra { await menuBar.load() }
             guard pushEnabled else { return }
             await Self.updateBadge(store: store)
             await push.storeDidChange()
@@ -390,6 +396,63 @@ final class AppEnvironment {
         if pushEnabled || (uiTesting && UITestFixture.isNotifyRequested) {
             router.listen { [weak self] event in await self?.handle(event) }
         }
+    }
+
+    // MARK: - Launch (#21)
+
+    private var storePreparation: Task<Void, Never>?
+    private var launchServices: Task<Void, Never>?
+
+    /// The menu bar extra again, after a read-state change in the app or
+    /// when it's turned on (#21). Sync's and the extension's writes reload it
+    /// with the panes.
+    func refreshMenuBar() async {
+        guard settings.showsMenuBarExtra else { return }
+        await menuBar.load()
+    }
+
+    /// Once per launch, before anything reads the store: the UI-test
+    /// fixture (which *is* the store for a seeded run, and a no-op for every
+    /// other launch), then the sidebar. Every caller awaits the same work.
+    func prepareStore() async {
+        if storePreparation == nil {
+            storePreparation = Task {
+                await seedUITestFixtureIfRequested()
+                await sidebar.load()
+                await refreshMenuBar()
+            }
+        }
+        await storePreparation?.value
+    }
+
+    /// Once per launch: the work that needs the process but not a window.
+    /// That's the prune, the Mac's schedulers (#11, #13), the attachment
+    /// sweep (#10) and push (#12).
+    ///
+    /// It lived in `RootView`'s task until #21. A login launch on the Mac
+    /// comes up hidden, and a window hidden before SwiftUI presents it is
+    /// never made, so none of it ran, and running it was the point of opening
+    /// at login. `AppDelegate` starts it on the Mac, and `RootView` awaits it
+    /// on every platform. Running once also stops a reopened Mac window from
+    /// starting the schedulers a second time.
+    func startServices() async {
+        if launchServices == nil {
+            launchServices = Task {
+                await prepareStore()
+                LaunchLog.logger.notice("launch: services start")
+                // Before the attachment sweep, so it doesn't download a file
+                // the prune is about to remove (#11).
+                await pruner.prune()
+                startBackgroundPruning()
+                await startAttachments()
+                // After the sidebar load, so the first registration has every
+                // subscription to hash (#12). Not awaited: the first launch's
+                // permission prompt would hold the first sync until it's
+                // answered.
+                Task { await startPush() }
+            }
+        }
+        await launchServices?.value
     }
 
     // MARK: - Push (#12)
@@ -558,6 +621,7 @@ final class AppEnvironment {
     func extensionDidChangeStore() async {
         await sidebar.load()
         await messageList.load()
+        await refreshMenuBar()
         await Self.updateBadge(store: store)
         pushCheck.checkExtensionArrival()
         Task { await attachments.downloadPending() }
@@ -708,6 +772,12 @@ final class AppEnvironment {
 }
 
 /// One deep-link request. The token tells two taps on the same message apart.
+/// The launch's own log (#21), for checking a real login launch by hand
+/// with `log show --predicate 'category == "launch"'`.
+nonisolated enum LaunchLog {
+    static let logger = Logger(subsystem: "ca.pickysysadmin.Pondping", category: "launch")
+}
+
 struct OpenMessageRequest: Hashable {
     let subscriptionID: UUID
     /// Nil to open the topic without a message.

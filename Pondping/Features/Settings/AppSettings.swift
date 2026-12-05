@@ -86,6 +86,7 @@ final class AppSettings {
         static let attachmentRetention = "ca.pickysysadmin.Pondping.retention.attachments"
         static let keepsUnread = "ca.pickysysadmin.Pondping.retention.keepsUnread"
         static let relayURL = "ca.pickysysadmin.Pondping.push.relayURL"
+        static let showsMenuBarExtra = "ca.pickysysadmin.Pondping.mac.showsMenuBarExtra"
     }
 
     private let storage: any SettingsStoring
@@ -291,6 +292,16 @@ final class AppSettings {
 
     var isRelayURLDefault: Bool { relayURL == RelayClient.defaultURL }
 
+    // MARK: Mac (#21)
+
+    /// The menu bar extra: the unread count and the newest messages. Off by
+    /// default, because an icon nobody asked for is clutter in a crowded
+    /// menu bar. Open at Login isn't here: `LoginItem` reads it from the
+    /// system.
+    var showsMenuBarExtra = false {
+        didSet { storage.setBool(showsMenuBarExtra, forKey: Key.showsMenuBarExtra) }
+    }
+
     // MARK: Lifecycle
 
     init(storage: any SettingsStoring, extensionPreferences: ExtensionPreferences? = nil) {
@@ -349,6 +360,9 @@ final class AppSettings {
         }
         if let stored = storage.string(forKey: Key.relayURL).flatMap(RelayClient.normalizedURL) {
             relayURL = stored
+        }
+        if let stored = storage.bool(forKey: Key.showsMenuBarExtra) {
+            showsMenuBarExtra = stored
         }
         // Once per launch as well as on every change, so the copy also
         // exists for a reader who set the policy before #12 shipped.

@@ -7,6 +7,7 @@ import SwiftUI
 
 #if os(macOS)
 import AppKit
+import os
 #else
 import UIKit
 #endif
@@ -36,6 +37,27 @@ extension AppDelegate: NSApplicationDelegate {
     /// app reaches the router (#13).
     func applicationWillFinishLaunching(_ notification: Notification) {
         NotificationRouter.shared.install()
+    }
+
+    /// Set by `PondpingApp`, which owns the `AppEnvironment`: starts the
+    /// launch work that doesn't need a window (#21).
+    static var startServices: (() -> Void)?
+
+    /// A login launch (#21) comes up hidden, with no window, the way Login
+    /// Items' old Hide box did. The Dock icon, the menu bar extra or a
+    /// notification brings the window.
+    ///
+    /// The open-application event that says it's a login launch is only
+    /// current here, too late for `.defaultLaunchBehavior` to suppress the
+    /// window. Hidden this early, though, SwiftUI never makes it, so nothing
+    /// flashes on screen. That also means `RootView`'s task doesn't run, so
+    /// the launch work is started here for every launch.
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if LoginItem.isLoginLaunch(NSAppleEventManager.shared().currentAppleEvent) {
+            LaunchLog.logger.notice("launch: login item, hidden")
+            NSApplication.shared.hide(nil)
+        }
+        Self.startServices?()
     }
 
     /// Closing the window doesn't quit (#16). The hourly prune and the
