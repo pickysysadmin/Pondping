@@ -101,6 +101,28 @@ click by hand (below).
 3. Still open: whether "Reopen windows when logging back in" also relaunches Pondping as
    a login item, and so hidden. That's acceptable if so.
 
+## The Mac UI suite on 2026-12-04
+
+Run with Eric at the machine, the whole Mac UI suite had 4 or 5 failures, and **the commit
+before #21 (`ddbfc7c`) failed the same way** (33 passed, 5 failed, 7 skipped), so none of
+them come from this change:
+
+- `testAddServerAndSubscribePassTheAudit` fails every time on contrast in the Instant Push
+  setup sheet (`[instant push setup] Contrast failed`). That's #22's ground.
+- The others move from run to run: `testTheWindowComesBackFromTheWindowMenu`,
+  `testLinkToNewServerAddsItFirst`, `testMenusReachTheActions`,
+  `testRelaunchRestoresTheScopeAndFilter`, `testThemeAndReadingChoicesPersist`,
+  `testSelectUnreadThenATopicThenOpenAndCloseSettings`. They fail with "is not foreground
+  and does not allow background interaction", or with an element missing after a window
+  came back. Each passes when run alone (the window test passed twice in a row). The whole
+  suite passed on 2026-11-29 (#16), so something in macOS, Xcode or the machine changed
+  since then.
+
+A false lead, for whoever looks next: one run without the `MenuBarExtra` scene passed the
+two tests that had just failed. That suggested the scene, even un-inserted, kept the app
+from the front. Rewriting the extra as an `NSStatusItem` didn't change the full suite, and
+the baseline run showed the failures were already there. The scene stays.
+
 ## Not done: hiding the Dock icon
 
 Eric asked whether the Dock icon should go while the menu bar extra is shown, and decided
