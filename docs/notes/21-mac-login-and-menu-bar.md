@@ -98,7 +98,8 @@ click by hand (below).
    `launch: login item, hidden` then `launch: services start`.
 2. A real click on a message in the menu bar extra brings Pondping forward on that
    message, so the activation miss above was only the synthesized click.
-3. Still open: whether "Reopen windows when logging back in" also relaunches Pondping as
+3. Turning Show in Menu Bar off in Settings removes the bell.
+4. Still open: whether "Reopen windows when logging back in" also relaunches Pondping as
    a login item, and so hidden. That's acceptable if so.
 
 ## The Mac UI suite on 2026-12-04 (eric/Pondping#36)
