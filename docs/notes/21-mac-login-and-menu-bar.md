@@ -92,16 +92,20 @@ click by hand (below).
   as a string, and `UserDefaultsSettingsStore.bool` reads `as? Bool`.
 - `log` is a zsh builtin. Use `/usr/bin/log show --predicate 'category == "launch"'`.
 
-## Still to check on a real login (Eric)
+## Checked by Eric on 2026-12-04
 
-1. Settings ▸ Mac ▸ Open at Login on. Pondping appears in System Settings ▸ General ▸ Login
-   Items.
-2. Log out and back in. Pondping should be running (Dock dot) with no window, and
-   `/usr/bin/log show --last 10m --predicate 'subsystem == "ca.pickysysadmin.Pondping" AND category == "launch"'`
-   should show `login item, hidden`. If it shows only `services start`, the real login event
-   lacks `keyAELaunchedAsLogInItem` and the window will have opened. That's harmless, but
-   note it here.
-3. With Show in Menu Bar on, a real click on a message in the menu brings Pondping to
-   the front.
-4. "Reopen windows when logging back in" may relaunch Pondping as a login item too, and so
-   hidden. That's acceptable if so.
+1. A real login with Open at Login on: Pondping came up hidden, and the launch log showed
+   `launch: login item, hidden` then `launch: services start`.
+2. A real click on a message in the menu bar extra brings Pondping forward on that
+   message, so the activation miss above was only the synthesized click.
+3. Still open: whether "Reopen windows when logging back in" also relaunches Pondping as
+   a login item, and so hidden. That's acceptable if so.
+
+## Not done: hiding the Dock icon
+
+Eric asked whether the Dock icon should go while the menu bar extra is shown, and decided
+against it on 2026-12-04. Hiding it means the `.accessory` activation policy, which loses
+the app's menus and #16's shortcuts, the Dock badge, and ⌘-Tab, and makes the window's
+activation unreliable. The workaround, switching policy as the window opens and closes,
+is fiddly (the window behind other apps, the icon flickering, notification clicks) for a
+small gain.
