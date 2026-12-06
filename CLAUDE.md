@@ -28,17 +28,20 @@ servers.
   already has, read its version and copy and adapt it.
 - **Push relay:** a separate repo, eric/Pondping-Relay (Cloudflare Worker + D1).
 - **Issues** are on Forgejo at `git.pickysysadmin.ca`, which is also the git remote. It
-  isn't GitHub, so `gh` doesn't work here. Use the `tea` CLI, which is logged in and picks
-  the repo up from the remote:
-  - `tea issues <n>` shows the body and comments, and `tea issues list --state all` lists issues.
-  - `tea issues close <n>` closes an issue. Run `tea` writes in a call of their own, not
+  isn't GitHub, so `gh` doesn't work here. Use the `gt` CLI (gitea-cli 2.x, which
+  replaced `tea`; see the global `gt` skill). It's logged in and picks the repo up from
+  the remote. Its subcommand is singular (`gt issue`, not `issues`); check
+  `gt issue <sub> --help` before using a new one.
+  - `gt issue view <n> --comments` shows the body and comments, and
+    `gt issue list --state all` lists issues.
+  - `gt issue close <n>` closes an issue. Run `gt` writes in a call of their own, not
     chained with `git`, so the permission rule matches.
-  - `tea issues create -t ... --description-file body.md` creates one. There's no
-    `--body` flag: it fails, but exits 0, so check the output.
-  - `tea issues <n>` silently drops markdown images. To get the raw body and the
-    screenshot URLs, use the API with the read-only token, then fetch
-    `https://git.pickysysadmin.ca/attachments/<uuid>` with the same header:
-    `curl -s -H "Authorization: token $FORGEJO_RO_CLAUDE_TOKEN" https://git.pickysysadmin.ca/api/v1/repos/eric/Pondping/issues/<n>`.
+  - `gt issue create --title ... --body-file body.md` creates one. `--dry-run` shows the
+    request without sending it.
+  - `gt issue view <n>` renders markdown. For the raw body, including screenshot URLs,
+    use `gt issue view <n> --json body -q .body`. To fetch an attachment, use the
+    read-only token:
+    `curl -s -H "Authorization: token $FORGEJO_RO_CLAUDE_TOKEN" https://git.pickysysadmin.ca/attachments/<uuid>`.
     Never echo the token.
 - **License:** GPL-3.0-or-later, the same as Pondscroll. `CONTRIBUTING.md` carries the App
   Store distribution grant. Code borrowed from ntfy-ios (MIT) is compatible, and needs
@@ -162,4 +165,4 @@ export is read-only. Re-export after an Xcode update.
 5. Commit with a message that references the issue, for example `Scaffold the project
    (#2)`, then push to `origin main`. Keep one commit per issue, so a bad one can be
    reverted on its own.
-6. Close the issue with `tea issues close <n>` and tick it in #20.
+6. Close the issue with `gt issue close <n>` and tick it in #20.
