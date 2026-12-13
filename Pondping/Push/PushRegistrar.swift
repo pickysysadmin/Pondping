@@ -20,9 +20,10 @@ import UserNotifications
 ///
 /// Sends are serialised: one at a time, and a change during a send is picked
 /// up by one more pass after it. `429` and `5xx` are retried with backoff, as
-/// the relay asks, except `503 over_capacity`, which waits for the next launch,
-/// store change or background refresh (#37). Any other `4xx` is a bug and shows
-/// in Settings.
+/// the relay asks, except `503 over_capacity`, which waits until the relay's
+/// `Retry-After` has passed and then goes again when the app comes to the front
+/// or background refresh runs (#37). Any other `4xx` is a bug and shows in
+/// Settings.
 @MainActor
 @Observable
 final class PushRegistrar {
@@ -36,14 +37,16 @@ final class PushRegistrar {
         /// The relay's daily registration budget is spent (#37). Not a
         /// failure: a registration it holds keeps getting pushes, which is
         /// what `stillRegistered` says, so Settings stays calm about it.
-        case atCapacity(stillRegistered: Bool)
+        /// `retryAt` is when Pondping sends again.
+        case atCapacity(stillRegistered: Bool, retryAt: Date)
         case failed(String)
 
-        /// What the push check shows when the relay didn't take its hash.
-        var problem: String? {
+        /// What Settings and the push check show, or nil when all is well.
+        func problem(now: Date = .now) -> String? {
             switch self {
             case .failed(let message): message
-            case .atCapacity(let stillRegistered): PushRegistrar.capacityMessage(stillRegistered: stillRegistered)
+            case .atCapacity(let stillRegistered, let retryAt):
+                PushRegistrar.capacityMessage(stillRegistered: stillRegistered, retryAt: retryAt, now: now)
             case .waitingForToken, .registering, .registered: nil
             }
         }
@@ -76,6 +79,10 @@ final class PushRegistrar {
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
     private var needsAnotherPass = false
     private var forceNextPass = false
+    /// Set by `503 over_capacity` (#37): no send to `url` before `date`, since
+    /// the relay would refuse it and the refusal still costs it a request.
+    /// In memory only, because a relaunch sends anyway, and costs one request.
+    private var capacityWait: (url: URL, date: Date)?
 
     /// Delays between attempts after a retryable failure.
     static let retryDelays: [Duration] = [.seconds(5), .seconds(30), .seconds(120)]
@@ -102,6 +109,9 @@ final class PushRegistrar {
     static let staleAfter: TimeInterval = 7 * 24 * 60 * 60
     /// The relay forgets a token it hasn't heard from in this long.
     static let relayExpiry: TimeInterval = 60 * 24 * 60 * 60
+    /// The relay's budget resets daily, so a longer `Retry-After` is a bug,
+    /// and following it would leave the device unregistered for days.
+    static let maxCapacityWait: TimeInterval = 24 * 60 * 60
 
     // MARK: - Authorization
 
@@ -156,6 +166,7 @@ final class PushRegistrar {
     /// opened. A background launch has no token until it asks APNs, so it asks
     /// and waits a few seconds; the token's arrival sends the registration.
     func keepFresh(registerForRemote: @MainActor () -> Void, tokenTimeout: Duration = .seconds(10)) async {
+        if await retryIfDue() { return }
         guard isRegistrationStale else { return }
         guard token == nil else {
             await sync(force: true)
@@ -176,6 +187,18 @@ final class PushRegistrar {
         let waiters = tokenWaiters
         tokenWaiters = []
         for waiter in waiters { waiter.resume() }
+    }
+
+    /// Sends again once an `over_capacity` wait is over (#37), so the reader
+    /// doesn't have to relaunch. Called when the app comes to the front and
+    /// from background refresh, the moments the app is running anyway: no
+    /// timer is kept for a reset hours away. True if it sent.
+    @discardableResult
+    func retryIfDue() async -> Bool {
+        guard let wait = capacityWait, now() >= wait.date else { return false }
+        capacityWait = nil
+        await sync(force: true)
+        return true
     }
 
     func didFailToRegister(_ description: String) {
@@ -263,6 +286,12 @@ final class PushRegistrar {
         if !force, let accepted, accepted.token == token, accepted.url == url, accepted.hashes == hashes {
             return
         }
+        // Waiting out the relay's budget. A move to another relay still sends.
+        if let wait = capacityWait, wait.url == url, now() < wait.date {
+            status = .atCapacity(stillRegistered: hasLiveRegistration(token: token, hashes: hashes), retryAt: wait.date)
+            return
+        }
+        capacityWait = nil
 
         let registration = RelayRegistration(
             token: token,
@@ -281,8 +310,10 @@ final class PushRegistrar {
                 status = .registered(topicCount: hashes.count - temporaryHashes.count)
                 return
             } catch {
-                if case .overCapacity = error {
-                    status = .atCapacity(stillRegistered: hasLiveRegistration(token: token))
+                if case .overCapacity(let retryAfter) = error {
+                    let retryAt = Self.capacityRetryDate(retryAfter: retryAfter, now: now())
+                    capacityWait = (url, retryAt)
+                    status = .atCapacity(stillRegistered: hasLiveRegistration(token: token, hashes: hashes), retryAt: retryAt)
                     return
                 }
                 guard error.isRetryable, attempt < Self.retryDelays.count else {
@@ -299,28 +330,47 @@ final class PushRegistrar {
         }
     }
 
-    /// Whether the relay should still hold a registration for this device: one
-    /// was accepted this session for the same token, or one was accepted
-    /// inside the relay's expiry. The stored time isn't tied to a token, so a
-    /// fresh token after a reinstall can read as registered; the relay then
-    /// deletes the old token on its first push, and the next launch registers
-    /// the new one.
-    private func hasLiveRegistration(token: String) -> Bool {
-        if accepted?.token == token { return true }
+    /// Whether the relay should still hold a registration that covers what
+    /// would be sent: one accepted this session for the same token with no
+    /// topic the relay hasn't seen, or, before any this session, one accepted
+    /// inside the relay's expiry. The stored time isn't tied to a token or
+    /// hashes, so a fresh token after a reinstall can read as registered; the
+    /// retry after the wait registers it either way.
+    private func hasLiveRegistration(token: String, hashes: [String]) -> Bool {
+        if let accepted {
+            return accepted.token == token && Set(hashes).isSubset(of: accepted.hashes)
+        }
         guard let last = storage?.double(forKey: Self.lastRegisteredKey) else { return false }
         return now().timeIntervalSince1970 - last < Self.relayExpiry
     }
 
-    static func capacityMessage(stillRegistered: Bool) -> String {
-        stillRegistered
-            ? "The relay is at capacity today. Notifications keep working, and Pondping will try again later."
-            : "The relay is at capacity today. Pondping will try again later."
+    /// `Retry-After` from now, capped at a day. Without one, the relay's next
+    /// reset, 00:00 UTC.
+    static func capacityRetryDate(retryAfter: TimeInterval?, now: Date) -> Date {
+        if let retryAfter, retryAfter >= 0 {
+            return now.addingTimeInterval(min(retryAfter, maxCapacityWait))
+        }
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = .gmt
+        return utc.nextDate(after: now, matching: DateComponents(hour: 0, minute: 0, second: 0), matchingPolicy: .nextTime)
+            ?? now.addingTimeInterval(maxCapacityWait)
+    }
+
+    /// The reset in the reader's own time zone, not as "midnight UTC". It can
+    /// fall on the reader's next day, so that's said.
+    static func capacityMessage(stillRegistered: Bool, retryAt: Date, now: Date, calendar: Calendar = .current) -> String {
+        let time = retryAt.formatted(Date.FormatStyle(date: .omitted, time: .shortened, calendar: calendar, timeZone: calendar.timeZone))
+        let when = calendar.isDate(retryAt, inSameDayAs: now) ? "after \(time)" : "tomorrow after \(time)"
+        return stillRegistered
+            ? "The relay is at capacity today. Notifications keep working, and Pondping will try again \(when)."
+            : "The relay is at capacity today, so new topics won't get notifications yet. Pondping will try again \(when)."
     }
 
     static func describe(_ error: RelayError) -> String {
         switch error {
         case .rateLimited: "The relay is busy. Pondping will try again."
-        case .overCapacity: capacityMessage(stillRegistered: false)
+        case .overCapacity(let retryAfter):
+            capacityMessage(stillRegistered: false, retryAt: capacityRetryDate(retryAfter: retryAfter, now: .now), now: .now)
         case .unavailable(let status): "The relay answered \(status)."
         case .rejected(let status, let code): "The relay refused the registration (\(status)\(code.map { ", \($0)" } ?? ""))."
         case .transport(let description): description

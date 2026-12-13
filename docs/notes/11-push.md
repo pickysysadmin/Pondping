@@ -85,13 +85,24 @@ NSE: store the message, rewrite the notification, set the badge
   until 00:00 UTC, so quick retries would only spend requests. `RelayClient` branches
   on the body's `error`, not the status: `over_capacity` becomes `.overCapacity`, while
   `503 unavailable` (Relay#12) and a `503` with no JSON (a proxy) stay `.unavailable`
-  and keep the retries. The registrar shows `.atCapacity(stillRegistered:)` instead of
-  a failure: "The relay is at capacity today. Pondping will try again later.", adding
-  "Notifications keep working" when a registration was accepted this session or
-  within the relay's 60-day expiry (`lastRegisteredKey`). The push check shows the
-  same text. Nothing is scheduled for after `Retry-After`; the next launch, store
-  change or background refresh (still stale, because the refused send isn't recorded
-  as fresh) sends again.
+  and keep the retries.
+  - **Waiting it out.** The registrar keeps `now + Retry-After` (capped at a day; 00:00
+    UTC without one) in memory and sends nothing to that relay before then: a store
+    change or push check would only get another `503`. Moving to another relay still
+    sends. Once the time has passed, `retryIfDue()` sends again when the app comes to
+    the front (`AppEnvironment.didBecomeActive`) or background refresh runs
+    (`keepFresh`, which goes ahead even if the registration is fresh). No timer is kept
+    for a reset hours away. The wait isn't saved, because a relaunch sends anyway.
+  - **What's shown.** `.atCapacity(stillRegistered:retryAt:)`, not a failure, with the
+    reset in the reader's own time: "The relay is at capacity today. Notifications keep
+    working, and Pondping will try again after 4:00 PM." ("tomorrow after …" when it
+    falls on their next day). `stillRegistered` is true when this session's accepted
+    registration covers every hash that would be sent, or, with none this session, one
+    was accepted inside the relay's 60-day expiry (`lastRegisteredKey`). Otherwise:
+    "…, so new topics won't get notifications yet." The push check shows the same text.
+  - **No "relaunch to retry" instruction.** Readers usually have nothing to do, because
+    the existing registration keeps working, and on iPhone switching away and back
+    doesn't relaunch. So the app retries by itself instead.
 - **What's sent:** the token, `platform`, `env` and the hashes. Nothing else. No server
   address, topic or credential leaves the device toward the relay.
 - **Which topics.** Servers with `usesRelay` (everything but ntfy.sh, set when added in

@@ -196,47 +196,135 @@ struct PushRegistrarTests {
         )
     }
 
+    /// A registrar on a clock the test moves, for the capacity wait (#37).
+    private final class Clock { var now = TestDate.reference }
+
+    private func clockedRegistrar(_ clock: Clock, storage: InMemorySettingsStore? = nil) -> PushRegistrar {
+        let session = StubURLProtocol.makeSession()
+        return PushRegistrar(
+            subscriptions: store,
+            relayURL: { Self.relay },
+            makeClient: { RelayClient(baseURL: $0, session: session) },
+            sleep: { _ in },
+            storage: storage,
+            now: { clock.now }
+        )
+    }
+
     @Test("503 over_capacity isn't retried, and reads as calm, not a failure (#37)")
     func overCapacityNotRetried() async {
         StubURLProtocol.install { _ in Self.overCapacity() }
-        let registrar = registrar()
+        let clock = Clock()
+        let registrar = clockedRegistrar(clock)
         await registrar.didRegister(deviceToken: Self.token)
         #expect(StubURLProtocol.requests.count == 1)
-        #expect(registrar.status == .atCapacity(stillRegistered: false))
-        #expect(registrar.status.problem == "The relay is at capacity today. Pondping will try again later.")
+        let retryAt = clock.now.addingTimeInterval(3600)
+        #expect(registrar.status == .atCapacity(stillRegistered: false, retryAt: retryAt))
+        let message = registrar.status.problem(now: clock.now)
+        #expect(message?.hasPrefix("The relay is at capacity today, so new topics won't get notifications yet.") == true)
+        #expect(message?.contains(retryAt.formatted(date: .omitted, time: .shortened)) == true)
+        #expect(message?.contains("503") == false)
     }
 
-    @Test("At capacity after an accepted registration, notifications keep working (#37)")
+    @Test("At capacity with nothing new to register, notifications keep working; a new topic doesn't yet (#37)")
     func overCapacityKeepsRegistration() async throws {
-        StubURLProtocol.installSequence([.status(204), Self.overCapacity()])
-        let registrar = registrar()
+        StubURLProtocol.installSequence([.status(204), Self.overCapacity(), Self.overCapacity()])
+        let clock = Clock()
+        let registrar = clockedRegistrar(clock)
         await registrar.didRegister(deviceToken: Self.token)
+        await registrar.sync(force: true)
+        #expect(registrar.status == .atCapacity(stillRegistered: true, retryAt: clock.now.addingTimeInterval(3600)))
+        #expect(registrar.status.problem(now: clock.now)?.contains("Notifications keep working") == true)
+
+        // The wait is on, so the new topic isn't sent, and isn't covered.
         _ = try await store.addSubscription(topic: "backups", serverID: server.id)
         await registrar.storeDidChange()
-        #expect(StubURLProtocol.requests.count == 2)
-        #expect(registrar.status == .atCapacity(stillRegistered: true))
-        #expect(registrar.status.problem?.contains("Notifications keep working") == true)
+        #expect(StubURLProtocol.requests.count == 2, "nothing sent while the relay is at capacity")
+        #expect(registrar.status == .atCapacity(stillRegistered: false, retryAt: clock.now.addingTimeInterval(3600)))
     }
 
     @Test("A launch on a spent day says notifications keep working if the last registration hasn't expired (#37)")
     func overCapacityFromStoredRegistration() async {
         StubURLProtocol.install { _ in Self.overCapacity() }
         let storage = InMemorySettingsStore()
-        let clock = TestDate.reference
-        storage.setDouble(clock.addingTimeInterval(-PushRegistrar.staleAfter * 2).timeIntervalSince1970,
+        let clock = Clock()
+        storage.setDouble(clock.now.addingTimeInterval(-PushRegistrar.staleAfter * 2).timeIntervalSince1970,
                           forKey: PushRegistrar.lastRegisteredKey)
-        let session = StubURLProtocol.makeSession()
-        let registrar = PushRegistrar(
-            subscriptions: store,
-            relayURL: { Self.relay },
-            makeClient: { RelayClient(baseURL: $0, session: session) },
-            sleep: { _ in },
-            storage: storage,
-            now: { clock }
-        )
+        let registrar = clockedRegistrar(clock, storage: storage)
         await registrar.didRegister(deviceToken: Self.token)
-        #expect(registrar.status == .atCapacity(stillRegistered: true))
+        #expect(registrar.status == .atCapacity(stillRegistered: true, retryAt: clock.now.addingTimeInterval(3600)))
         #expect(registrar.isRegistrationStale, "a refused send doesn't count as fresh")
+    }
+
+    @Test("Once Retry-After has passed, coming to the front sends again, without a relaunch (#37)")
+    func overCapacityRetriesWhenDue() async {
+        StubURLProtocol.installSequence([Self.overCapacity(), .status(204)])
+        let clock = Clock()
+        let registrar = clockedRegistrar(clock)
+        await registrar.didRegister(deviceToken: Self.token)
+
+        clock.now = clock.now.addingTimeInterval(3599)
+        #expect(await !registrar.retryIfDue())
+        #expect(StubURLProtocol.requests.count == 1, "not before the reset")
+
+        clock.now = clock.now.addingTimeInterval(1)
+        #expect(await registrar.retryIfDue())
+        #expect(StubURLProtocol.requests.count == 2)
+        #expect(registrar.status == .registered(topicCount: 1))
+        #expect(await !registrar.retryIfDue(), "nothing left to retry")
+    }
+
+    @Test("Background refresh sends once the wait is over, even with a fresh registration (#37)")
+    func overCapacityRetriesFromBackgroundRefresh() async throws {
+        StubURLProtocol.installSequence([.status(204), Self.overCapacity(), .status(204)])
+        let clock = Clock()
+        let registrar = clockedRegistrar(clock, storage: InMemorySettingsStore())
+        await registrar.didRegister(deviceToken: Self.token)
+        _ = try await store.addSubscription(topic: "backups", serverID: server.id)
+        await registrar.storeDidChange()
+        #expect(!registrar.isRegistrationStale)
+
+        clock.now = clock.now.addingTimeInterval(3600)
+        await registrar.keepFresh(registerForRemote: {})
+        #expect(StubURLProtocol.requests.count == 3)
+        #expect(bodies().last?.hashes?.count == 2)
+    }
+
+    @Test("Moving to another relay doesn't wait for the old one's capacity (#37)")
+    func overCapacityDoesntBlockAnotherRelay() async {
+        StubURLProtocol.installSequence([Self.overCapacity(), .status(204), .status(204)])
+        var current = Self.relay
+        let registrar = registrar(relayURL: { current })
+        await registrar.didRegister(deviceToken: Self.token)
+        current = URL(string: "https://own-relay.example.org")!
+        await registrar.relayURLDidChange(from: Self.relay)
+        #expect(StubURLProtocol.requests.last?.url.host() == "own-relay.example.org")
+        #expect(registrar.status == .registered(topicCount: 1))
+    }
+
+    @Test("The retry time: Retry-After, capped at a day, or else 00:00 UTC (#37)")
+    func capacityRetryDate() {
+        let now = TestDate.reference
+        #expect(PushRegistrar.capacityRetryDate(retryAfter: 120, now: now) == now.addingTimeInterval(120))
+        #expect(PushRegistrar.capacityRetryDate(retryAfter: 10 * 86_400, now: now) == now.addingTimeInterval(86_400))
+        let midnight = PushRegistrar.capacityRetryDate(retryAfter: nil, now: now)
+        #expect(midnight > now && midnight.timeIntervalSince(now) <= 86_400)
+        #expect(Int(midnight.timeIntervalSince1970) % 86_400 == 0)
+    }
+
+    @Test("The message names the local reset time, and says when it's tomorrow (#37)")
+    func capacityMessageTime() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "America/Vancouver"))
+        let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 13, hour: 10)))
+        let later = now.addingTimeInterval(3 * 3600)
+        let tomorrow = now.addingTimeInterval(20 * 3600)
+        let style = Date.FormatStyle(date: .omitted, time: .shortened, calendar: calendar, timeZone: calendar.timeZone)
+        let laterTime = later.formatted(style)
+        #expect(PushRegistrar.capacityMessage(stillRegistered: true, retryAt: later, now: now, calendar: calendar)
+                == "The relay is at capacity today. Notifications keep working, and Pondping will try again after \(laterTime).")
+        #expect(PushRegistrar.capacityMessage(stillRegistered: false, retryAt: tomorrow, now: now, calendar: calendar)
+            .hasSuffix("Pondping will try again tomorrow after \(tomorrow.formatted(style))."))
     }
 
     @Test("Other 503s keep the 5xx retries: unavailable, and a proxy's with no JSON (#37)",

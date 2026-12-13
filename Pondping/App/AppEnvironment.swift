@@ -570,7 +570,7 @@ final class AppEnvironment {
             hasToken: { push.token != nil },
             register: { await push.addTemporaryHash($0) },
             unregister: { await push.removeTemporaryHash($0) },
-            relayProblem: { push.status.problem },
+            relayProblem: { push.status.problem() },
             publish: { server, topic in
                 let address = try NtfyServerURL(server.baseURL)
                 let login = server.authKind == .none ? nil : try credentials.load(for: address)
@@ -630,6 +630,8 @@ final class AppEnvironment {
         guard isPushEnabled else { return }
         await extensionDidChangeStore()
         await push.refreshAuthorization()
+        // After a day the relay was at capacity (#37).
+        await push.retryIfDue()
     }
 
     /// The relay URL setting was saved.
