@@ -20,7 +20,9 @@ import UserNotifications
 ///
 /// Sends are serialised: one at a time, and a change during a send is picked
 /// up by one more pass after it. `429` and `5xx` are retried with backoff, as
-/// the relay asks. Any other `4xx` is a bug and shows in Settings.
+/// the relay asks, except `503 over_capacity`, which waits for the next launch,
+/// store change or background refresh (#37). Any other `4xx` is a bug and shows
+/// in Settings.
 @MainActor
 @Observable
 final class PushRegistrar {
@@ -31,7 +33,20 @@ final class PushRegistrar {
         case waitingForToken
         case registering
         case registered(topicCount: Int)
+        /// The relay's daily registration budget is spent (#37). Not a
+        /// failure: a registration it holds keeps getting pushes, which is
+        /// what `stillRegistered` says, so Settings stays calm about it.
+        case atCapacity(stillRegistered: Bool)
         case failed(String)
+
+        /// What the push check shows when the relay didn't take its hash.
+        var problem: String? {
+            switch self {
+            case .failed(let message): message
+            case .atCapacity(let stillRegistered): PushRegistrar.capacityMessage(stillRegistered: stillRegistered)
+            case .waitingForToken, .registering, .registered: nil
+            }
+        }
     }
 
     private(set) var status: Status = .waitingForToken
@@ -85,6 +100,8 @@ final class PushRegistrar {
     /// Well inside the relay's 60-day expiry, and rare enough that background
     /// refreshes don't spend the shared relay's request budget (#20).
     static let staleAfter: TimeInterval = 7 * 24 * 60 * 60
+    /// The relay forgets a token it hasn't heard from in this long.
+    static let relayExpiry: TimeInterval = 60 * 24 * 60 * 60
 
     // MARK: - Authorization
 
@@ -264,6 +281,10 @@ final class PushRegistrar {
                 status = .registered(topicCount: hashes.count - temporaryHashes.count)
                 return
             } catch {
+                if case .overCapacity = error {
+                    status = .atCapacity(stillRegistered: hasLiveRegistration(token: token))
+                    return
+                }
                 guard error.isRetryable, attempt < Self.retryDelays.count else {
                     status = .failed(Self.describe(error))
                     return
@@ -278,9 +299,28 @@ final class PushRegistrar {
         }
     }
 
+    /// Whether the relay should still hold a registration for this device: one
+    /// was accepted this session for the same token, or one was accepted
+    /// inside the relay's expiry. The stored time isn't tied to a token, so a
+    /// fresh token after a reinstall can read as registered; the relay then
+    /// deletes the old token on its first push, and the next launch registers
+    /// the new one.
+    private func hasLiveRegistration(token: String) -> Bool {
+        if accepted?.token == token { return true }
+        guard let last = storage?.double(forKey: Self.lastRegisteredKey) else { return false }
+        return now().timeIntervalSince1970 - last < Self.relayExpiry
+    }
+
+    static func capacityMessage(stillRegistered: Bool) -> String {
+        stillRegistered
+            ? "The relay is at capacity today. Notifications keep working, and Pondping will try again later."
+            : "The relay is at capacity today. Pondping will try again later."
+    }
+
     static func describe(_ error: RelayError) -> String {
         switch error {
         case .rateLimited: "The relay is busy. Pondping will try again."
+        case .overCapacity: capacityMessage(stillRegistered: false)
         case .unavailable(let status): "The relay answered \(status)."
         case .rejected(let status, let code): "The relay refused the registration (\(status)\(code.map { ", \($0)" } ?? ""))."
         case .transport(let description): description

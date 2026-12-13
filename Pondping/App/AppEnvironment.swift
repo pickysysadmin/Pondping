@@ -570,10 +570,7 @@ final class AppEnvironment {
             hasToken: { push.token != nil },
             register: { await push.addTemporaryHash($0) },
             unregister: { await push.removeTemporaryHash($0) },
-            relayProblem: {
-                if case .failed(let message) = push.status { return message }
-                return nil
-            },
+            relayProblem: { push.status.problem },
             publish: { server, topic in
                 let address = try NtfyServerURL(server.baseURL)
                 let login = server.authKind == .none ? nil : try credentials.load(for: address)

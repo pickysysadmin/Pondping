@@ -186,6 +186,84 @@ struct PushRegistrarTests {
         #expect(registrar.status == .registered(topicCount: 1))
     }
 
+    /// The relay's `503 over_capacity`: the day's registration budget is
+    /// spent, and `Retry-After` points at 00:00 UTC (#37).
+    nonisolated static func overCapacity(retryAfter: Int = 3600) -> StubExchange {
+        StubExchange(
+            status: 503,
+            headers: ["Retry-After": "\(retryAfter)", "Content-Type": "application/json"],
+            chunks: [Data(#"{"error":"over_capacity","message":"x"}"#.utf8)]
+        )
+    }
+
+    @Test("503 over_capacity isn't retried, and reads as calm, not a failure (#37)")
+    func overCapacityNotRetried() async {
+        StubURLProtocol.install { _ in Self.overCapacity() }
+        let registrar = registrar()
+        await registrar.didRegister(deviceToken: Self.token)
+        #expect(StubURLProtocol.requests.count == 1)
+        #expect(registrar.status == .atCapacity(stillRegistered: false))
+        #expect(registrar.status.problem == "The relay is at capacity today. Pondping will try again later.")
+    }
+
+    @Test("At capacity after an accepted registration, notifications keep working (#37)")
+    func overCapacityKeepsRegistration() async throws {
+        StubURLProtocol.installSequence([.status(204), Self.overCapacity()])
+        let registrar = registrar()
+        await registrar.didRegister(deviceToken: Self.token)
+        _ = try await store.addSubscription(topic: "backups", serverID: server.id)
+        await registrar.storeDidChange()
+        #expect(StubURLProtocol.requests.count == 2)
+        #expect(registrar.status == .atCapacity(stillRegistered: true))
+        #expect(registrar.status.problem?.contains("Notifications keep working") == true)
+    }
+
+    @Test("A launch on a spent day says notifications keep working if the last registration hasn't expired (#37)")
+    func overCapacityFromStoredRegistration() async {
+        StubURLProtocol.install { _ in Self.overCapacity() }
+        let storage = InMemorySettingsStore()
+        let clock = TestDate.reference
+        storage.setDouble(clock.addingTimeInterval(-PushRegistrar.staleAfter * 2).timeIntervalSince1970,
+                          forKey: PushRegistrar.lastRegisteredKey)
+        let session = StubURLProtocol.makeSession()
+        let registrar = PushRegistrar(
+            subscriptions: store,
+            relayURL: { Self.relay },
+            makeClient: { RelayClient(baseURL: $0, session: session) },
+            sleep: { _ in },
+            storage: storage,
+            now: { clock }
+        )
+        await registrar.didRegister(deviceToken: Self.token)
+        #expect(registrar.status == .atCapacity(stillRegistered: true))
+        #expect(registrar.isRegistrationStale, "a refused send doesn't count as fresh")
+    }
+
+    @Test("Other 503s keep the 5xx retries: unavailable, and a proxy's with no JSON (#37)",
+          arguments: [
+            StubExchange(status: 503, headers: ["Retry-After": "60"],
+                         chunks: [Data(#"{"error":"unavailable","message":"x"}"#.utf8)]),
+            .status(503, "<html>Service Unavailable</html>"),
+          ])
+    func otherServiceUnavailableRetried(_ exchange: StubExchange) async {
+        StubURLProtocol.installSequence([exchange, exchange, .status(204)])
+        let registrar = registrar()
+        await registrar.didRegister(deviceToken: Self.token)
+        #expect(StubURLProtocol.requests.count == 3)
+        #expect(registrar.status == .registered(topicCount: 1))
+    }
+
+    @Test("PUT and DELETE both read over_capacity and its Retry-After (#37)")
+    func clientDecodesOverCapacity() async {
+        StubURLProtocol.install { _ in Self.overCapacity(retryAfter: 7200) }
+        let client = RelayClient(baseURL: Self.relay, session: StubURLProtocol.makeSession())
+        let registration = RelayRegistration(token: "ab", platform: .ios, env: .sandbox, hashes: [])
+        await #expect(throws: RelayError.overCapacity(retryAfter: 7200)) { try await client.register(registration) }
+        await #expect(throws: RelayError.overCapacity(retryAfter: 7200)) { try await client.unregister(token: "ab") }
+        #expect(!RelayError.overCapacity(retryAfter: 7200).isRetryable)
+        #expect(PushRegistrar.describe(.overCapacity(retryAfter: 7200)) != "The relay answered 503.")
+    }
+
     @Test("Another 4xx is a bug: not retried, and shown")
     func rejected() async {
         StubURLProtocol.install { _ in .status(400, #"{"error":"invalid_hash","message":"x"}"#) }

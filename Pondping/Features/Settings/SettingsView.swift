@@ -387,6 +387,7 @@ struct SettingsView: View {
         case .waitingForToken: return environment.isPushEnabled ? "Connecting…" : "Off in test runs"
         case .registering: return "Registering…"
         case .registered(let count): return count == 1 ? "On for 1 topic" : "On for \(count) topics"
+        case .atCapacity(let stillRegistered): return PushRegistrar.capacityMessage(stillRegistered: stillRegistered)
         case .failed(let message): return message
         }
     }

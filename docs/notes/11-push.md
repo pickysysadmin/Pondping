@@ -79,6 +79,19 @@ NSE: store the message, rewrite the notification, set the badge
 - **Retries.** `429` and `5xx` are retried after 5 s, 30 s and 120 s, or after
   `Retry-After` when it's longer (capped at 300 s). Any other `4xx` isn't retried and
   shows in Settings, since the relay says it's a bug.
+- **`503 over_capacity` isn't retried (#37).** The relay's daily registration budget
+  (Relay#10 writes, Relay#16 reads) is spent, and since Relay#16 even an unchanged
+  `PUT` or a `DELETE` for an unknown token can get it. `Retry-After` is the seconds
+  until 00:00 UTC, so quick retries would only spend requests. `RelayClient` branches
+  on the body's `error`, not the status: `over_capacity` becomes `.overCapacity`, while
+  `503 unavailable` (Relay#12) and a `503` with no JSON (a proxy) stay `.unavailable`
+  and keep the retries. The registrar shows `.atCapacity(stillRegistered:)` instead of
+  a failure: "The relay is at capacity today. Pondping will try again later.", adding
+  "Notifications keep working" when a registration was accepted this session or
+  within the relay's 60-day expiry (`lastRegisteredKey`). The push check shows the
+  same text. Nothing is scheduled for after `Retry-After`; the next launch, store
+  change or background refresh (still stale, because the refused send isn't recorded
+  as fresh) sends again.
 - **What's sent:** the token, `platform`, `env` and the hashes. Nothing else. No server
   address, topic or credential leaves the device toward the relay.
 - **Which topics.** Servers with `usesRelay` (everything but ntfy.sh, set when added in

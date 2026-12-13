@@ -88,7 +88,14 @@ nonisolated struct RelayRegistration: Sendable, Equatable, Encodable {
 nonisolated enum RelayError: Error, Equatable {
     /// `429`. `retryAfter` is the relay's `Retry-After`, in seconds.
     case rateLimited(retryAfter: TimeInterval?)
-    /// `5xx`, worth retrying.
+    /// `503 over_capacity`: the relay's daily registration budget is spent
+    /// (Relay#10, Relay#16). Nothing changed on the relay, and a registration
+    /// it already holds keeps getting pushes. `retryAfter` is the seconds
+    /// until 00:00 UTC, when the budget resets, so retrying within the
+    /// session only spends requests (#37).
+    case overCapacity(retryAfter: TimeInterval?)
+    /// Any other `5xx`, including `503 unavailable` and a `503` with no JSON
+    /// body from a proxy. Worth retrying.
     case unavailable(status: Int)
     /// Any other `4xx`. The relay says to treat these as a bug, so they're
     /// shown and not retried. `code` is its `error` field.
@@ -99,7 +106,7 @@ nonisolated enum RelayError: Error, Equatable {
     var isRetryable: Bool {
         switch self {
         case .rateLimited, .unavailable, .transport: true
-        case .rejected, .invalidRelayURL: false
+        case .overCapacity, .rejected, .invalidRelayURL: false
         }
     }
 }
@@ -175,15 +182,21 @@ nonisolated struct RelayClient: Sendable {
             throw .transport(error.localizedDescription)
         }
         guard let http = response as? HTTPURLResponse else { throw .transport("Not an HTTP response") }
+        let retryAfter = http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
+        let code = try? JSONDecoder().decode(RelayErrorBody.self, from: data).error
         switch http.statusCode {
         case 200..<300:
             return
         case 429:
-            throw .rateLimited(retryAfter: http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init))
+            throw .rateLimited(retryAfter: retryAfter)
+        // The relay has two `503` codes, so this branches on the body, not
+        // the status: only `over_capacity` means "not before tomorrow" (#37).
+        case 503 where code == "over_capacity":
+            throw .overCapacity(retryAfter: retryAfter)
         case 500...:
             throw .unavailable(status: http.statusCode)
         default:
-            throw .rejected(status: http.statusCode, code: try? JSONDecoder().decode(RelayErrorBody.self, from: data).error)
+            throw .rejected(status: http.statusCode, code: code)
         }
     }
 }
