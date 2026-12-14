@@ -76,6 +76,15 @@ every press, because `tap()` is dropped on macOS 27.
 `UITest.showSidebar` goes back only when Pane 2 is on screen. Right after launch the
 sidebar isn't hittable yet, and the first navigation-bar button on Pane 1 is the Settings
 gear, so "go back whenever the sidebar isn't hittable" opened Settings by accident.
+Since #38 it checks for `messages.root` in the tree and presses the bar's `BackButton`,
+which Pane 1 doesn't have. It used to wait for `messages.title` to be hittable, but a
+list scrolled a little past its top tucks that large title under the navigation bar
+(`LastReadTests.testScrollingToTheNewestMovesTheMarker` left it at y = −37.7). The helper
+then stayed on Pane 2 and the next `select` timed out looking for a sidebar row.
+
+Type into a field with `UITest.type(_:into:)`, not `tapOrClick()` then `typeText`. It
+waits for keyboard focus and taps a second time if the first didn't take. On a freshly
+booted simulator the first one doesn't (#38, see `04-gentle-test-runs.md`).
 
 **On macOS, read text with `XCUIElement.text`, not `.label`.** AppKit reports a
 `StaticText`'s words as its `value` and leaves the label empty, even with

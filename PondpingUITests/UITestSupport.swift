@@ -204,11 +204,15 @@ enum UITest {
             NSPredicate(format: "identifier IN {'sidebar.root', 'messages.root'}")
         )
         _ = anyPane.firstMatch.waitForExistence(timeout: 20)
-        // The title, not `messages.root`: since #7 that's a `List`, and
-        // UIKit doesn't report a collection view as hittable.
-        let pane2 = element("messages.title", in: app)
-        guard pane2.exists, pane2.isHittable else { return }
-        app.navigationBars.buttons.element(boundBy: 0).tapOrClick()
+        // Pane 2 is on screen when its list is in the tree, and the way back
+        // is the bar's `BackButton`, which Pane 1 doesn't have. Not "the
+        // title is hittable" (#38): a list scrolled a little past its top
+        // tucks the large title under the bar, so the helper stayed on
+        // Pane 2 and waited 20 s for a sidebar row that wasn't there.
+        guard element("messages.root", in: app).exists else { return }
+        let back = app.navigationBars.buttons["BackButton"].firstMatch
+        guard back.exists else { return }
+        back.tapOrClick()
         _ = element("sidebar.root", in: app).waitForExistence(timeout: 10)
     }
 
@@ -288,6 +292,26 @@ enum UITest {
     static func waitForHittable(_ element: XCUIElement, timeout: TimeInterval = 10) -> Bool {
         let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: element)
         return XCTWaiter.wait(for: [hittable], timeout: timeout) == .completed
+    }
+
+    /// Taps a text field and types into it once it has keyboard focus.
+    ///
+    /// The first field focused on a freshly booted simulator under GENTLE
+    /// never got keyboard focus from its tap, so `typeText` failed with
+    /// "Neither element nor any descendant has keyboard focus" (#38).
+    /// AccessibilityTests runs first in the full suite, so it failed there
+    /// and passed alone. A second tap, once the app has settled, gives the
+    /// field focus within seconds.
+    @MainActor
+    static func type(_ text: String, into field: XCUIElement, timeout: TimeInterval = 30) {
+        let focused = NSPredicate(format: "hasKeyboardFocus == true")
+        for _ in 0..<2 {
+            field.tapOrClick()
+            let wait = XCTNSPredicateExpectation(predicate: focused, object: field)
+            if XCTWaiter.wait(for: [wait], timeout: timeout / 2) == .completed { break }
+            print("[Pondping UI test] \(field.identifier) has no keyboard focus yet; tapping again")
+        }
+        field.typeText(text)
     }
 
     /// Waits for an element to go away, or with `hittable`, to leave the

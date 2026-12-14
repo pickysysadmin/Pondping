@@ -25,8 +25,7 @@ nonisolated final class ServerFlowTests: XCTestCase {
 
         let address = UITest.element("addServer.address", in: app)
         XCTAssertTrue(address.waitForExistence(timeout: 5))
-        address.tapOrClick()
-        address.typeText("ntfy.example.com")
+        UITest.type("ntfy.example.com", into: address)
         UITest.element("addServer.add", in: app).tapOrClick()
 
         let pushDone = UITest.element("pushSetup.done", in: app)
@@ -39,8 +38,7 @@ nonisolated final class ServerFlowTests: XCTestCase {
 
         let topic = UITest.element("subscribe.topic", in: app)
         XCTAssertTrue(topic.waitForExistence(timeout: 5))
-        topic.tapOrClick()
-        topic.typeText("alerts")
+        UITest.type("alerts", into: topic)
         UITest.element("subscribe.submit", in: app).tapOrClick()
 
         XCTAssertTrue(

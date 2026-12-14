@@ -71,3 +71,21 @@ table as the shape, not exact figures.
 - The mode is opt-in. Unit tests (`GENTLE=1 scripts/run-tests.sh unit`) get only the
   build clamp and the watcher, with no parallel workers to drop. macOS runs get only the
   build clamp, since there's no simulator.
+
+## The first text field needs a second tap (#38)
+
+In the full iPhone suite under `GENTLE=1`, `AccessibilityTests.testAddServerAndSubscribePassTheAudit`
+failed in 2 of 3 runs with *"Neither element nor any descendant has keyboard focus"*, and
+passed when run alone. `AccessibilityTests` runs first, so its Add Server field is the
+first text field focused on the freshly booted simulator, and the app is still busy then:
+the tap took 23 to 27 s to come back from its wait for idle.
+
+**That first tap never gives the field focus.** The failed run's recording showed a cursor
+in the field, but XCTest still reported no focus through all three of `typeText`'s
+attempts. In the first run with the fix, the field reported no `hasKeyboardFocus` for the
+whole 15 s after the first tap, and had it 4 s after a second tap. So waiting longer alone
+wouldn't have fixed it.
+
+`UITest.type(_:into:)` taps, waits up to 15 s for `hasKeyboardFocus` (the key XCTest's
+own check uses), taps again if focus didn't come, waits again, and then types. Every test
+that types uses it.

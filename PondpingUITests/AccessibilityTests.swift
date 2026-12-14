@@ -164,8 +164,7 @@ nonisolated final class AccessibilityTests: XCTestCase {
         XCTAssertTrue(address.waitForExistence(timeout: 5))
         audit("add server", in: app, sheet: "Add Server", into: &issues)
 
-        address.tapOrClick()
-        address.typeText("ntfy.example.com")
+        UITest.type("ntfy.example.com", into: address)
         UITest.element("addServer.add", in: app).tapOrClick()
         let pushDone = UITest.element("pushSetup.done", in: app)
         XCTAssertTrue(pushDone.waitForExistence(timeout: 10))

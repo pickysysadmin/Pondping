@@ -253,8 +253,7 @@ nonisolated final class LiveServerTests: XCTestCase {
     private func type(_ text: String, into identifier: String, app: XCUIApplication) {
         let field = UITest.element(identifier, in: app)
         XCTAssertTrue(field.waitForExistence(timeout: 5), "\(identifier) should exist")
-        field.tapOrClick()
-        field.typeText(text)
+        UITest.type(text, into: field)
     }
 
 }

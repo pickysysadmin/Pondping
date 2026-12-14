@@ -30,8 +30,7 @@ nonisolated final class OnboardingTests: XCTestCase {
 
         let address = UITest.element("addServer.address", in: app)
         XCTAssertTrue(address.waitForExistence(timeout: 10), "Add Your Server opens Add Server")
-        address.tapOrClick()
-        address.typeText("ntfy.example.com")
+        UITest.type("ntfy.example.com", into: address)
         UITest.element("addServer.add", in: app).tapOrClick()
 
         let snippet = UITest.element("pushSetup.snippet", in: app)
