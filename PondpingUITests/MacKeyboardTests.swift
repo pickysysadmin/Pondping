@@ -137,8 +137,7 @@ nonisolated final class MacKeyboardTests: XCTestCase {
         XCTAssertTrue(UITest.waitForGone(app.windows.firstMatch), "⌘W should close the window")
         XCTAssertEqual(app.state, .runningForeground, "closing the window shouldn't quit")
 
-        app.menuBars.menuBarItems["Window"].click()
-        app.menuBars.menuItems["Pondping"].firstMatch.click()
+        UITest.openWindowFromWindowMenu(in: app)
         XCTAssertTrue(UITest.select("sidebar.topic.\(UITest.Fixture.renamedTopic)",
                                     expectingTitle: UITest.Fixture.renamedTitle, in: app))
         UITest.element("messages.row.\(UITest.Fixture.newestRenamedMessage)", in: app).tapOrClick()

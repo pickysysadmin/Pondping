@@ -25,7 +25,7 @@ nonisolated final class LinkTests: XCTestCase {
         let app = UITest.launch()
         XCTAssertTrue(UITest.element("sidebar.root", in: app).waitForExistence(timeout: 10))
 
-        app.open(try XCTUnwrap(URL(string: "ntfy://ntfy.pond.example:8443/linked-9q?display=From+a+Link")))
+        UITest.open(try XCTUnwrap(URL(string: "ntfy://ntfy.pond.example:8443/linked-9q?display=From+a+Link")), in: app)
 
         let topic = UITest.element("subscribe.topic", in: app)
         XCTAssertTrue(UITest.waitForText("linked-9q", of: topic), "the link's topic is filled in")
@@ -44,7 +44,7 @@ nonisolated final class LinkTests: XCTestCase {
         let app = UITest.launch()
         XCTAssertTrue(UITest.element("sidebar.root", in: app).waitForExistence(timeout: 10))
 
-        app.open(try XCTUnwrap(URL(string: "ntfy://ntfy.pond.example:8443/\(UITest.Fixture.renamedTopic)")))
+        UITest.open(try XCTUnwrap(URL(string: "ntfy://ntfy.pond.example:8443/\(UITest.Fixture.renamedTopic)")), in: app)
 
         XCTAssertTrue(UITest.waitForPane2(title: UITest.Fixture.renamedTitle, in: app), "the subscribed topic opens")
         XCTAssertFalse(UITest.element("subscribe.topic", in: app).exists, "no sheet for a topic that's already there")
@@ -57,7 +57,7 @@ nonisolated final class LinkTests: XCTestCase {
         let app = UITest.launch()
         XCTAssertTrue(UITest.element("sidebar.root", in: app).waitForExistence(timeout: 10))
 
-        app.open(try XCTUnwrap(URL(string: "ntfy://ntfy.example.com/fresh-7k")))
+        UITest.open(try XCTUnwrap(URL(string: "ntfy://ntfy.example.com/fresh-7k")), in: app)
 
         XCTAssertTrue(UITest.element("addServer.linkNote", in: app).waitForExistence(timeout: 10),
                       "Add Server says why it's there")

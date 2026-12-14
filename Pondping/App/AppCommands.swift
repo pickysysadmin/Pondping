@@ -108,6 +108,19 @@ struct PondpingCommands: Commands {
 
         // Find in Pane 2's own search field. In place of the standard Find
         // submenu, whose items go to an `NSTextFinder` this app doesn't have.
+        #if os(macOS)
+        // The way back to the window after ⌘W (#16, #36). SwiftUI doesn't
+        // list a `Window` scene in the Window menu on macOS 27, open or
+        // closed, so the menu had no way back; the UI test only passed by
+        // clicking  ▸ Recent Items ▸ Pondping. ⌘0 as in Mail's Message
+        // Viewer and Messages.
+        CommandGroup(before: .windowArrangement) {
+            Button(AppInfo.name) { MainWindow.show() }
+                .keyboardShortcut("0", modifiers: .command)
+            Divider()
+        }
+        #endif
+
         CommandGroup(replacing: .textEditing) {
             Button("Find…") { list?.find() }
                 .keyboardShortcut("f", modifiers: .command)

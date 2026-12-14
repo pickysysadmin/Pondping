@@ -78,6 +78,7 @@ nonisolated final class NotificationTapTests: XCTestCase {
                       "the list should be on the tapped message")
     }
 
+    @MainActor
     private static var springboard: XCUIApplication {
         XCUIApplication(bundleIdentifier: "com.apple.springboard")
     }

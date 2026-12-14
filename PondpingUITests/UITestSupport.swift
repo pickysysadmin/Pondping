@@ -4,6 +4,9 @@
 //
 
 import XCTest
+#if os(macOS)
+import AppKit
+#endif
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -81,16 +84,87 @@ enum UITest {
             app.activate()
             if !app.windows.firstMatch.waitForExistence(timeout: 5) {
                 print("[Pondping UI test] still no window; opening it from the Window menu")
-                app.menuBars.menuBarItems["Window"].click()
-                app.menuBars.menuItems["Pondping"].firstMatch.click()
+                openWindowFromWindowMenu(in: app)
             }
             XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10), "Pondping opened no window")
             // A window that came up late may not be the key window, and a
             // Mac swallows the first click in one to make it key.
             app.windows.firstMatch.click()
         }
+        bringToFront(app)
         #endif
         return app
+    }
+
+    /// Opens a link in the running app.
+    ///
+    /// **Not `app.open(url)` on the Mac** (#36). There it starts a second
+    /// instance of the app, with the same launch arguments, instead of
+    /// handing the link to the running one. XCUITest only terminates the
+    /// instance it launched, so the second outlived its test and, for the
+    /// rest of the suite, took the front whenever a test's app quit. The
+    /// next test's app then launched in the background, and its clicks
+    /// failed with "not foreground" or the app's own window reported as an
+    /// "interrupting element". Every failure in #36 came at or after
+    /// `LinkTests`. Instead, Launch Services gets the link aimed at the
+    /// running instance's own bundle, which reuses that instance.
+    @MainActor
+    static func open(_ url: URL, in app: XCUIApplication,
+                     file: StaticString = #filePath, line: UInt = #line) {
+        #if os(macOS)
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier)
+        guard running.count == 1, let bundle = running[0].bundleURL else {
+            XCTFail("expected one running Pondping, found \(running.count)", file: file, line: line)
+            return
+        }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        let opened = XCTestExpectation(description: "Launch Services opened \(url)")
+        NSWorkspace.shared.open([url], withApplicationAt: bundle, configuration: configuration) { _, error in
+            if let error { XCTFail("couldn't open \(url): \(error)", file: file, line: line) }
+            opened.fulfill()
+        }
+        XCTAssertEqual(XCTWaiter.wait(for: [opened], timeout: 10), .completed, file: file, line: line)
+        XCTAssertEqual(NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).count, 1,
+                       "opening a link shouldn't start a second Pondping", file: file, line: line)
+        bringToFront(app, file: file, line: line)
+        #else
+        app.open(url)
+        #endif
+    }
+
+    static let bundleIdentifier = "ca.pickysysadmin.Pondping"
+
+    #if os(macOS)
+    /// Makes sure Pondping is the active app before a test clicks anything
+    /// (#36). macOS 27 activates apps cooperatively, so `launch()` and
+    /// `open(_:)` can leave the window up but the app in the background.
+    /// XCUITest then hit-tests a control, finds only the app's own window
+    /// there, spends about 6 s treating that window as an "interrupting
+    /// element", and activates the app at last. That activation eats the
+    /// click, and the next step finds nothing. That was the suite's
+    /// order-dependent failures: whichever test launched while focus hadn't
+    /// come back yet.
+    @MainActor
+    static func bringToFront(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        guard app.state != .runningForeground else { return }
+        print("[Pondping UI test] app in the background (state \(app.state.rawValue)); activating")
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10),
+                      "Pondping didn't come to the front", file: file, line: line)
+    }
+    #endif
+
+    /// The Window menu's own item for the one window (#16). **Scoped to the
+    /// Window menu** (#36): a bare `menuBars.menuItems["Pondping"]` also
+    /// matches  ▸ Recent Items ▸ Pondping, which appears once the app has
+    /// been launched enough times, so the test walked into Recent Items and
+    /// opened nothing.
+    @MainActor
+    static func openWindowFromWindowMenu(in app: XCUIApplication) {
+        let windowMenu = app.menuBars.menuBarItems["Window"]
+        windowMenu.click()
+        windowMenu.menuItems["Pondping"].firstMatch.click()
     }
 
     /// iPhone collapses the split into a stack, so only one column is on

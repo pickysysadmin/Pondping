@@ -71,7 +71,8 @@ so it moves the last-read marker like any other.
 `MessageListModel` in `AppEnvironment`, so choosing a topic in a second window would
 move the first one's list. Per-window models aren't cheap: the model is reloaded from
 `AppEnvironment` after every sync write. So the Mac has one `Window` scene. It's listed in
-the Window menu and reopened from the Dock, and ⌘N goes to Subscribe. The iPad keeps its
+the Window menu (as Pondping's own ⌘0 item since #36, because SwiftUI stopped listing it)
+and reopened from the Dock, and ⌘N goes to Subscribe. The iPad keeps its
 `WindowGroup`, which has the same shared-model problem under Stage Manager. That isn't
 new, and it's noted for #17.
 

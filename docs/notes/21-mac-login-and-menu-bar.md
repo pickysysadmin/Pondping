@@ -104,6 +104,9 @@ click by hand (below).
 
 ## The Mac UI suite on 2026-12-04 (eric/Pondping#36)
 
+**Solved in #36** (`22-mac-ui-suite.md`): `app.open(url)` in `LinkTests` started a second
+Pondping that stole the front for the rest of the run. What follows is the record as found.
+
 Run with Eric at the machine, the whole Mac UI suite had 4 or 5 failures, and **the commit
 before #21 (`ddbfc7c`) failed the same way** (33 passed, 5 failed, 7 skipped), so none of
 them come from this change:
