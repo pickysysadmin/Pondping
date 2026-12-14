@@ -119,6 +119,14 @@ struct SidebarModelTests {
         #expect(SubscriptionSidebarView.accessibilityLabel(title: "Quiet", count: 0, isMuted: false) == "Quiet")
     }
 
+    @Test("The mute item is named for what it does, and VoiceOver hears the state (#40)")
+    func muteItem() {
+        #expect(SubscriptionSidebarView.muteTitle(isMuted: false) == "Mute")
+        #expect(SubscriptionSidebarView.muteTitle(isMuted: true) == "Unmute")
+        #expect(SubscriptionSidebarView.muteAccessibilityLabel(isMuted: false) == "Mute, topic is not muted")
+        #expect(SubscriptionSidebarView.muteAccessibilityLabel(isMuted: true) == "Unmute, topic is muted")
+    }
+
     // MARK: - Against the store
 
     @Test("Loading the fixture groups topics by server with the store's counts")

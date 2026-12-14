@@ -459,6 +459,7 @@ struct SubscriptionSidebarView: View {
             }
             .pickerStyle(.menu)
             .accessibilityIdentifier("sidebar.deleteAfter")
+            muteButton(topic)
             // Only in a build with Apple's entitlement (#15). A runtime check
             // rather than `#if`, so the code behind it always compiles.
             if CriticalAlerts.isEnabledInBuild {
@@ -515,11 +516,37 @@ struct SubscriptionSidebarView: View {
             rename: { sheet = .rename(subscriptionID: topic.id) },
             retention: retentionBinding(topic),
             defaultRetentionTitle: environment.settings.messageRetention.title,
+            isMuted: topic.isMuted,
+            toggleMute: { Task { await environment.setMuted(!topic.isMuted, subscriptionID: topic.id) } },
             criticalAlerts: CriticalAlerts.isEnabledInBuild ? criticalAlertsBinding(topic) : nil,
             criticalAlertsDisabled: topic.isMuted,
             unsubscribe: { pendingRemoval = .subscription(id: topic.id, title: topic.title) },
             removeServer: { pendingRemoval = .server(id: section.id, host: section.host) }
         )
+    }
+
+    /// Mute and Unmute (#40). Everything behind a mute was built in #12, #15
+    /// and #21, but nothing in the app could set it. The icons match the
+    /// muted row's `bell.slash`: the item shows what it will do, so Mute
+    /// carries the slash. No confirmation: it's undone from the same menu.
+    ///
+    /// The VoiceOver label also says the state, since an item named for its
+    /// action alone leaves "is it muted now?" to inference.
+    private func muteButton(_ topic: SidebarModel.TopicRow) -> some View {
+        Button(Self.muteTitle(isMuted: topic.isMuted), systemImage: topic.isMuted ? "bell" : "bell.slash") {
+            Task { await environment.setMuted(!topic.isMuted, subscriptionID: topic.id) }
+        }
+        .accessibilityLabel(Self.muteAccessibilityLabel(isMuted: topic.isMuted))
+        .accessibilityIdentifier("sidebar.mute")
+    }
+
+    /// The item's title, shared with the Mac's Topic menu.
+    nonisolated static func muteTitle(isMuted: Bool) -> String {
+        isMuted ? "Unmute" : "Mute"
+    }
+
+    nonisolated static func muteAccessibilityLabel(isMuted: Bool) -> String {
+        isMuted ? "Unmute, topic is muted" : "Mute, topic is not muted"
     }
 
     /// Per topic and off by default (#15). Turning it on always goes through

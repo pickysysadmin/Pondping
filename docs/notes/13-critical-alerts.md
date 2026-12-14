@@ -106,6 +106,13 @@ The request named only `ca.pickysysadmin.Pondping`, since the form takes one bun
   asks for the permission. If the system says no, an alert says the topic is opted in
   but nothing breaks through until the reader allows it in Settings. Turning it off is
   immediate. It's disabled on a muted topic.
+- **Muting keeps the opt-in (#40).** Muting a topic that has critical alerts on leaves
+  the opt-in stored, and rule 3 makes it inert: `CriticalAlerts.volume` returns nil for
+  a muted topic, and the relay isn't even told about it. Unmuting brings critical
+  alerts back as the reader left them. Clearing the opt-in on mute was the alternative.
+  It would have made unmuting silently lose a choice the reader confirmed, and the
+  disabled-but-on toggle already says "you opted in, but muting wins". Either way the
+  muted topic is never critical, so no promise to Apple moves.
 - **Upstream status (2026-11-29).** ntfy PR 1908 (the `X-Apple-*` headers and the
   `apple` JSON object) is open and unreleased, and its priority-5 default is still
   being discussed. On today's servers no message has `apple`, so priority 5 alone

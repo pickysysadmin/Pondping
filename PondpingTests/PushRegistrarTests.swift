@@ -81,6 +81,26 @@ struct PushRegistrarTests {
         #expect(bodies().last?.hashes?.count == 2)
     }
 
+    @Test("Muting a topic re-registers without its hash, and unmuting puts it back (#40)")
+    func muteFollowsRegistration() async throws {
+        StubURLProtocol.install { _ in .status(204) }
+        let backups = try await store.addSubscription(topic: "backups", serverID: server.id)
+        let registrar = registrar()
+        await registrar.didRegister(deviceToken: Self.token)
+        let both = try #require(bodies().last?.hashes)
+        #expect(both.count == 2)
+
+        try await store.setMuted(true, subscriptionID: backups.id)
+        await registrar.storeDidChange()
+        #expect(bodies().last?.hashes == [RelayTargetsTests.alertsHash])
+        #expect(registrar.status == .registered(topicCount: 1))
+
+        try await store.setMuted(false, subscriptionID: backups.id)
+        await registrar.storeDidChange()
+        #expect(bodies().last?.hashes == both)
+        #expect(StubURLProtocol.requests.count == 3)
+    }
+
     @Test("Unsubscribing from the last topic sends an empty set, which unregisters")
     func emptySetUnregisters() async throws {
         StubURLProtocol.install { _ in .status(204) }

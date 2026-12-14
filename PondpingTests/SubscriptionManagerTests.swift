@@ -185,6 +185,26 @@ struct SubscriptionManagerTests {
         #expect(try await store.subscriptions().isEmpty)
     }
 
+    @Test("Muting and unmuting write the store and announce the change (#40)")
+    func muteAndUnmute() async throws {
+        final class Counter { var count = 0 }
+        let changes = Counter()
+        let manager = SubscriptionManager(
+            subscriptions: store, messages: store, credentials: credentials,
+            makeAPI: stub.factory, sync: sync,
+            didChangeStore: { changes.count += 1 }
+        )
+        let server = try await manager.addServer(try await manager.testConnection(address: "ntfy.example.com", auth: .none))
+        let subscription = try await manager.subscribe(topic: "alerts", serverID: server.id)
+        let before = changes.count
+
+        try await manager.setMuted(true, subscriptionID: subscription.id)
+        #expect(try await store.subscription(id: subscription.id)?.isMuted == true)
+        try await manager.setMuted(false, subscriptionID: subscription.id)
+        #expect(try await store.subscription(id: subscription.id)?.isMuted == false)
+        #expect(changes.count == before + 2)
+    }
+
     // MARK: Random names
 
     @Test("Random topic names are valid, long enough, and differ")

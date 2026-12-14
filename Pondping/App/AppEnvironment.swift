@@ -686,6 +686,13 @@ final class AppEnvironment {
         await pruner.pruneIfDue()
     }
 
+    /// The topic menu's Mute and Unmute (#40), in the sidebar and the Mac's
+    /// Topic menu. Like a retention pick, one deliberate choice, so it
+    /// applies straight away with no confirmation.
+    func setMuted(_ isMuted: Bool, subscriptionID: UUID) async {
+        try? await subscriptionManager.setMuted(isMuted, subscriptionID: subscriptionID)
+    }
+
     /// What turning on critical alerts for a topic came to (#15).
     enum CriticalAlertsResult: Equatable {
         case on

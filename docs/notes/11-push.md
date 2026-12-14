@@ -191,8 +191,11 @@ pass no mirror, so they never write the shared suite.
   two ids and call `AppEnvironment.open(subscription:messageID:)`.
 - **Background refresh (#13)** can call `PushRegistrar.sync(force: true)` to keep the
   60-day expiry fresh on devices that seldom launch.
-- **Mute UI.** When a mute toggle appears, it needs no push wiring: the store change
-  triggers re-registration.
+- **Mute UI (#40).** Built as Mute / Unmute in the topic's context menu and the Mac's
+  Topic menu, through `AppEnvironment.setMuted` and `SubscriptionManager.setMuted`. As
+  predicted, it needed no push wiring: the manager's store change runs the reload, which
+  re-registers without the muted topic's hash and updates the badge and the menu bar
+  extra. `PushRegistrarTests` pins the mute and unmute round trip.
 - **Critical alerts (#15)** were built as `CriticalAlerts`, which passes `criticalVolume`
   into `PushNotificationContent` rather than extending `level(priority:isMuted:)`. See
   `13-critical-alerts.md`.

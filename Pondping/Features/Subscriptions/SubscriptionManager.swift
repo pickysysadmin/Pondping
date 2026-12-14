@@ -217,6 +217,16 @@ final class SubscriptionManager {
         await didChangeStore()
     }
 
+    /// Mute or unmute a topic (#40). The store change is all the wiring it
+    /// needs: the reload that follows re-registers with the relay without a
+    /// muted topic's hash, and takes it out of the badge and the menu bar
+    /// extra. Its critical alerts opt-in is left alone, because a muted topic
+    /// is never critical anyway (`13-critical-alerts.md`, rule 3).
+    func setMuted(_ isMuted: Bool, subscriptionID: UUID) async throws {
+        try await subscriptions.setMuted(isMuted, subscriptionID: subscriptionID)
+        await didChangeStore()
+    }
+
     // MARK: - Topic names
 
     /// A topic name that can't be guessed (#6's privacy tip).

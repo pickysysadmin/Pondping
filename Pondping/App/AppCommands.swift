@@ -52,6 +52,9 @@ struct TopicActions {
     var rename: () -> Void
     var retention: Binding<MessageRetention?>
     var defaultRetentionTitle: String
+    var isMuted: Bool
+    /// Mutes an unmuted topic and unmutes a muted one (#40).
+    var toggleMute: () -> Void
     /// Nil in a build without the entitlement (#15).
     var criticalAlerts: Binding<Bool>?
     var criticalAlertsDisabled: Bool
@@ -195,6 +198,7 @@ struct PondpingCommands: Commands {
                     Text(retention.title).tag(MessageRetention?.some(retention))
                 }
             }
+            Button(SubscriptionSidebarView.muteTitle(isMuted: topic.isMuted)) { topic.toggleMute() }
             if let criticalAlerts = topic.criticalAlerts {
                 Toggle("Critical Alerts", isOn: criticalAlerts)
                     .disabled(topic.criticalAlertsDisabled)
