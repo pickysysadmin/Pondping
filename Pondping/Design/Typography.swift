@@ -52,11 +52,10 @@ nonisolated enum Typography {
 
     // MARK: Sidebar (Pane 1)
 
-    /// "Pondping" at the top of the sidebar. Pondscroll shows its one server's
-    /// host here. Pondping can have several servers, so they get section
-    /// headers instead and this is the app's own title (#5).
+    /// The Welcome screen's title. The sidebar's "Pondping" title block used
+    /// it until #39 removed it as clutter.
     static let appTitle = Font.system(.largeTitle, weight: .bold)
-    /// "2 servers" beneath the title, and the failure banner.
+    /// The failure banner and the small notes under a server's header.
     static let serverStatus = Font.system(.subheadline)
     /// The big "Unread" row.
     static let sidebarSection = Font.system(.title3, weight: .semibold)

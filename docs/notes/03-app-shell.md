@@ -34,8 +34,10 @@ launch unless `-PondpingUITestKeepSettings` is passed. #9 can fold `SidebarPrefe
 into a single settings owner, as Pondscroll's `AppSettings` did.
 
 **One section per server.** Pondscroll heads its sidebar with its one FreshRSS host.
-Pondping can have several servers, so the top block is the app's name, a server count and
-the `startupFailure` banner. Each server's host heads its own section. Sorting applies
+Pondping can have several servers, so each server's host heads its own section. The top
+block was once the app's name, a server count and the `startupFailure` banner; #39 removed
+the name (already in the navigation bar) and the count (the section headers show it) as
+clutter, so only the banner is left, and only when there is a failure. Sorting applies
 within a section. With hide-read on, a section whose topics are all hidden loses its
 header too. #6 adds per-server connection state and the "no instant push" label for
 ntfy.sh.

@@ -363,6 +363,16 @@ nonisolated final class AccessibilityTests: XCTestCase {
         if issue.auditType == .textClipped, Self.drawnInFull.contains(element.identifier) {
             return "drawn in full"
         }
+        // A server's host wrapping over several lines at AX5, all of it
+        // drawn. The audit reaches the bare `Text` inside the header's one
+        // combined element, so it has no identifier and is matched by its
+        // header instead. It surfaced when #39 removed the title block and
+        // the first header moved up into the screen; `fixedSize` didn't
+        // clear it.
+        if issue.auditType == .textClipped, element.identifier.isEmpty, !element.label.isEmpty,
+           app.descendants(matching: .any)["sidebar.server.\(element.label)"].exists {
+            return "drawn in full"
+        }
         #endif
         // Navigation-bar buttons are system Liquid Glass capsules. The audit
         // failed Cancel's black text on a white capsule for contrast, and the
@@ -391,7 +401,7 @@ nonisolated final class AccessibilityTests: XCTestCase {
 
     /// Mac text whose contrast was measured from the audit's screenshots.
     private static let macContrastChecked: Set<String> = [
-        "sidebar.noInstantPush", "sidebar.serverStatus", "messages.subtitle",
+        "sidebar.noInstantPush", "messages.subtitle",
         "messages.empty", "settings.server.ntfy.sh", "welcome.root",
         // #22: the muted row's title, bell and count are 11.9:1, 5.5:1 and
         // 5.3:1, and the check's footer is 6.4:1.

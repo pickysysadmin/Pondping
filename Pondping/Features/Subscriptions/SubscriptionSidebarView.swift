@@ -8,8 +8,8 @@ import SwiftUI
 /// Pane 1: the subscription sidebar (#5). Adapted from Pondscroll's
 /// `FeedSidebarView`.
 ///
-/// Top to bottom: a title block with the server summary, the big **Unread**
-/// row, then one section per server with its topics. Nothing here reads a
+/// Top to bottom: a failure banner (only when something failed), the big
+/// **Unread** row, then one section per server with its topics. Nothing here reads a
 /// `ModelContext`. The rows and every count come from `SidebarModel`.
 struct SubscriptionSidebarView: View {
 
@@ -234,45 +234,22 @@ struct SubscriptionSidebarView: View {
 
     // MARK: - Header
 
+    /// Only a failure banner, and only when there is a failure. Pondscroll's
+    /// title block carries its one host and last sync, but Pondping's held
+    /// just the app's name, already in the navigation bar, and a server
+    /// count the per-server section headers already make plain, so it was
+    /// clutter (#39).
+    @ViewBuilder
     private var headerSection: some View {
-        Section {
-            VStack(alignment: .leading, spacing: Spacing.tight) {
-                Text(AppInfo.name)
-                    .font(Typography.appTitle)
-                    .foregroundStyle(Palette.primaryText)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                    // Labelled explicitly: AppKit reports an empty label for a
-                    // `Text` that carries only an identifier.
-                    .accessibilityLabel(AppInfo.name)
-                    .accessibilityIdentifier("sidebar.title")
-
-                Text(serverStatus)
-                    .font(Typography.serverStatus)
-                    .foregroundStyle(Palette.secondaryText)
-                    .accessibilityLabel(serverStatus)
-                    .accessibilityIdentifier("sidebar.serverStatus")
-
-                // Shown, not swallowed: an in-memory store that vanishes at quit
-                // would otherwise look like a sync bug forever (#4).
-                if let failure = environment.startupFailure ?? model.loadFailure {
-                    banner(failure)
-                }
+        // Shown, not swallowed: an in-memory store that vanishes at quit
+        // would otherwise look like a sync bug forever (#4).
+        if let failure = environment.startupFailure ?? model.loadFailure {
+            Section {
+                banner(failure)
+                    .listRowSeparator(.hidden)
+                    // A notice, not a destination.
+                    .selectionDisabled()
             }
-            .padding(.vertical, Spacing.small)
-            .listRowSeparator(.hidden)
-            // A title block, not a destination.
-            .selectionDisabled()
-        }
-    }
-
-    /// The server half of Pondscroll's "host and last sync" line. Each
-    /// server's connection state is on its own section header (#6).
-    private var serverStatus: String {
-        switch model.serverCount {
-        case 0: "No servers"
-        case 1: "1 server"
-        default: "\(model.serverCount) servers"
         }
     }
 
