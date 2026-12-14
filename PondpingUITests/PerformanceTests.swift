@@ -67,6 +67,38 @@ nonisolated final class PerformanceTests: XCTestCase {
         XCTAssertLessThan(up / Double(swipes), 5, "scrolling up cost \(seconds(up / Double(swipes))) a swipe")
     }
 
+    /// Past the newest 500 into the next page (#23): flings down the large
+    /// topic until a row from the second page is drawn. Rows near the end of
+    /// the first page fetch it, so the list carries on rather than stopping.
+    ///
+    /// **Opt-in.** About 50 s on the iPhone simulator, for a feature few
+    /// readers reach, so `scripts/run-tests.sh` skips it unless `DEEP=1` or
+    /// `ONLY` names it. Run it when the list, its loading or its paging
+    /// changes.
+    @MainActor
+    func testScrollingPastTheFirstPageLoadsOlderMessages() {
+        let app = launchLarge()
+        XCTAssertTrue(UITest.select("sidebar.topic.\(Self.largeTopic)", expectingTitle: Self.largeTitle, in: app))
+        XCTAssertTrue(firstRow(in: app).waitForExistence(timeout: 20))
+
+        let list = UITest.element("messages.root", in: app)
+        // Any row from index 500 on: a fling can carry one particular row past
+        // before it's looked for.
+        let deep = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier MATCHES %@", #"messages\.row\.fx6m([5-9][0-9]{2}|[0-9]{4})"#)
+        ).firstMatch
+        var flings = 0
+        let elapsed = time {
+            while !deep.exists, flings < 80 {
+                fling(list)
+                flings += 1
+            }
+        }
+        XCTAssertTrue(deep.waitForExistence(timeout: 10), "no row past the first page after \(flings) flings")
+        report("fling past the first page", seconds: elapsed, over: flings)
+        XCTAssertLessThan(elapsed / Double(flings), 5, "a fling cost \(seconds(elapsed / Double(flings)))")
+    }
+
     /// Unread (every topic), the large topic, and a small one, three times
     /// round. Each switch re-runs the page fetch and the unread counts.
     @MainActor
@@ -116,6 +148,20 @@ nonisolated final class PerformanceTests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    /// A fast scroll, to cover hundreds of rows in a few gestures.
+    @MainActor
+    private func fling(_ list: XCUIElement) {
+        #if os(macOS)
+        list.scroll(byDeltaX: 0, deltaY: -4_000)
+        #else
+        // `swipeUp(velocity: .fast)` moved about seven rows a gesture. A
+        // drag released at speed carries on under its own momentum.
+        let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
+        let end = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15))
+        start.press(forDuration: 0.01, thenDragTo: end, withVelocity: XCUIGestureVelocity(8_000), thenHoldForDuration: 0)
+        #endif
+    }
 
     @MainActor
     private func launchLarge() -> XCUIApplication {

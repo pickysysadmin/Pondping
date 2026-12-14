@@ -91,6 +91,9 @@ nonisolated enum MessageScrollTarget: Hashable, Sendable {
     case top
     /// The newest message, in oldest-first order with nothing new.
     case bottom
+    /// Keeps a row where it was, at the top of the screen, after a page of
+    /// older messages went in above it (oldest-first, #23). Not a landing.
+    case keep(MessageID)
 }
 
 /// A landing for the view to perform once. The token makes two requests for
@@ -111,8 +114,12 @@ nonisolated struct MessageScrollRequest: Hashable, Sendable {
 @Observable
 final class MessageListModel {
 
-    /// Rows fetched at once. Applied after search, so a late match isn't cut.
+    /// Rows in a page. Applied after search, so a late match isn't cut.
+    /// A load fetches the pages the reader has scrolled to, no more (#23).
     nonisolated static let fetchLimit = 500
+    /// How close to the older end of the list a row on screen has to be to
+    /// fetch the next page, so it's usually in before the reader gets there.
+    nonisolated static let olderPageMargin = 50
     /// Pondscroll #91: a search per keystroke queued a full scan per
     /// character on the store actor.
     nonisolated static let searchDebounce: Duration = .milliseconds(250)
@@ -146,6 +153,25 @@ final class MessageListModel {
     private(set) var revision = 0
     /// The order `groups` is in, read from the settings at each load.
     private(set) var order: MessageOrder = .newestFirst
+
+    // MARK: Pages (#23)
+
+    /// Whether there are messages older than the loaded pages. The list
+    /// draws a loading row at its older end while there are.
+    private(set) var hasOlderMessages = false
+    /// Pages of `fetchLimit` rows the list holds. Every reload (sync, a
+    /// streamed message, a read-state change) refetches these and no more,
+    /// so its cost follows how far back the reader went, not the topic's
+    /// size. Back to one with a new scope, filter, search or order.
+    private(set) var pageCount = 1
+    private var isLoadingOlder = false
+    /// The rows within `olderPageMargin` of the older end. A set, because
+    /// the Mac reports visibility on every scroll tick.
+    private var olderEdgeIDs: Set<MessageID> = []
+    /// Rows already built, so a reload of many pages parses only what
+    /// changed. Rebuilt from each load's rows, so it holds no more than the
+    /// list does.
+    private var rowCache: [MessageID: MessageRow] = [:]
 
     // MARK: Last-read marker (#8)
 
@@ -227,7 +253,7 @@ final class MessageListModel {
             scope: scope,
             unreadOnly: readFilter == .unread,
             searchText: searchText,
-            limit: Self.fetchLimit
+            limit: Self.fetchLimit * pageCount
         )
     }
 
@@ -243,6 +269,7 @@ final class MessageListModel {
         endVisit()
         scope = newScope
         stickyMessageID = nil
+        resetPages()
         beginVisit()
         return true
     }
@@ -262,6 +289,7 @@ final class MessageListModel {
         readFilter = filter
         session?.setReadFilter(filter)
         landingOwed = true
+        resetPages()
     }
 
     // MARK: - Last-read marker
@@ -274,9 +302,11 @@ final class MessageListModel {
         landingOwed = true
     }
 
-    /// The next load lands again, as after an order change.
+    /// The next load lands again, as after an order change, on the newest
+    /// page: a landing is computed from what's loaded.
     func requestLanding() {
         landingOwed = true
+        resetPages()
     }
 
     /// The view performed `scrollRequest`. Rows it reports from here on are
@@ -285,11 +315,14 @@ final class MessageListModel {
         // A later landing is still on its way.
         guard token == scrollToken else { return }
         awaitingScroll = false
+        // The rows the landing left on screen may be at the older end.
+        if !visibleIDs.isDisjoint(with: olderEdgeIDs) { requestOlderPage() }
     }
 
     func rowVisibilityChanged(_ id: MessageID, isVisible: Bool) {
         if isVisible {
             visibleIDs.insert(id)
+            if olderEdgeIDs.contains(id) { requestOlderPage() }
         } else {
             visibleIDs.remove(id)
         }
@@ -312,6 +345,13 @@ final class MessageListModel {
     /// rather than at the top of a list the landing scrolled away from.
     func adjacentMessage(to anchor: MessageID?, offset: Int) -> MessageID? {
         Self.adjacent(in: rowIDs, to: anchor ?? stickyMessageID, onScreen: onScreenRowIDs, offset: offset)
+    }
+
+    /// Whether Next or Previous past the end of the loaded rows would go to
+    /// an older page (#23): Next newest-first, Previous oldest-first.
+    func adjacentNeedsOlderPage(to anchor: MessageID?, offset: Int) -> Bool {
+        guard hasOlderMessages, adjacentMessage(to: anchor, offset: offset) == nil else { return false }
+        return (order == .newestFirst) == (offset > 0)
     }
 
     nonisolated static func adjacent(
@@ -427,6 +467,29 @@ final class MessageListModel {
 
     // MARK: - Loading
 
+    private func resetPages() {
+        pageCount = 1
+    }
+
+    /// Starts on the next page unless one is on its way. Not while a landing
+    /// is: oldest-first, the list draws its oldest rows before it scrolls.
+    private func requestOlderPage() {
+        guard hasOlderMessages, !isLoadingOlder, !awaitingScroll else { return }
+        Task { await loadOlder() }
+    }
+
+    /// Adds the next page of older messages (#23). Oldest-first, it goes in
+    /// above the rows on screen, so the top one is held where it was.
+    func loadOlder() async {
+        guard hasOlderMessages, !isLoadingOlder else { return }
+        isLoadingOlder = true
+        pageCount += 1
+        await load(keepingPlace: true)
+        isLoadingOlder = false
+        // Still at the end: a short page, or a fast scroll.
+        if !awaitingScroll, !visibleIDs.isDisjoint(with: olderEdgeIDs) { requestOlderPage() }
+    }
+
     /// Reloads after the typing stops. An empty search loads at once, so
     /// clearing the field snaps the list back.
     func searchTextChanged() {
@@ -442,6 +505,10 @@ final class MessageListModel {
     }
 
     func load() async {
+        await load(keepingPlace: false)
+    }
+
+    private func load(keepingPlace: Bool) async {
         loadToken += 1
         let token = loadToken
         let query = self.query
@@ -460,7 +527,12 @@ final class MessageListModel {
         await settleMarkers()
 
         do {
-            var results = try await messages.messages(matching: query)
+            // One more than the pages, to know whether there's an older one.
+            var probe = query
+            probe.limit = query.limit.map { $0 + 1 }
+            var results = try await messages.messages(matching: probe)
+            let hasOlder = query.limit.map { results.count > $0 } ?? false
+            if hasOlder { results.removeLast() }
             let counts = try await messages.unreadCounts()
             let newest = try await messages.messages(matching: MessageQuery(scope: query.scope, limit: 1)).first?.time
 
@@ -474,8 +546,23 @@ final class MessageListModel {
             let divider = query.scope == visitScope
                 ? Self.dividerMessageID(in: results, marker: visitMarker)
                 : nil
-            var rows = results.map { MessageRow($0) }
+            var built: [MessageID: MessageRow] = [:]
+            built.reserveCapacity(results.count)
+            var rows = results.map { snapshot in
+                let row = rowCache[snapshot.id].flatMap { $0.message == snapshot ? $0 : nil } ?? MessageRow(snapshot)
+                built[snapshot.id] = row
+                return row
+            }
+            rowCache = built
             if order == .oldestFirst { rows.reverse() }
+            // The older end: the bottom newest-first, the top oldest-first.
+            let olderEnd = order == .newestFirst ? rows.suffix(Self.olderPageMargin) : rows.prefix(Self.olderPageMargin)
+            olderEdgeIDs = hasOlder ? Set(olderEnd.map(\.id)) : []
+            hasOlderMessages = hasOlder
+            // Read before `groups` changes, from the rows the reader sees.
+            let keep = keepingPlace && order == .oldestFirst && self.order == .oldestFirst
+                ? onScreenRowIDs.first
+                : nil
             self.order = order
             dividerMessageID = divider
             if landingOwed {
@@ -493,6 +580,10 @@ final class MessageListModel {
                     token: scrollToken
                 )
                 landingMessageID = nil
+            } else if let keep {
+                awaitingScroll = true
+                scrollToken += 1
+                scrollRequest = MessageScrollRequest(target: .keep(keep), token: scrollToken)
             }
             matchCount = rows.count
             scopeUnreadCount = switch query.scope {

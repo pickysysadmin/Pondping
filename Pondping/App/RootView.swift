@@ -246,10 +246,21 @@ struct RootView: View {
     /// on screen when none is (`MessageListModel.adjacentMessage`). Replaces
     /// the open message rather than pushing, so Back still returns to the
     /// list.
+    ///
+    /// Past the last loaded row, it fetches the next page first (#23), so
+    /// the keyboard carries on into older messages.
     private func openAdjacent(_ offset: Int) -> Bool {
-        guard sheet == nil,
-              let id = environment.messageList.adjacentMessage(to: path.last, offset: offset)
-        else { return false }
+        guard sheet == nil else { return false }
+        let list = environment.messageList
+        if list.adjacentNeedsOlderPage(to: path.last, offset: offset) {
+            let anchor = path.last
+            Task {
+                await list.loadOlder()
+                if let id = list.adjacentMessage(to: anchor, offset: offset) { path = [id] }
+            }
+            return true
+        }
+        guard let id = list.adjacentMessage(to: path.last, offset: offset) else { return false }
         path = [id]
         return true
     }

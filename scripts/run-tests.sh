@@ -49,6 +49,7 @@
 #   REPEAT=5 scripts/run-tests.sh ui     # repeat, keeping every bundle
 #   WORKERS=2 scripts/run-tests.sh ui    # UI tests on two simulator clones
 #   GENTLE=1 scripts/run-tests.sh ui     # slower, cooler: see rule 7
+#   DEEP=1 scripts/run-tests.sh ui       # adds #23's deep-scroll test
 #   ONLY=PondpingUITests/AccessibilityTests scripts/run-tests.sh ui
 #                                        # one class or test (space-separated
 #                                        # for several), within the target
@@ -249,6 +250,13 @@ run_one() { # target, parallel(yes/no), label
       print "\n=== $target skipped: ONLY names nothing in it"
       return 0
     fi
+  fi
+
+  # The deep-scroll test (#23) takes about 50 s a device for a feature few
+  # readers reach, so it's opt-in: DEEP=1, or an ONLY that names it or its
+  # class.
+  if [[ "$target" == PondpingUITests && "${DEEP:-0}" != "1" && -z "${ONLY:-}" ]]; then
+    flags+=(-skip-testing:PondpingUITests/PerformanceTests/testScrollingPastTheFirstPageLoadsOlderMessages)
   fi
 
   local wrapper=()

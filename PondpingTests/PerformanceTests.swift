@@ -83,6 +83,30 @@ struct PerformanceTests {
         }
         #expect(list.matchCount == page)
 
+        // Scrolling back (#23). A page of older messages, from a list freshly
+        // opened on the topic, timed on its own.
+        var olderPage: [Duration] = []
+        for _ in 0..<5 {
+            let fresh = MessageListModel(messages: store)
+            _ = fresh.setScope(topic)
+            fresh.setReadFilter(.all)
+            await fresh.load()
+            let start = clock.now
+            await fresh.loadOlder()
+            olderPage.append(clock.now - start)
+            #expect(fresh.matchCount == 2 * page)
+        }
+        results.record("load an older page", olderPage.sorted()[olderPage.count / 2])
+
+        // Four pages in: what a reload costs the reader who has scrolled
+        // back 2,000 messages. Cached rows aren't parsed again.
+        for _ in 0..<3 { await list.loadOlder() }
+        #expect(list.pageCount == 4)
+        await results.measure("reload 4 pages (\(4 * page))") {
+            await list.load()
+        }
+        #expect(list.matchCount == 4 * page)
+
         // A live stream's arrival: a handful of new messages into the big
         // topic, then the counts the sidebar reloads.
         var batch = 0
@@ -92,6 +116,12 @@ struct PerformanceTests {
             try await store.upsert(incoming, subscriptionID: corpus.largeTopic, advancesSyncMarker: true)
             _ = try await store.unreadCounts()
         }
+        // The pages loaded are all a streamed message reloads, however many
+        // older ones there are (#23).
+        await list.load()
+        #expect(list.pageCount == 4)
+        #expect(list.matchCount == 4 * page)
+        #expect(list.hasOlderMessages)
 
         // Opening a message: mark it read, then recount.
         let opened = snapshots.map(\.id)
@@ -148,6 +178,8 @@ nonisolated enum Budget {
         "message counts (Settings)": .milliseconds(0.5),
         "build and group 500 rows": .milliseconds(21),
         "reload both panes": .milliseconds(45),
+        "load an older page": .milliseconds(55),
+        "reload 4 pages (2000)": .milliseconds(63),
         "stream 10 new messages": .milliseconds(3.1),
         "open a message": .milliseconds(1.8),
         "mark 7,500 read": .milliseconds(2_400),
@@ -162,6 +194,8 @@ nonisolated enum Budget {
         "message counts (Settings)": .milliseconds(0.5),
         "build and group 500 rows": .milliseconds(19),
         "reload both panes": .milliseconds(46),
+        "load an older page": .milliseconds(61),
+        "reload 4 pages (2000)": .milliseconds(75),
         "stream 10 new messages": .milliseconds(2.7),
         "open a message": .milliseconds(1.3),
         "mark 7,500 read": .milliseconds(2_500),

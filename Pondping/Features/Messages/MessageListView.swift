@@ -184,6 +184,9 @@ struct MessageListView: View {
     private func listContent(searchText: Binding<String>) -> some View {
         headerSection(searchText: searchText)
 
+        if model.order == .oldestFirst {
+            olderPageRow
+        }
         ForEach(model.groups) { group in
             #if os(macOS)
             // The date as the section's first row, not its header (#22). An
@@ -207,6 +210,25 @@ struct MessageListView: View {
                 groupTitle(group)
             }
             #endif
+        }
+        if model.order == .newestFirst {
+            olderPageRow
+        }
+    }
+
+    /// At the older end while there are older messages (#23). The rows near
+    /// it fetch the next page (`MessageListModel.rowVisibilityChanged`), so
+    /// this is what a fast scroll catches up with, not the trigger.
+    @ViewBuilder
+    private var olderPageRow: some View {
+        if model.hasOlderMessages {
+            ProgressView()
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, Spacing.tight)
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .accessibilityLabel("Loading older messages")
+                .accessibilityIdentifier("messages.olderPage")
         }
     }
 
@@ -322,6 +344,8 @@ struct MessageListView: View {
     /// `NavigationTests` reads the unread form.
     private var subtitle: String {
         if isSearching, model.query.normalizedSearchText != nil {
+            // More pages behind these (#23).
+            if model.hasOlderMessages { return "\(model.matchCount)+ matches" }
             return model.matchCount == 1 ? "1 match" : "\(model.matchCount) matches"
         }
         return model.scopeUnreadCount == 1 ? "1 unread" : "\(model.scopeUnreadCount) unread"
@@ -728,6 +752,8 @@ struct MessageListView: View {
                 proxy.scrollTo(Self.dividerID, anchor: model.order == .newestFirst ? UnitPoint(x: 0.5, y: 0.8) : .top)
             case .message(let id):
                 proxy.scrollTo(id, anchor: .center)
+            case .keep(let id):
+                proxy.scrollTo(id, anchor: .top)
             }
             try? await Task.sleep(for: .milliseconds(300))
             model.didLand(token: request.token)

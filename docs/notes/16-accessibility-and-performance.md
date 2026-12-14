@@ -233,7 +233,8 @@ What the numbers say:
 
 - **Unread counts stay fast.** About a millisecond with 10,000 messages: one indexed
   `fetchCount` per topic (Pondscroll #89's lesson, already in place).
-- **The list is bounded.** A load fetches 500 rows (`MessageListModel.fetchLimit`), so
+- **The list is bounded.** A load fetches 500 rows (`MessageListModel.fetchLimit`; per
+  page since #23, see `23-message-paging.md`), so
   the page and the row building cost the same whatever the topic's size. #7's note asked
   for the markdown parse to be measured: 21 ms for 500 rows, a fifth of them markdown.
 - **Mark all read is the slow one**, at 2.4 s for 7,500 messages. It runs on the store
@@ -342,7 +343,8 @@ numbers above were the debugger's overhead, and the inbox wasn't needed.
 - **A topic shows its newest 500 messages.** `MessageListModel.fetchLimit` bounds every
   load, which is why a 10,000-message topic scrolls and reloads cheaply. Older messages
   are reachable only by search. Paging further back on reaching the end would be a
-  feature, not a fix, and isn't in #17's scope. It's #23.
+  feature, not a fix, and isn't in #17's scope. It's #23. *Done in #23: 500 is now the
+  page size, and reloads stay on the pages loaded (`23-message-paging.md`).*
 - **`LinkTests.testLinkToNewServerAddsItFirst` is also flaky on the Mac**, before it gets
   to its scroll. XCUITest sometimes reports the main window as an "interrupting element"
   over Add Server's sheet, and handling it (re-activating the app) dismisses the sheet, so
