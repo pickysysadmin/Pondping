@@ -98,7 +98,7 @@ nonisolated struct PushNotificationContent: Sendable, Equatable {
     /// publisher meant literally.
     static func plainBody(_ message: MessageSnapshot) -> String {
         let text = message.isMarkdown
-            ? MarkdownDocument.plainText(MarkdownDocument.blocks(from: message.body))
+            ? MarkdownDocument.plainText(from: message.body)
             : message.body
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty, let attachment = message.attachment {

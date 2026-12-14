@@ -51,6 +51,19 @@ private struct MarkdownBlockView: View {
                 .foregroundStyle(Palette.primaryText)
                 .accessibilityLinkActions(text)
 
+        case .aligned(let text):
+            // Columns: monospaced and sideways like code, so they line up and
+            // don't wrap (#31), but without code's panel, because this is the
+            // publisher's prose.
+            ScrollView(.horizontal) {
+                Text(text)
+                    .font(typography.detailCode)
+                    .foregroundStyle(Palette.primaryText)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .accessibilityLinkActions(text)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
         case .code(_, let text):
             // Scrolls sideways rather than wrapping, because wrapped code
             // reads as different code.

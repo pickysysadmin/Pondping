@@ -98,7 +98,7 @@ nonisolated struct MessageRow: Identifiable, Hashable, Sendable {
         tagWords = tags.words
 
         let body = message.isMarkdown
-            ? MarkdownDocument.plainText(MarkdownDocument.blocks(from: message.body))
+            ? MarkdownDocument.plainText(from: message.body)
             : message.body
         let flattened = body
             .split(whereSeparator: \.isNewline)

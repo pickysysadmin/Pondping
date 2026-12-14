@@ -68,6 +68,73 @@ mentioned a per-topic "always render markdown" setting. That needs a new
 `Subscription` column, which means a V2 schema with a migration stage, and a toggle in
 the topic menu, so it was **deferred**. It's noted on #9.
 
+## Escaped bodies and aligned columns (#31)
+
+**Apprise escapes every syntax character.** Its `text_to_markdown`
+(`apprise/conversion/format.py`) backslash-escapes `\ _ * [ ] ( ) ~ \` < > # + = | { } . ! -`
+everywhere, and `&` before an entity, so ChangeDetection.io's plain text arrives as
+`https://www\.example\.com/a\-b\.html had a change\.` with `content_type: text/markdown`.
+CommonMark drops those backslashes everywhere except in one place:
+
+- **Bare `scheme://` URLs kept their backslashes and lost their link.** cmark-gfm's
+  autolink extension, which Foundation uses, takes the URL's raw text before escapes
+  are processed. The URL that makes isn't valid, so Foundation keeps the raw text
+  and no link. When the host has no dot (`http://nas/a\-b`), it does link it, with
+  the backslash percent-encoded as `%5C`. ntfy's web app uses plain remark
+  (CommonMark, without GFM) and shows these URLs cleanly.
+- **Escaped `www.` URLs** got their text right but no link.
+- `MarkdownDocument.repairBareURLs` fixes both after parsing, so nothing else about
+  the parse changes. In a run that isn't code, it unescapes inside each bare URL,
+  then links URLs written with a scheme or `www.` using `NSDataDetector`, the same
+  way a plain body is linked. A linked run is only redone when it's a bare URL with a
+  backslash in it. A `[text](url)` link's text has already had its escapes processed,
+  so the publisher's links are never touched.
+- **One spec difference, on purpose.** Inside an angle-bracket autolink
+  (`<https://x/\*>`), CommonMark keeps a literal backslash. After parsing, that can't
+  be told apart from a bare autolink, so it's unescaped too. Apprise escapes `<`, so it
+  never sends one, and a backslash meant literally inside a URL is rare.
+- Previews (`MessageRow`, push banners) call `plainText(from:)`, which unescapes but
+  skips the detector: they show no links, and the extension's memory is tight (#17).
+
+**How it was checked.** A sweep run on 2026-12-13 found the bug and checked the fix.
+It wasn't committed, because it used npm and downloaded spec files, and the repo has
+no dependencies.
+
+- All 1,324 examples from the CommonMark 0.31.2 and GFM specs, run through
+  `MarkdownDocument`, comparing visible text with each spec's expected HTML.
+- 468 plain-text cases escaped with Apprise's own regex, compared with the original
+  and with micromark, the parser behind ntfy's web app. These cover every ASCII
+  punctuation character in URLs, `www.` links, emails, paths and words, plus lines
+  that look like headings, lists, quotes, rules, tables, entities, tabs and indents.
+- One message sent through the real Apprise to ntfy: the escaping matched.
+
+Before the fix, all 164 failures were bare URLs. After it, everything round-trips
+except the case below. The rest of the spec differences are expected: raw HTML shown as
+text, `[ ]` task-list markers kept as text, and two cases of old cmark behaviour (`*£*`
+as emphasis, and `&#87654321;` as U+FFFD). `EscapedMarkdownTests` keeps the cases that
+matter.
+
+**Left alone:** a line that starts with four spaces or a tab after a blank line is
+an indented code block, so its escapes show (`four\-space`). ntfy's web app does the
+same, and it's what CommonMark says.
+
+**An image with no alt text** came out as U+FFFC, which `Text` draws as a box. It now
+shows the image's URL, as the note above always meant it to.
+
+**Aligned columns.** HTML-to-text tools keep a table as tabs or runs of spaces
+(`(changed)\tDecember 1, 2026\tDownload`). In a proportional font that wraps, the
+columns land anywhere. `AlignedText` handles it:
+
+- A paragraph where **two or more lines** have a tab, or three spaces in a row,
+  *between words* becomes `.aligned`. Indentation, trailing spaces and two spaces
+  after a full stop don't count.
+- `.aligned` is drawn in the code font, without code's panel, and scrolls sideways
+  instead of wrapping. Tabs expand to stops of eight, because `Text` draws a tab as
+  a fixed gap that doesn't line up.
+- Plain bodies get the same treatment (`AlignedText.plainBlocks`). A body without
+  columns is still one paragraph, drawn as before. A body with columns is split at
+  blank lines, so only the aligned chunks change font.
+
 ## The list
 
 - **Copied from Pondscroll:** the header (title, count, inline search field), the
