@@ -16,11 +16,12 @@ nonisolated final class RetentionTests: XCTestCase {
     }
 
     /// A Usage by Topic row's accessibility label (title, host, summary). The
-    /// row sets it itself, so both platforms report the same text.
+    /// row sets it itself, so both platforms report the same text. `text`, not
+    /// `label`: as static text (#22) the Mac reports it as the value.
     @MainActor
     private static func summary(_ topic: String, in app: XCUIApplication) -> String {
         XCTAssertTrue(UITest.scrollTo("settings.usage.topic.\(topic)", in: app), "Usage by Topic should list \(topic)")
-        return UITest.element("settings.usage.topic.\(topic)", in: app).label
+        return UITest.element("settings.usage.topic.\(topic)", in: app).text
     }
 
     /// The Usage by Topic summaries for the two topics.

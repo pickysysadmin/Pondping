@@ -22,7 +22,8 @@ nonisolated final class LaunchTests: XCTestCase {
         XCTAssertTrue(UITest.element("sidebar.root", in: app).waitForExistence(timeout: 20))
         let unread = UITest.element("sidebar.row.all", in: app)
         XCTAssertTrue(unread.waitForExistence(timeout: 10))
-        XCTAssertEqual(unread.label, "Unread, \(UITest.Fixture.unreadCount) unread")
+        // `text`: the row is static text (#22), which the Mac reports as its value.
+        XCTAssertEqual(unread.text, "Unread, \(UITest.Fixture.unreadCount) unread")
         XCTAssertTrue(UITest.element("sidebar.topic.\(UITest.Fixture.renamedTopic)", in: app).exists)
     }
 

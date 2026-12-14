@@ -424,6 +424,7 @@ struct SubscriptionSidebarView: View {
                     .foregroundStyle(Palette.accent)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("\(problem.title). \(problem.detail)")
+                    .accessibilityAddTraits(.isStaticText)
                     .accessibilityIdentifier("sidebar.serverProblem")
                 }
                 if section.lacksInstantPush {
@@ -594,6 +595,7 @@ struct SubscriptionSidebarView: View {
             // report as empty.
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(title). \(detail)")
+            .accessibilityAddTraits(.isStaticText)
             .accessibilityIdentifier("sidebar.empty")
 
             switch state {
@@ -649,6 +651,10 @@ struct SubscriptionSidebarView: View {
         .contentShape(.rect)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Self.accessibilityLabel(title: title, count: count, isMuted: isMuted, problem: problem))
+        // A role AppKit knows (#22). An element whose children are ignored
+        // has none of its own, and AppKit reported it as `AXUnknown`, which
+        // VoiceOver passed over. The outline row around it is what selects.
+        .accessibilityAddTraits(.isStaticText)
         .accessibilityIdentifier(identifier)
     }
 

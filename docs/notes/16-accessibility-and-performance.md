@@ -87,24 +87,82 @@ case was checked against a screenshot of the screen it came from:
 | "May be clipped at larger Dynamic Type sizes", at the default size | A prediction. The AX5 run of the same screen tests it |
 | Text clipped on `addServer.address` and `sidebar.noInstantPush` | Both draw in full at the default size and at AX5. The flag survived every change tried: a 44-point field, padding, a fixed-size text, the text as its own element. The address placeholder uses under half the field's width at the default size |
 
-### The Mac: three checks, and #22 for the rest
+### The Mac: every check, since #22
 
-The Mac's audit has checks iOS doesn't run, and with all of them on, the first Mac run
-reported 49 to 101 issues a screen. Almost all came from how SwiftUI bridges to AppKit:
-"Unknown role" on the sidebar and message rows, which are single elements with their
-children ignored; "Element has no description" on SwiftUI's own groups and the list's
-outline; "Parent/Child mismatch" under a sheet; and "Action is missing" on toolbar
-menus, a picker and markdown links. Eric chose to run the Mac on **contrast, hit areas
-and element descriptions** for #17. **#22** owns turning the rest back on, which means
-giving the rows an AppKit role and checking them with VoiceOver on the Mac.
+The Mac's audit has checks iOS doesn't run. With all of them on, #17's first Mac run
+reported 49 to 101 issues a screen, so #17 ran the Mac on contrast, hit areas and element
+descriptions only. #22 turned every check back on (`XCUIAccessibilityAuditType.all`), and
+the Mac's suite is clean.
+
+**What #22 found by listening, not by auditing.** The audit's "Unknown role" was the
+symptom. The bug was that VoiceOver couldn't read the message list at all, for three
+reasons, each found by driving VoiceOver from a script (see "Checking VoiceOver from a
+script" below):
+
+1. **Selecting a row opened it.** A Mac `List(selection:)` of `NavigationLink`s opens
+   the row that gets selected, and VoiceOver selects the row its cursor moves to. Moving
+   into the list opened the first message, which covered the list. The arrow keys did
+   the same. On the Mac a row is now a plain `Button` that pushes the message
+   (`MessageListView.rowLink`), and the list has no selection. A click or VO-Space opens a
+   message, and Next and Previous Message (⌥⌘↓ and ⌥⌘↑) are the keyboard's way through.
+2. **Date headers trapped the cursor.** AppKit floats a `List`'s section headers in a view
+   hung off the scroll view, so a heading's accessibility parent was the wrong element.
+   VoiceOver landed on TODAY and could move neither on nor back. On the Mac the date is
+   now the first row of its section, not its header. The cost is that dates don't stick
+   to the top while scrolling.
+3. **VO-Space marked a row read.** AppKit made the row's swipe action the cell's default
+   action. The swipe is iOS-only now. The context menu, Mark as Read (⇧⌘U) and the row's
+   accessibility action still toggle it on the Mac.
+
+The roles: an element made with `.accessibilityElement(children: .ignore)` has no AppKit
+role (`AXUnknown`), and VoiceOver skips it. Sidebar rows, the empty sidebar's note, a
+server's problem, the last-read divider and the Usage by Topic rows are
+`.isStaticText`. Message rows are buttons. A trait set inside a `NavigationLink`'s label
+is dropped, so the button had to replace the link.
+
+**Links in a message body.** SwiftUI gives a link inside a `Text` no action on the Mac,
+and VoiceOver read "See the log." as plain words. Every body `Text` with links now
+carries one "Open …" accessibility action per link (`LinkAccessibilityActions`).
+VoiceOver says "actions available", and VO-Space opens the link.
+
+**Listened to on 2026-12-13**, with VoiceOver driven by script on Eric's Mac (macOS 27):
+from the sidebar into the list, row by row down past YESTERDAY to "New since you last
+read, above" and back up to the title. Every row read as one line ending in "unread
+button" or "read button". VO-Space opened a message, and in the message VO-Space on the
+body opened the "log" link in the browser.
 
 The Mac-only exemptions:
 
 | Exemption | Evidence |
 |---|---|
-| Contrast on six named elements (`macContrastChecked`) | Sampled from the audit's own screenshots: 5.2:1 to 12.9:1 |
+| Contrast on eight named elements (`macContrastChecked`) | Sampled from the audit's own screenshots: 5.2:1 to 12.9:1. #22 added the muted CI row (title 11.9:1, bell 5.5:1, count 5.3:1), which the audit only checks now that it's static text, and the push check's footer (6.4:1) |
 | No description on a group, scroll view, outline or table, or the toolbar's "more toolbar items" | SwiftUI's containers, with nothing to describe |
-| "Unknown role" | The rows above. Tracked in #22 |
+| "Action is missing" on a menu button or pop-up button (the Add menu, the Sign-in picker) | SwiftUI doesn't expose `AXShowMenu`. `AXPress`, which is VO-Space, opens both menus, checked through the accessibility API. `.accessibilityAction(.showMenu)` makes the action appear, but nothing in SwiftUI can open a `Menu` from code, so it would do nothing. A `Menu` with a `primaryAction` became an `AXPopUpButton` with the same gap |
+| "Action is missing" on a link | The in-text link above. Its text carries the actions |
+| "Parent/Child mismatch" with no element | Nodes with no attributes at all, not even a role, in a `List`'s recycled row hosting views. Nothing VoiceOver can land on |
+
+One mismatch with an element remains in the tree and the audit doesn't report it: the
+message list's first row holds an empty hosting view whose parent is the scroll view.
+VoiceOver passes it without stopping.
+
+### Checking VoiceOver from a script
+
+VoiceOver can be driven with AppleScript once "Allow VoiceOver to be controlled with
+AppleScript" is on in VoiceOver Utility › General:
+
+```sh
+osascript -e 'tell application "VoiceOver" to tell vo cursor to move right'  # or left, up, down
+osascript -e 'tell application "VoiceOver" to tell vo cursor to move into item'
+osascript -e 'tell application "VoiceOver" to tell vo cursor to perform action'  # VO-Space
+osascript -e 'tell application "VoiceOver" to get content of last phrase'  # what it said
+```
+
+`scripts/accessibility/` has the helpers #22 used: `vo.sh` steps VoiceOver and prints
+what it says after each step, and `ax-tree.swift` prints an app's accessibility tree
+with roles, actions and the parent mismatches that trapped VoiceOver. Both need the
+terminal to have the Accessibility permission. Run the Debug build with the UI-test
+fixture (`-PondpingUITesting -PondpingUITestFixture -PondpingUITestFixtureLastRead`) so
+there's something to read.
 
 Two real Mac findings were fixed. The text size readout said "Text size 17", which
 repeats its role ("text"), and is now "Font size 17". And Subscribe's footer example,
@@ -113,8 +171,8 @@ from a localized key turns URLs into links. It's now `Text(verbatim:)`. The tool
 Add menu also has an explicit label. On the Mac a menu button reports its name as its
 `title`, which the label test accepts.
 
-An exemption is narrow by design: by audit type, by where the element is, and in two
-cases by identifier. A new screen gets no exemption it hasn't earned.
+An exemption is narrow by design: by audit type, by element type, by where the element
+is, and in two cases by identifier. A new screen gets no exemption it hasn't earned.
 
 ### Not covered by the audit
 
@@ -130,8 +188,7 @@ checked with the rotor, and they still need a person with VoiceOver on a device:
 
 **Listened to on 2026-11-30.** On Eric's iPhone, VoiceOver reads the screen, and each
 message row reads as one sentence. On the Mac the message list couldn't be navigated at
-all: VO-arrow jumped back to the sidebar. That's recorded in #22, and #18 is told not to
-claim VoiceOver for the Mac until it's fixed.
+all. #22 fixed that (above), and the Mac's list was listened to again on 2026-12-13.
 
 `AccessibilityTests` does assert what can be asserted: that a message row speaks as one
 line ending in its read state, and that every icon-only button has a label.

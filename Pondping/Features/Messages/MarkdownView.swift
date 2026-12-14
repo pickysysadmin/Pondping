@@ -42,12 +42,14 @@ private struct MarkdownBlockView: View {
                 .font(typography.detailHeading(level: level))
                 .foregroundStyle(Palette.primaryText)
                 .accessibilityAddTraits(.isHeader)
+                .accessibilityLinkActions(text)
                 .padding(.top, level <= 2 ? Spacing.small : Spacing.tight)
 
         case .paragraph(let text):
             Text(text)
                 .font(typography.detailBody)
                 .foregroundStyle(Palette.primaryText)
+                .accessibilityLinkActions(text)
 
         case .code(_, let text):
             // Scrolls sideways rather than wrapping, because wrapped code
@@ -99,6 +101,7 @@ private struct MarkdownBlockView: View {
                         GridRow {
                             ForEach(Array(header.enumerated()), id: \.offset) { _, cell in
                                 Text(cell).font(typography.detailBody.weight(.semibold))
+                                    .accessibilityLinkActions(cell)
                             }
                         }
                         Divider()
@@ -107,6 +110,7 @@ private struct MarkdownBlockView: View {
                         GridRow {
                             ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
                                 Text(cell).font(typography.detailBody)
+                                    .accessibilityLinkActions(cell)
                             }
                         }
                     }

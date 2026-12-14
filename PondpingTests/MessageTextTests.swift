@@ -85,6 +85,20 @@ struct MessageTextTests {
         #expect(String(text.characters).contains("*details*"))
     }
 
+    /// The Mac's "Open …" accessibility actions come from these (#22).
+    @Test("A body's links are listed in order with their words, a styled link once")
+    func links() throws {
+        let markdown = try AttributedString(markdown: "See [the **full** log](https://ci.example/log) or https://ci.example/1432.")
+        let links = PlainText.links(in: markdown)
+        // Foundation's markdown parser links the bare URL too.
+        #expect(links.map(\.title) == ["the full log", "https://ci.example/1432"])
+        #expect(links.map(\.url.absoluteString) == ["https://ci.example/log", "https://ci.example/1432"])
+
+        let plain = PlainText.links(in: PlainText.linkified("a https://a.example b https://b.example"))
+        #expect(plain.map(\.title) == ["https://a.example", "https://b.example"])
+        #expect(PlainText.links(in: AttributedString("no links here")).isEmpty)
+    }
+
     // MARK: Actions
 
     @Test("An http action posts by default, with the publisher's headers and body and nothing else")

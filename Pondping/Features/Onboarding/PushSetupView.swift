@@ -12,6 +12,8 @@ import SwiftUI
 /// row in Settings. The container supplies the Done button.
 struct PushSetupView: View {
 
+    private static let checkFooter = "Publishes one message to a throwaway topic on your server and waits for its push. Your topics aren't touched."
+
     @Environment(AppEnvironment.self) private var environment
 
     let server: ServerSnapshot
@@ -73,7 +75,12 @@ struct PushSetupView: View {
             } header: {
                 Text("Check")
             } footer: {
-                Text("Publishes one message to a throwaway topic on your server and waits for its push. Your topics aren't touched.")
+                Text(Self.checkFooter)
+                    // Named for the Mac audit's pixel-checked list (#22).
+                    // Labelled explicitly: AppKit reports an empty label for a
+                    // `Text` that carries only an identifier (#5).
+                    .accessibilityLabel(Self.checkFooter)
+                    .accessibilityIdentifier("pushSetup.checkFooter")
             }
         }
         .formStyle(.grouped)

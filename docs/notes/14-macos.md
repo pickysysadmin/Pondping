@@ -143,6 +143,10 @@ running.
 
 ## For later issues
 
+- **#22** made the message list readable with VoiceOver: on the Mac a row is a button,
+  not a selectable link, and the list has no selection, so the arrow keys no longer open
+  messages. Next and Previous Message are the keyboard's way through
+  (`16-accessibility-and-performance.md`).
 - **#17:** VoiceOver and Full Keyboard Access on the Mac menus, and the iPad's menus with
   a hardware keyboard, which no test drives. The iPad's `WindowGroup` shares one
   `MessageListModel` across Stage Manager windows. #16's UI tests cost about 20 seconds each

@@ -507,6 +507,7 @@ struct SettingsView: View {
                     // expose `accessibilityValue` on those.
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("\(topic.title), \(topic.host), \(topic.summary)")
+                    .accessibilityAddTraits(.isStaticText)
                     .accessibilityIdentifier("settings.usage.topic.\(topic.title)")
                 }
             }

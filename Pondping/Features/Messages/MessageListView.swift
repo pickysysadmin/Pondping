@@ -32,10 +32,6 @@ struct MessageListView: View {
     @State private var isConfirmingMarkAll = false
     @FocusState private var isSearchFocused: Bool
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    /// The `List`'s own selection on the Mac, cleared when the detail pops.
-    /// Without it a Mac `List` keeps a selection nobody can clear, and
-    /// clicking the row just read does nothing (Pondscroll).
-    @State private var selectedRow: MessageID?
     /// Whether this view instance has loaded. Per view, not the model's
     /// `hasLoaded`: sync reloads the model in the background (`AppEnvironment`),
     /// and a UI-test fixture seeded around that left an iPhone's first Pane 2
@@ -151,11 +147,8 @@ struct MessageListView: View {
                 if let opened = newPath.last {
                     model.commitSeen()
                     model.open(opened)
-                } else {
-                    selectedRow = nil
-                    if let closed = oldPath.last {
-                        revealClosedMessage(closed, proxy: proxy)
-                    }
+                } else if let closed = oldPath.last {
+                    revealClosedMessage(closed, proxy: proxy)
                 }
                 Task { await reload() }
             }
@@ -179,20 +172,12 @@ struct MessageListView: View {
 
     // MARK: - The list
 
-    /// macOS needs a selection binding and iOS mustn't have one: on iOS it
-    /// takes the tap for selection and the `NavigationLink` never fires
-    /// (Pondscroll, verified on all three platforms).
-    @ViewBuilder
+    /// No selection on either platform. On the Mac the rows are buttons
+    /// rather than selectable links; see `rowLink(_:label:)` (#22).
     private func list(searchText: Binding<String>) -> some View {
-        #if os(macOS)
-        List(selection: $selectedRow) {
-            listContent(searchText: searchText)
-        }
-        #else
         List {
             listContent(searchText: searchText)
         }
-        #endif
     }
 
     @ViewBuilder
@@ -200,27 +185,53 @@ struct MessageListView: View {
         headerSection(searchText: searchText)
 
         ForEach(model.groups) { group in
+            #if os(macOS)
+            // The date as the section's first row, not its header (#22). An
+            // AppKit `List` floats section headers in a view hung off the
+            // scroll view rather than the row, so the heading's accessibility
+            // parent was the wrong element. VoiceOver landed on it and could
+            // move neither on nor back, and the whole list was unreachable
+            // past the first date. The price is that dates don't stick to the
+            // top while scrolling on the Mac.
             Section {
-                ForEach(group.rows) { row in
-                    // Against the oldest new message: above it when reading
-                    // down in time, below it when the new ones are above.
-                    let isDividerRow = row.id == model.dividerMessageID
-                    if isDividerRow, model.order == .oldestFirst {
-                        lastReadDivider
-                    }
-                    rowView(row)
-                    if isDividerRow, model.order == .newestFirst {
-                        lastReadDivider
-                    }
-                }
+                groupTitle(group)
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                    .selectionDisabled()
+                groupRows(group)
+            }
+            #else
+            Section {
+                groupRows(group)
             } header: {
-                Text(group.title)
-                    .font(typography.dateHeader)
-                    .foregroundStyle(Palette.tertiaryText)
-                    .textCase(nil)
-                    .listRowInsets(Self.groupHeaderInsets)
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier("messages.group")
+                groupTitle(group)
+            }
+            #endif
+        }
+    }
+
+    private func groupTitle(_ group: MessageGroup) -> some View {
+        Text(group.title)
+            .font(typography.dateHeader)
+            .foregroundStyle(Palette.tertiaryText)
+            .textCase(nil)
+            .listRowInsets(Self.groupHeaderInsets)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("messages.group")
+    }
+
+    @ViewBuilder
+    private func groupRows(_ group: MessageGroup) -> some View {
+        ForEach(group.rows) { row in
+            // Against the oldest new message: above it when reading
+            // down in time, below it when the new ones are above.
+            let isDividerRow = row.id == model.dividerMessageID
+            if isDividerRow, model.order == .oldestFirst {
+                lastReadDivider
+            }
+            rowView(row)
+            if isDividerRow, model.order == .newestFirst {
+                lastReadDivider
             }
         }
     }
@@ -284,6 +295,7 @@ struct MessageListView: View {
         .listRowBackground(Color.clear)
         .selectionDisabled()
         .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isStaticText)
         .accessibilityLabel(model.order == .newestFirst
             ? "New since you last read, above"
             : "New since you last read, below")
@@ -351,7 +363,7 @@ struct MessageListView: View {
 
     private func rowView(_ row: MessageRow) -> some View {
         let message = row.message
-        return NavigationLink(value: message.id) {
+        return rowLink(message.id) {
             HStack(alignment: .top, spacing: Spacing.medium) {
                 VStack(alignment: .leading, spacing: Spacing.tight) {
                     HStack(alignment: .firstTextBaseline, spacing: Spacing.small) {
@@ -412,6 +424,11 @@ struct MessageListView: View {
         // The sticky message stays highlighted on return from the detail.
         .listRowBackground(message.id == model.stickyMessageID ? Palette.selection : Color.clear)
         .accessibilityIdentifier("messages.row.\(message.ntfyID)")
+        #if os(iOS)
+        // Not on the Mac (#22): AppKit made the swipe the cell's default
+        // action, so VO-Space on a row marked it read instead of opening it.
+        // The context menu, Mark as Read (⇧⌘U) and the accessibility action
+        // below cover it there.
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             Button {
                 Task { await toggleRead(message) }
@@ -421,6 +438,7 @@ struct MessageListView: View {
             }
             .tint(Palette.accent)
         }
+        #endif
         // A Mac trackpad has no swipe worth relying on, and neither a keyboard
         // nor XCUITest reaches a custom accessibility action.
         .contextMenu {
@@ -431,6 +449,31 @@ struct MessageListView: View {
         .accessibilityAction(named: message.isRead ? "Mark as unread" : "Mark as read") {
             Task { await toggleRead(message) }
         }
+    }
+
+    /// Opens a message: a `NavigationLink` on iOS, a button on the Mac (#22).
+    ///
+    /// A Mac `List` opens a link row when the row is selected, and anything
+    /// can select it: the arrow keys, and VoiceOver, which selects the row
+    /// its cursor moves to. VoiceOver moving into the list opened the first
+    /// message and covered the list, so the list couldn't be read at all. A
+    /// button opens only when it's pressed: a click, or VO-Space. Next and
+    /// Previous Message (⌥⌘↓ and ⌥⌘↑) are the keyboard's way through.
+    ///
+    /// The button also gives the row a role AppKit knows. As a link's label
+    /// with its children ignored, it had none and showed up as `AXUnknown`.
+    @ViewBuilder
+    private func rowLink(_ id: MessageID, @ViewBuilder label: () -> some View) -> some View {
+        #if os(macOS)
+        Button {
+            path.append(id)
+        } label: {
+            label()
+        }
+        .buttonStyle(.plain)
+        #else
+        NavigationLink(value: id, label: label)
+        #endif
     }
 
     private func topicTitle(for message: MessageSnapshot) -> String {

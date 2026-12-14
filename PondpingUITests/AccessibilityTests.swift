@@ -65,14 +65,11 @@ nonisolated final class AccessibilityTests: XCTestCase {
 
     // MARK: - Labels the audit can't judge
 
-    /// A row speaks as one line, with its read state and priority, and offers
-    /// the read toggle as an action. iOS only: AppKit reports an empty label
-    /// for a `List` row's content (Pondscroll's finding, and #7's).
+    /// A row speaks as one line, with its read state and priority. On the
+    /// Mac too since #22, where the row is a button: as a link's label,
+    /// AppKit had reported its content with no role and an empty label.
     @MainActor
     func testMessageRowsSpeakAsOneLine() throws {
-        #if os(macOS)
-        throw XCTSkip("AppKit reports empty labels for a List row's content")
-        #else
         let app = UITest.launch()
         XCTAssertTrue(UITest.select(
             "sidebar.topic.\(UITest.Fixture.renamedTopic)",
@@ -84,7 +81,6 @@ nonisolated final class AccessibilityTests: XCTestCase {
         let label = row.label
         XCTAssertTrue(label.hasSuffix("unread"), "the row doesn't say it's unread: \(label)")
         XCTAssertGreaterThan(label.split(separator: ",").count, 2, "the row reads as a fragment: \(label)")
-        #endif
     }
 
     /// The controls that are only an SF Symbol: without a label VoiceOver
@@ -218,14 +214,9 @@ nonisolated final class AccessibilityTests: XCTestCase {
     @MainActor
     private func audit(_ screen: String, in app: XCUIApplication, sheet: String? = nil, into issues: inout Issues) {
         let largestText = app.launchArguments.contains(UITest.largestTextSize[1])
-        #if os(iOS)
         var types = XCUIAccessibilityAuditType.all
+        #if os(iOS)
         if !largestText { types.remove(.dynamicType) }
-        #else
-        // The Mac runs contrast, hit areas and descriptions only (#17). Its
-        // other checks (roles, parent and child, actions) fail on how SwiftUI
-        // bridges rows and menus to AppKit, and fixing that is #22's.
-        var types: XCUIAccessibilityAuditType = [.contrast, .hitRegion, .sufficientElementDescription]
         #endif
         types.remove(.contrast)
 
@@ -294,9 +285,35 @@ nonisolated final class AccessibilityTests: XCTestCase {
            issue.compactDescription.localizedCaseInsensitiveContains("inaccessible text") {
             return "behind an iPad sheet"
         }
+        #if os(macOS)
+        // Children with no attributes at all, not even a role, left in the
+        // hosting views of a `List`'s recycled rows. Their parent doesn't list
+        // them, and the audit can't resolve them to an element. VoiceOver
+        // can't land on something with no role (#22).
+        if issue.element == nil, issue.auditType == .parentChild {
+            return "dead List cell node"
+        }
+        #endif
         guard let element = issue.element else { return nil }
         let frame = element.frame
         #if os(macOS)
+        // SwiftUI's menus and pop-ups on AppKit answer `AXPress` but not
+        // `AXShowMenu`, which the audit wants. `AXPress`, VoiceOver's
+        // VO-Space, opens the menu: checked on the Add menu and the Sign-in
+        // picker (#22). Adding `.accessibilityAction(.showMenu)` makes the
+        // action appear, but SwiftUI has no way to open a `Menu` from code, so
+        // it would be an action that does nothing.
+        if issue.auditType == .action, [.menuButton, .popUpButton].contains(element.elementType) {
+            return "menu opens on AXPress"
+        }
+        // SwiftUI gives a link inside a `Text` no `AXPress` on the Mac. The
+        // text around it carries one "Open …" action per link instead
+        // (`LinkAccessibilityActions`), which VoiceOver offers and VO-Space
+        // opens (#22). Checked with VoiceOver; XCUITest can't see custom
+        // actions. `PlainText.links(in:)` has its unit test.
+        if issue.auditType == .action, element.elementType == .link {
+            return "opened through the text's actions"
+        }
         // SwiftUI's own containers on AppKit: the split view's groups and the
         // list's scroll view, which have nothing to describe, and the toolbar's
         // system overflow button.
@@ -304,11 +321,6 @@ nonisolated final class AccessibilityTests: XCTestCase {
            [.group, .scrollView, .outline, .table].contains(element.elementType)
             || element.label == "more toolbar items" {
             return "AppKit container"
-        }
-        // SwiftUI rows made one element (`children: .ignore`) have no AppKit
-        // role. Fixing that, and checking it with VoiceOver, is #22.
-        if issue.compactDescription.localizedCaseInsensitiveContains("unknown role") {
-            return "AppKit row role, #22"
         }
         #endif
         if issue.auditType == .contrast {
@@ -382,6 +394,9 @@ nonisolated final class AccessibilityTests: XCTestCase {
     private static let macContrastChecked: Set<String> = [
         "sidebar.noInstantPush", "sidebar.serverStatus", "messages.subtitle",
         "messages.empty", "settings.server.ntfy.sh", "welcome.root",
+        // #22: the muted row's title, bell and count are 11.9:1, 5.5:1 and
+        // 5.3:1, and the check's footer is 6.4:1.
+        "sidebar.topic.ci-builds", "pushSetup.checkFooter",
     ]
 
     /// Text the audit calls clipped that the screen shows whole (#17).

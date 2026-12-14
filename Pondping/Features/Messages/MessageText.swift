@@ -66,6 +66,15 @@ nonisolated enum PlainText {
         }
         return attributed
     }
+
+    /// Every link in `text`, with the words it's on, in reading order (#22).
+    /// A link split across styles (`[**bold** text](…)`) is one run of the
+    /// `link` attribute, so it's one link.
+    static func links(in text: AttributedString) -> [(title: String, url: URL)] {
+        text.runs[\.link].compactMap { url, range in
+            url.map { (String(text[range].characters), $0) }
+        }
+    }
 }
 
 /// What a row shows, worked out once per load rather than on every draw

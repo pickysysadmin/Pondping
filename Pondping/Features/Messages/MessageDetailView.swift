@@ -172,9 +172,11 @@ struct MessageDetailView: View {
         if message.isMarkdown, environment.settings.rendersMarkdown {
             MarkdownView(blocks: blocks, typography: typography)
         } else {
-            Text(PlainText.linkified(message.body))
+            let text = PlainText.linkified(message.body)
+            Text(text)
                 .font(typography.detailBody)
                 .foregroundStyle(Palette.primaryText)
+                .accessibilityLinkActions(text)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
