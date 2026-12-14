@@ -184,7 +184,7 @@ checked with the rotor, and they still need a person with VoiceOver on a device:
 - the Usage by Topic rows (#11),
 - the order of the welcome's points and the push check's result (#13),
 - VoiceOver and Full Keyboard Access in the Mac menus, and the iPad's menus with a
-  hardware keyboard (#16).
+  hardware keyboard (#16). The Mac menus are part of #18's check before release.
 
 **Listened to on 2026-11-30.** On Eric's iPhone, VoiceOver reads the screen, and each
 message row reads as one sentence. On the Mac the message list couldn't be navigated at
