@@ -82,6 +82,7 @@ final class AppSettings {
         static let marksReadOnOpen = "ca.pickysysadmin.Pondping.reading.marksReadOnOpen"
         static let rendersMarkdown = "ca.pickysysadmin.Pondping.reading.rendersMarkdown"
         static let syncsReadState = "ca.pickysysadmin.Pondping.reading.syncsReadState"
+        static let syncsDeletes = "ca.pickysysadmin.Pondping.reading.syncsDeletes"
         static let attachmentPolicy = "ca.pickysysadmin.Pondping.attachments.policy"
         static let attachmentSizeLimit = "ca.pickysysadmin.Pondping.attachments.sizeLimit"
         static let messageRetention = "ca.pickysysadmin.Pondping.retention.messages"
@@ -258,9 +259,19 @@ final class AppSettings {
     /// Pondping on the reader's other devices mark it read too (#28). On by
     /// default: it goes only to the reader's own server, it carries a message
     /// id and nothing else, and it isn't forwarded to the relay
-    /// (`ReadSyncSender`). Off, the queue of unsent reads is emptied.
+    /// (`OutboxSender.readSync`). Off, the queue of unsent reads is emptied.
     var syncsReadState = true {
         didSet { storage.setBool(syncsReadState, forKey: Key.syncsReadState) }
+    }
+
+    /// Whether deleting a message also deletes it on the ntfy server, and so
+    /// from the web app and the reader's other devices (#42). **Off by
+    /// default**, Eric's call: unlike a read, a delete can't be taken back,
+    /// and it reaches every other reader of the topic, not just this one.
+    /// Off, a delete stays on this device, and the queue of unsent deletes
+    /// is emptied (`OutboxSender.deleteSync`).
+    var syncsDeletes = false {
+        didSet { storage.setBool(syncsDeletes, forKey: Key.syncsDeletes) }
     }
 
     // MARK: Storage (#10)
@@ -383,6 +394,9 @@ final class AppSettings {
         }
         if let stored = storage.bool(forKey: Key.syncsReadState) {
             syncsReadState = stored
+        }
+        if let stored = storage.bool(forKey: Key.syncsDeletes) {
+            syncsDeletes = stored
         }
         if let stored = storage.string(forKey: Key.attachmentPolicy).flatMap(AttachmentDownloadPolicy.init(rawValue:)) {
             attachmentPolicy = stored

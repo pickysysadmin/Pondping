@@ -38,6 +38,8 @@ struct MessageListActions {
 struct MessageActions {
     var isRead: Bool
     var toggleRead: () -> Void
+    /// Deletes the message, with an undo (#42).
+    var delete: () -> Void
     var copy: () -> Void
     /// The publisher's click URL. Nil when there isn't one.
     var openLink: (() -> Void)?
@@ -179,6 +181,13 @@ struct PondpingCommands: Commands {
             Button("Open Link") { message?.openLink?() }
                 .keyboardShortcut("o", modifiers: .command)
                 .disabled(message?.openLink == nil)
+            Divider()
+            // No key equivalent (#42). ⌘⌫ here would beat the search field's
+            // own ⌘⌫, and a plain ⌫ would beat every text field's backspace.
+            // The open message takes a plain ⌫ itself, while it has focus
+            // (`MessageDetailView`). Edit ▸ Undo (⌘Z) takes it back.
+            Button("Delete") { message?.delete() }
+                .disabled(message == nil)
         }
 
         CommandMenu("Topic") {

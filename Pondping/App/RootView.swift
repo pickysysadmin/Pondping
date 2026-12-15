@@ -179,9 +179,14 @@ struct RootView: View {
                     await environment.pruner.pruneIfDue()
                     await environment.sync.startLive()
                 }
-                // Reads queued while offline, or before a quit (#28).
+                // Reads queued while offline, or before a quit (#28), and
+                // deletes (#42).
                 Task { await environment.readSync.send() }
+                Task { await environment.deleteSync.send() }
             case .background:
+                // Closes the undo window (#42): a suspended app can be ended
+                // without notice, and its files would wait for a relaunch.
+                environment.deleter.commit()
                 environment.sync.stopLive()
                 environment.pruner.scheduleBackgroundPrune()
                 if !environment.isUITesting { environment.backgroundRefresh.schedule() }

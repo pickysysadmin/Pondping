@@ -19,6 +19,8 @@ nonisolated protocol NtfyAPI: Sendable {
     func events(topics: [String]) -> AsyncStream<NtfySubscription.Event>
     /// Marks a sequence read on the server (#28). See `NtfyClient.clear`.
     func clear(topic: String, sequenceID: String) async throws
+    /// Deletes a sequence on the server (#42). See `NtfyClient.delete`.
+    func delete(topic: String, sequenceID: String) async throws
 }
 
 /// Builds the API for one server with its credentials.
@@ -53,6 +55,8 @@ nonisolated struct OfflineNtfyAPI: NtfyAPI {
     func verifyCredentials() async throws {}
 
     func clear(topic: String, sequenceID: String) async throws {}
+
+    func delete(topic: String, sequenceID: String) async throws {}
 
     func events(topics: [String]) -> AsyncStream<NtfySubscription.Event> {
         // Connected, then quiet until cancelled.

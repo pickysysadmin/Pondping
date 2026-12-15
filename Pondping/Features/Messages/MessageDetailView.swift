@@ -22,6 +22,8 @@ struct MessageDetailView: View {
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// The window's, so ⌘Z undoes a delete on the Mac (#42).
+    @Environment(\.undoManager) private var undoManager
 
     let messageID: MessageID
     @Binding var path: [MessageID]
@@ -71,6 +73,18 @@ struct MessageDetailView: View {
         .focused($isFocused)
         .onKeyPress(.space, phases: [.down, .repeat]) { press in
             page(down: !press.modifiers.contains(.shift))
+            return .handled
+        }
+        // Plain ⌫ deletes the open message (#42), as in Mail. Here rather
+        // than as the menu item's key equivalent, which would fire before the
+        // search field's own ⌫ and delete a message instead of a character.
+        // This view only has it while it has focus. Not on a repeat, so a
+        // held key deletes one message.
+        .onKeyPress(.delete, phases: .down) { press in
+            guard press.modifiers.isDisjoint(with: [.command, .option, .control, .shift]),
+                  let message
+            else { return .ignored }
+            Task { await delete(message) }
             return .handled
         }
         .focusedSceneValue(\.messageActions, message.map(actions(for:)))
@@ -225,6 +239,13 @@ struct MessageDetailView: View {
                           systemImage: message.isRead ? "checkmark.circle.fill" : "circle")
                 }
                 .accessibilityIdentifier("detail.toggleRead")
+
+                Button(role: .destructive) {
+                    Task { await delete(message) }
+                } label: {
+                    Label("Delete", systemImage: "trash")
+                }
+                .accessibilityIdentifier("detail.delete")
             }
         }
     }
@@ -235,6 +256,7 @@ struct MessageDetailView: View {
         MessageActions(
             isRead: message.isRead,
             toggleRead: { Task { await toggleRead(message) } },
+            delete: { Task { await delete(message) } },
             copy: { Clipboard.copy(Self.copyText(for: message)) },
             openLink: message.click.flatMap(URL.init(string:)).map { url in { openURL(url) } }
         )
@@ -288,6 +310,13 @@ struct MessageDetailView: View {
         self.message = try? await environment.store.message(id: messageID)
         await environment.sidebar.load()
         await environment.messageList.load()
+    }
+
+    /// Back to the list (#42): the deleter's reload finds the message gone,
+    /// and `load` closes the page, as for a `message_delete` from sync. The
+    /// list's own row for it is gone by then too.
+    private func delete(_ message: MessageSnapshot) async {
+        await environment.deleter.delete([message.id], undoManager: MessageDeleter.menuUndoManager(undoManager))
     }
 
     private func topicTitle(for message: MessageSnapshot) -> String {

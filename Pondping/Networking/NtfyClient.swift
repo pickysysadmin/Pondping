@@ -138,9 +138,30 @@ nonisolated struct NtfyClient: Sendable {
         try Self.check(response)
     }
 
+    /// Tells the server the reader deleted a message (#42):
+    /// `DELETE <base>/<topic>/<sequence_id>`. ntfy 2.16+ publishes a
+    /// `message_delete` for the sequence, which the web app, the Android app
+    /// and Pondping on the reader's other devices act on by removing it. Like
+    /// a clear, it's stored in the server's cache, so an offline device gets
+    /// it on its next poll, and it isn't forwarded upstream.
+    ///
+    /// The route has the same wrappers as `clear` in the server's
+    /// `server/server.go` (`limitRequestsWithTopic`, `authorizeTopicWrite`),
+    /// so it answers the same way: 403 for read-only credentials, 404 or 405
+    /// from a server older than 2.16.
+    func delete(topic: String, sequenceID: String) async throws {
+        guard NtfyTopic.isValid(sequenceID) else { throw NtfyError.invalidTopic(sequenceID) }
+        let url = try server.url(topics: [topic], suffix: sequenceID)
+        var request = makeRequest(url, query: [], timeout: Self.pollTimeout)
+        request.httpMethod = "DELETE"
+        let (_, response) = try await session.data(for: request)
+        try Self.check(response)
+    }
+
     /// Publishes a plain-text message (`POST <base>/<topic>`) and returns the
     /// server's copy of it. The push health check (#13) publishes, to a
-    /// throwaway topic of its own. The only other write is `clear` (#28).
+    /// throwaway topic of its own. The only other writes are `clear` (#28)
+    /// and `delete` (#42).
     ///
     /// A server that refuses the write answers 403, which `check` turns into
     /// `.unauthorized`, the same as a refused read.

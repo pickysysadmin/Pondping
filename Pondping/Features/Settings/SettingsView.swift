@@ -263,10 +263,17 @@ struct SettingsView: View {
                     // Off empties the queue now rather than at the next read.
                     Task { await environment.readSync.send() }
                 }
+
+            Toggle("Sync Deletes with Server", isOn: settings.syncsDeletes)
+                .accessibilityIdentifier("settings.reading.syncsDeletes")
+                .onChange(of: environment.settings.syncsDeletes) {
+                    // Off empties the queue now rather than at the next delete.
+                    Task { await environment.deleteSync.send() }
+                }
         } header: {
             Text("Reading")
         } footer: {
-            Text("Oldest first reads a topic from the top down, like a thread. Either way, a topic opens where you stopped reading. With Mark Read When Opened off, a message stays unread until you mark it. Render Markdown formats messages sent as Markdown; off, they show as sent. Sync Read Status tells your ntfy server when you read a message, so the ntfy web app and your other devices mark it read too. It needs write access to the topic, and ntfy 2.16 or later.")
+            Text("Oldest first reads a topic from the top down, like a thread. Either way, a topic opens where you stopped reading. With Mark Read When Opened off, a message stays unread until you mark it. Render Markdown formats messages sent as Markdown; off, they show as sent. Sync Read Status tells your ntfy server when you read a message, so the ntfy web app and your other devices mark it read too. Sync Deletes deletes a message you delete from the server as well, for everyone who reads the topic; off, a delete stays on this device. Both need write access to the topic, and ntfy 2.16 or later.")
         }
     }
 

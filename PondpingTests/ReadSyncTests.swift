@@ -8,7 +8,7 @@ import SwiftData
 import Testing
 @testable import Pondping
 
-/// Read sync (#28): the store's queue of clears, and `ReadSyncSender`
+/// Read sync (#28): the store's queue of clears, and `OutboxSender.readSync`
 /// draining it against a scripted server.
 @MainActor
 @Suite("Read sync")
@@ -35,8 +35,8 @@ struct ReadSyncTests {
         try await store.pendingClears(limit: 1000).map(\.sequenceID)
     }
 
-    private func makeSender(enabled: @escaping @MainActor () -> Bool = { true }) -> ReadSyncSender {
-        ReadSyncSender(
+    private func makeSender(enabled: @escaping @MainActor () -> Bool = { true }) -> OutboxSender {
+        OutboxSender.readSync(
             subscriptions: store,
             messages: store,
             credentials: EphemeralCredentialStore(),
@@ -150,13 +150,13 @@ struct ReadSyncTests {
 
     @Test("More than one batch drains in one send")
     func drainsBatches() async throws {
-        try await store.upsert(Sample.messages(ReadSyncSender.batchSize + 5), subscriptionID: alerts.id, advancesSyncMarker: true)
+        try await store.upsert(Sample.messages(OutboxSender.batchSize + 5), subscriptionID: alerts.id, advancesSyncMarker: true)
         try await store.markAllRead(in: .all, through: .distantFuture)
 
         await makeSender().send()
 
-        #expect(stub.clears.count == ReadSyncSender.batchSize + 5)
-        #expect(stub.clears.first?.sequenceID == "m\(ReadSyncSender.batchSize + 4)", "newest first")
+        #expect(stub.clears.count == OutboxSender.batchSize + 5)
+        #expect(stub.clears.first?.sequenceID == "m\(OutboxSender.batchSize + 4)", "newest first")
         #expect(try await queued().isEmpty)
     }
 

@@ -57,6 +57,8 @@ doesn't poll again, because `NtfySubscription` already resumes from the last id 
   delete survives.
 - The since marker only moves on `message` events. A poll that ends on a delete repeats
   the delete next time, which does no harm.
+- A message the reader deleted on this device (#42) is skipped by `upsert`, through its
+  `DeletedMessage` tombstone, until the marker has passed it. See `25-delete-messages.md`.
 
 **Error classes.** `SyncProblem` keeps the cases the issue names apart: a refused
 sign-in, a server that can't be reached, and TLS. It adds `forbidden` (403) and

@@ -18,6 +18,8 @@ struct MessageListView: View {
 
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.scenePhase) private var scenePhase
+    /// The window's, so ⌘Z undoes a delete on the Mac (#42).
+    @Environment(\.undoManager) private var undoManager
 
     let scope: MessageScope
     /// The detail column's stack, owned by `RootView` so a scope change can
@@ -101,7 +103,14 @@ struct MessageListView: View {
                 emptyState.allowsHitTesting(false)
             }
             .safeAreaInset(edge: .bottom) {
-                bottomBar
+                // The undo banner (#42) rides on the bar, so it never covers
+                // the bar's search field and buttons. Nothing to undo, it
+                // takes no room. Every delete ends here: the detail's closes
+                // itself.
+                VStack(spacing: 0) {
+                    UndoBanner()
+                    bottomBar
+                }
             }
             .task(id: scope) {
                 // Pushing the detail is a disappearance for this pane, so the
@@ -463,6 +472,17 @@ struct MessageListView: View {
             }
             .tint(Palette.accent)
         }
+        // The other edge from Read (#42), and no full swipe, so a stray one
+        // can't delete anything: the reader taps Delete. Undo is there either
+        // way.
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button(role: .destructive) {
+                Task { await delete(message) }
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+            .accessibilityIdentifier("messages.row.swipeDelete")
+        }
         #endif
         // A Mac trackpad has no swipe worth relying on, and neither a keyboard
         // nor XCUITest reaches a custom accessibility action.
@@ -470,9 +490,17 @@ struct MessageListView: View {
             Button(message.isRead ? "Mark as Unread" : "Mark as Read") {
                 Task { await toggleRead(message) }
             }
+            Divider()
+            Button("Delete", role: .destructive) {
+                Task { await delete(message) }
+            }
+            .accessibilityIdentifier("messages.row.delete")
         }
         .accessibilityAction(named: message.isRead ? "Mark as unread" : "Mark as read") {
             Task { await toggleRead(message) }
+        }
+        .accessibilityAction(named: "Delete") {
+            Task { await delete(message) }
         }
     }
 
@@ -776,6 +804,11 @@ struct MessageListView: View {
     private func toggleRead(_ message: MessageSnapshot) async {
         await model.toggleRead(message)
         await environment.sidebar.load()
+    }
+
+    /// The deleter reloads both panes, the badge and the menu bar (#42).
+    private func delete(_ message: MessageSnapshot) async {
+        await environment.deleter.delete([message.id], undoManager: MessageDeleter.menuUndoManager(undoManager))
     }
 
     private func markAllRead() async {

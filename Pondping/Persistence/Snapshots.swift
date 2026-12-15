@@ -179,11 +179,61 @@ nonisolated struct RemovalResult: Sendable, Equatable {
     var attachmentLocalPaths: [String] = []
 }
 
-/// One read waiting to be sent to the server as a clear (#28). The pair is
-/// also its identity in the store.
-nonisolated struct PendingClearSnapshot: Sendable, Hashable {
+/// One request waiting in an outbox for the server (`OutboxSender`): a
+/// sequence in a topic. The pair is also its identity in the store.
+nonisolated struct OutboxItem: Sendable, Hashable {
     let subscriptionID: UUID
     let sequenceID: String
+}
+
+/// A read waiting to be sent as a clear (#28).
+typealias PendingClearSnapshot = OutboxItem
+/// A delete waiting to be sent to the server (#42).
+typealias PendingDeleteSnapshot = OutboxItem
+
+/// Messages the reader just deleted (#42), whole, so an undo can put them
+/// back as they were.
+///
+/// Not `MessageSnapshot`s: a snapshot drops what the store keeps but the
+/// views don't show (an unread row's `readAt`, the raw actions JSON, a
+/// nameless attachment), and an undo has to restore the row, not a likeness.
+/// Opaque outside the store.
+nonisolated struct DeletedMessages: Sendable, Equatable {
+    struct Record: Sendable, Equatable {
+        let subscriptionID: UUID
+        let ntfyID: String
+        let sequenceID: String
+        let time: Date
+        let title: String?
+        let body: String
+        let isMarkdown: Bool
+        let priority: Int
+        let tags: [String]
+        let click: String?
+        let icon: String?
+        let actionsJSON: Data?
+        let isRead: Bool
+        let readAt: Date?
+        let attachmentName: String?
+        let attachmentType: String?
+        let attachmentSize: Int64?
+        let attachmentExpires: Date?
+        let attachmentURL: String?
+        let attachmentLocalPath: String?
+
+        var id: MessageID { MessageID(subscriptionID: subscriptionID, ntfyID: ntfyID) }
+    }
+
+    var records: [Record] = []
+
+    var ids: [MessageID] { records.map(\.id) }
+    var isEmpty: Bool { records.isEmpty }
+
+    /// The downloaded files the delete orphans, for the caller to remove once
+    /// the undo window has closed.
+    var removal: RemovalResult {
+        RemovalResult(messageCount: records.count, attachmentLocalPaths: records.compactMap(\.attachmentLocalPath))
+    }
 }
 
 nonisolated enum PersistenceError: Error, Equatable {
@@ -276,6 +326,58 @@ nonisolated extension Message {
     }
 
     var messageID: MessageID { MessageID(subscriptionID: subscriptionID, ntfyID: ntfyID) }
+
+    /// Every column, for an undo of a delete (#42).
+    var record: DeletedMessages.Record {
+        DeletedMessages.Record(
+            subscriptionID: subscriptionID,
+            ntfyID: ntfyID,
+            sequenceID: sequenceID,
+            time: time,
+            title: title,
+            body: body,
+            isMarkdown: isMarkdown,
+            priority: priority,
+            tags: tags,
+            click: click,
+            icon: icon,
+            actionsJSON: actionsJSON,
+            isRead: isRead,
+            readAt: readAt,
+            attachmentName: attachmentName,
+            attachmentType: attachmentType,
+            attachmentSize: attachmentSize,
+            attachmentExpires: attachmentExpires,
+            attachmentURL: attachmentURL,
+            attachmentLocalPath: attachmentLocalPath
+        )
+    }
+
+    /// The row a record came from, for an undo (#42).
+    convenience init(_ record: DeletedMessages.Record) {
+        self.init(
+            subscriptionID: record.subscriptionID,
+            ntfyID: record.ntfyID,
+            sequenceID: record.sequenceID,
+            time: record.time,
+            title: record.title,
+            body: record.body,
+            isMarkdown: record.isMarkdown,
+            priority: record.priority,
+            tags: record.tags,
+            click: record.click,
+            icon: record.icon,
+            actionsJSON: record.actionsJSON,
+            isRead: record.isRead,
+            readAt: record.readAt,
+            attachmentName: record.attachmentName,
+            attachmentType: record.attachmentType,
+            attachmentSize: record.attachmentSize,
+            attachmentExpires: record.attachmentExpires,
+            attachmentURL: record.attachmentURL,
+            attachmentLocalPath: record.attachmentLocalPath
+        )
+    }
 
     var snapshot: MessageSnapshot {
         MessageSnapshot(

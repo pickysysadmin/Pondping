@@ -147,6 +147,39 @@ struct NtfyClientTests {
         #expect(StubURLProtocol.requests.isEmpty)
     }
 
+    // MARK: Delete (#42)
+
+    @Test("A delete is a DELETE of the sequence's path, with the credentials")
+    func deleteRequest() async throws {
+        StubURLProtocol.install { _ in .ok(#"{"id":"d1","event":"message_delete","topic":"alerts","sequence_id":"s1"}"#) }
+        defer { StubURLProtocol.reset() }
+
+        try await makeClient(.token("tk_AgQdq7mVBoFD37zQVN29RhuMzNIz2")).delete(topic: "alerts", sequenceID: "s1")
+
+        let request = try #require(StubURLProtocol.requests.first)
+        #expect(request.method == "DELETE")
+        #expect(request.path == "/alerts/s1")
+        #expect(request.authorization == "Bearer tk_AgQdq7mVBoFD37zQVN29RhuMzNIz2")
+    }
+
+    @Test("A delete is refused like a clear, and a bad sequence id is never requested")
+    func deleteRefusals() async throws {
+        StubURLProtocol.install { _ in .status(403) }
+        await #expect(throws: NtfyError.unauthorized(status: 403)) {
+            try await makeClient().delete(topic: "alerts", sequenceID: "s1")
+        }
+        StubURLProtocol.install { _ in .status(405) }
+        await #expect(throws: NtfyError.httpFailure(status: 405)) {
+            try await makeClient().delete(topic: "alerts", sequenceID: "s1")
+        }
+        StubURLProtocol.install { _ in .ok("") }
+        await #expect(throws: NtfyError.invalidTopic("a/b")) {
+            try await makeClient().delete(topic: "alerts", sequenceID: "a/b")
+        }
+        #expect(StubURLProtocol.requests.allSatisfy { $0.path == "/alerts/s1" })
+        StubURLProtocol.reset()
+    }
+
     @Test("401 and 403 are unauthorized, and not worth retrying")
     func unauthorized() async throws {
         for status in [401, 403] {

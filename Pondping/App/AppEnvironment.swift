@@ -96,7 +96,11 @@ final class AppEnvironment {
     let credentials: any NtfyCredentialStoring
     let sync: SyncEngine
     /// Tells the server what the reader read (#28).
-    let readSync: ReadSyncSender
+    let readSync: OutboxSender
+    /// Tells the server what the reader deleted, when they opted in (#42).
+    let deleteSync: OutboxSender
+    /// The reader's own deletes, and their undo (#42).
+    let deleter: MessageDeleter
     let subscriptionManager: SubscriptionManager
     let attachments: AttachmentDownloader
     /// Retention (#11).
@@ -342,7 +346,7 @@ final class AppEnvironment {
             didRemove: removeFiles
         )
         self.sync = sync
-        let readSync = ReadSyncSender(
+        let readSync = OutboxSender.readSync(
             subscriptions: store,
             messages: store,
             credentials: credentials,
@@ -350,9 +354,30 @@ final class AppEnvironment {
             isEnabled: { settings.syncsReadState }
         )
         self.readSync = readSync
+        let deleteSync = OutboxSender.deleteSync(
+            subscriptions: store,
+            messages: store,
+            credentials: credentials,
+            makeAPI: makeAPI,
+            isEnabled: { settings.syncsDeletes },
+            undoWindow: MessageDeleter.undoWindow
+        )
+        self.deleteSync = deleteSync
+        // The panes' reload covers everything a delete moves: both panes'
+        // rows and counts, the menu bar extra, the badge, and the delivered
+        // notification, which `DeliveredNotifications` takes away once its
+        // message is missing (#26).
+        self.deleter = MessageDeleter(
+            messages: store,
+            sendsToServer: { settings.syncsDeletes },
+            didChangeStore: reload,
+            removeFiles: removeFiles,
+            sendServerDeletes: { await deleteSync.send() }
+        )
         self.backgroundRefresh = BackgroundRefresh {
             await sync.refresh()
             await readSync.send()
+            await deleteSync.send()
             await pruner.pruneIfDue()
             if pushEnabled {
                 PushTokenBroker.shared.listen(Self.tokenHandler(push))

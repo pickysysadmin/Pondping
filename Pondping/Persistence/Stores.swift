@@ -148,6 +148,34 @@ nonisolated protocol MessageStore: Sendable {
     @discardableResult
     func deleteMessages(sequenceIDs: [String], subscriptionID: UUID) async throws -> RemovalResult
 
+    /// The reader deletes messages (#42). Each leaves a `DeletedMessage`
+    /// tombstone in the same save, so neither a catch-up nor a push brings it
+    /// back, and with `sendsToServer` the tombstone also queues a server
+    /// delete, sent once the undo window has passed.
+    ///
+    /// Comes back with the rows whole, for `restore(_:)`. The attachment
+    /// files stay until the caller removes them (`DeletedMessages.removal`),
+    /// so an undo has them to point to.
+    func deleteMessages(_ ids: [MessageID], sendsToServer: Bool) async throws -> DeletedMessages
+
+    /// Undoes `deleteMessages(_:sendsToServer:)`: the rows come back as they
+    /// were, and their tombstones go, queued server delete and all. A record
+    /// whose sequence has a row again (an update arrived in between) is
+    /// skipped, so a sequence never ends up as two rows.
+    func restore(_ deleted: DeletedMessages) async throws
+
+    /// Server deletes to send (#42), newest message first, for messages
+    /// deleted before `deletedBefore`: the end of the undo window.
+    func pendingDeletes(deletedBefore: Date, limit: Int) async throws -> [PendingDeleteSnapshot]
+
+    /// Marks server deletes as done with: sent, refused for good, or no longer
+    /// wanted. The tombstones stay until the sync marker passes them.
+    func finishPendingDeletes(_ deletes: [PendingDeleteSnapshot]) async throws
+
+    /// Forgets every queued server delete, for when Sync Deletes with Server
+    /// is switched off. The tombstones stay.
+    func removeAllPendingDeletes() async throws
+
     /// Acts on `message_clear` (#6). ntfy sends it when a notification is
     /// dismissed elsewhere, which for a reader means "seen", so it marks the
     /// messages read. The last-read marker stays put: that's where the reader

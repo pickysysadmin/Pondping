@@ -10,7 +10,7 @@ unread on the Mac and in the ntfy web UI.
 | `Persistence/Models.swift` | `PendingClear`, `PondpingSchemaV2`, and the first stage in `PondpingMigrationPlan` (lightweight, V1 → V2) |
 | `Persistence/SwiftDataStore.swift` | Queues clears in `setRead` and `markAllRead`, drops them on unread, on an update and on unsubscribe, plus `pendingClears(limit:)`, `removePendingClears(_:)` and `removeAllPendingClears()` |
 | `Networking/NtfyClient.swift` | `clear(topic:sequenceID:)`, which is `PUT <base>/<topic>/<seq>/clear`. It's also on `NtfyAPI` |
-| `Sync/ReadSyncSender.swift` | Drains the queue |
+| `Sync/OutboxSender.swift` | Drains the queue (`OutboxSender.readSync`; it was `ReadSyncSender` until #42 made it generic for server deletes, `25-delete-messages.md`) |
 | `Features/Settings/AppSettings.swift`, `SettingsView.swift` | `syncsReadState`, shown in the Reading section as "Sync Read Status with Server" |
 | `App/AppEnvironment.swift`, `App/RootView.swift` | Where the sender is built and what triggers it |
 
@@ -108,7 +108,7 @@ read, and the reader's latest action is what should stand.
 
 ## The sender
 
-`ReadSyncSender` runs one drain at a time, coalesced with `CoalescedReload`. It reads 50 rows
+`OutboxSender` runs one drain at a time, coalesced with `CoalescedReload`. It reads 50 rows
 per batch, and reloads servers and subscriptions for each batch. Responses:
 
 | Response | What happens |

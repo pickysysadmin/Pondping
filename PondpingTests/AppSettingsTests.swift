@@ -27,6 +27,7 @@ struct AppSettingsTests {
         #expect(settings.marksReadOnOpen == true)
         #expect(settings.rendersMarkdown == true)
         #expect(settings.syncsReadState == true)
+        #expect(settings.syncsDeletes == false, "a delete stays on the device unless the reader opts in (#42)")
         #expect(settings.isListTypographyDefault)
         #expect(settings.isBodyTypographyDefault)
     }
@@ -46,6 +47,7 @@ struct AppSettingsTests {
         first.marksReadOnOpen = false
         first.rendersMarkdown = false
         first.syncsReadState = false
+        first.syncsDeletes = true
 
         let second = AppSettings(storage: storage)
         #expect(second.listFontSize == 20)
@@ -59,6 +61,7 @@ struct AppSettingsTests {
         #expect(second.marksReadOnOpen == false)
         #expect(second.rendersMarkdown == false)
         #expect(second.syncsReadState == false)
+        #expect(second.syncsDeletes == true)
     }
 
     @Test("The list and the body are separate settings")

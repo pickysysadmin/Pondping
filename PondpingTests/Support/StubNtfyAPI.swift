@@ -34,8 +34,12 @@ nonisolated final class StubNtfyAPI: @unchecked Sendable {
         let sequenceID: String
     }
 
+    /// A server delete (#42). The same shape as a clear.
+    typealias Delete = Clear
+
     private let lock = NSLock()
     private var _clears: [Clear] = []
+    private var _deletes: [Delete] = []
     private var _polls: [Poll] = []
     private var _streams: [Stream] = []
     private var _credentialsSeen: [NtfyCredentials?] = []
@@ -46,9 +50,12 @@ nonisolated final class StubNtfyAPI: @unchecked Sendable {
     var verifyHandler: @Sendable (NtfyCredentials?) throws -> Void = { _ in }
     /// Answers a clear. Defaults to success.
     var clearHandler: @Sendable (Clear) throws -> Void = { _ in }
+    /// Answers a delete. Defaults to success.
+    var deleteHandler: @Sendable (Delete) throws -> Void = { _ in }
 
     var polls: [Poll] { lock.withLock { _polls } }
     var clears: [Clear] { lock.withLock { _clears } }
+    var deletes: [Delete] { lock.withLock { _deletes } }
     var streams: [Stream] { lock.withLock { _streams } }
     var credentialsSeen: [NtfyCredentials?] { lock.withLock { _credentialsSeen } }
 
@@ -73,6 +80,11 @@ nonisolated final class StubNtfyAPI: @unchecked Sendable {
     fileprivate func recordClear(_ clear: Clear) throws {
         lock.withLock { _clears.append(clear) }
         try clearHandler(clear)
+    }
+
+    fileprivate func recordDelete(_ delete: Delete) throws {
+        lock.withLock { _deletes.append(delete) }
+        try deleteHandler(delete)
     }
 
     fileprivate func openStream(server: String, topics: [String]) -> AsyncStream<NtfySubscription.Event> {
@@ -104,6 +116,10 @@ nonisolated final class StubNtfyAPI: @unchecked Sendable {
 
         func clear(topic: String, sequenceID: String) async throws {
             try stub.recordClear(Clear(server: server, topic: topic, sequenceID: sequenceID))
+        }
+
+        func delete(topic: String, sequenceID: String) async throws {
+            try stub.recordDelete(Delete(server: server, topic: topic, sequenceID: sequenceID))
         }
     }
 }

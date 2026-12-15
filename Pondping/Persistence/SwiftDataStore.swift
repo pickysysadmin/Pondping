@@ -35,6 +35,10 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         self.modelContext.autosaveEnabled = false
     }
 
+    /// Tombstones the bulk deletes owe (#42), written once the batch deletes
+    /// are done. See `deleteMessages(subscriptionID:…)`.
+    private var unwrittenTombstones: [DeletedMessages.Record] = []
+
     /// The ceiling on ids in one `contains` predicate. One very wide predicate
     /// is slower than several narrow ones, and some SQLite builds refuse it.
     private static let fetchBatchSize = 500
@@ -87,8 +91,9 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         )
         var result = RemovalResult()
         for subscription in subscriptions {
-            result.merge(try deleteMessages(subscriptionID: subscription.id))
+            result.merge(try deleteMessages(subscriptionID: subscription.id, leavesTombstones: false))
             try deletePendingClears(subscriptionID: subscription.id)
+            try deleteTombstones(subscriptionID: subscription.id)
             modelContext.delete(subscription)
         }
         try modelContext.delete(model: Server.self, where: #Predicate { $0.id == serverID })
@@ -127,8 +132,9 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
 
     @discardableResult
     func deleteSubscription(id: UUID) throws -> RemovalResult {
-        let result = try deleteMessages(subscriptionID: id)
+        let result = try deleteMessages(subscriptionID: id, leavesTombstones: false)
         try deletePendingClears(subscriptionID: id)
+        try deleteTombstones(subscriptionID: id)
         let subscriptionID = id
         try modelContext.delete(model: Subscription.self, where: #Predicate { $0.id == subscriptionID })
         try modelContext.save()
@@ -176,10 +182,21 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         guard !incoming.isEmpty else { return [] }
 
         var known = try fetchMessages(withNtfyIDs: incoming.map(\.id), subscriptionID: subscriptionID)
+        let tombstones = try fetchTombstones(
+            sequenceIDs: incoming.map(\.effectiveSequenceID),
+            subscriptionID: subscriptionID
+        )
         var inserted: [MessageID] = []
+        let markerBefore = subscription.newestMessageTime
 
         for message in incoming {
-            if let row = known[message.id] {
+            if known[message.id] == nil,
+               let tombstone = tombstones[message.effectiveSequenceID],
+               message.time <= tombstone.messageTime {
+                // The reader deleted it (#42): a catch-up from a marker a push
+                // never moved, or the extension fetching it late. It still
+                // moves the marker below, which is what lets the tombstone go.
+            } else if let row = known[message.id] {
                 row.apply(message)
             } else if let row = try updatableRow(for: message, subscriptionID: subscriptionID) {
                 // An update (#6): a new id carrying an earlier message's
@@ -215,6 +232,9 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
             }
         }
 
+        if let marker = subscription.newestMessageTime, marker != markerBefore {
+            try dropPassedTombstones(subscriptionID: subscriptionID, marker: marker)
+        }
         try modelContext.save()
         return inserted
     }
@@ -386,6 +406,70 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         return RemovalResult(messageCount: rows.count, attachmentLocalPaths: paths)
     }
 
+    // MARK: - Deleting by hand (#42)
+
+    func deleteMessages(_ ids: [MessageID], sendsToServer: Bool) throws -> DeletedMessages {
+        let now = Date.now
+        var deleted = DeletedMessages()
+        for (subscriptionID, group) in Dictionary(grouping: ids, by: \.subscriptionID) {
+            let rows = try fetchMessages(withNtfyIDs: group.map(\.ntfyID), subscriptionID: subscriptionID).values
+            guard !rows.isEmpty else { continue }
+            try writeTombstones(for: Array(rows), deletedAt: now, awaitsServerDelete: sendsToServer)
+            for row in rows {
+                deleted.records.append(row.record)
+                modelContext.delete(row)
+            }
+        }
+        guard !deleted.isEmpty else { return deleted }
+        try modelContext.save()
+        return deleted
+    }
+
+    func restore(_ deleted: DeletedMessages) throws {
+        guard !deleted.isEmpty else { return }
+        for (subscriptionID, records) in Dictionary(grouping: deleted.records, by: \.subscriptionID) {
+            // Unsubscribed in the meantime: nothing to put them back into.
+            guard try fetchSubscription(subscriptionID) != nil else { continue }
+            let sequences = records.map(\.sequenceID)
+            for tombstone in try fetchTombstones(sequenceIDs: sequences, subscriptionID: subscriptionID).values {
+                modelContext.delete(tombstone)
+            }
+            let occupied = Set(try fetchMessages(withSequenceIDs: sequences, subscriptionID: subscriptionID).map(\.sequenceID))
+            for record in records where !occupied.contains(record.sequenceID) {
+                modelContext.insert(Message(record))
+            }
+        }
+        try modelContext.save()
+    }
+
+    func pendingDeletes(deletedBefore cutoff: Date, limit: Int) throws -> [PendingDeleteSnapshot] {
+        var descriptor = FetchDescriptor<DeletedMessage>(
+            predicate: #Predicate { $0.awaitsServerDelete && $0.deletedAt < cutoff },
+            sortBy: [SortDescriptor(\.messageTime, order: .reverse)]
+        )
+        descriptor.fetchLimit = limit
+        return try modelContext.fetch(descriptor).map {
+            PendingDeleteSnapshot(subscriptionID: $0.subscriptionID, sequenceID: $0.sequenceID)
+        }
+    }
+
+    func finishPendingDeletes(_ deletes: [PendingDeleteSnapshot]) throws {
+        guard !deletes.isEmpty else { return }
+        for (subscriptionID, group) in Dictionary(grouping: deletes, by: \.subscriptionID) {
+            for tombstone in try fetchTombstones(sequenceIDs: group.map(\.sequenceID), subscriptionID: subscriptionID).values {
+                tombstone.awaitsServerDelete = false
+            }
+        }
+        try modelContext.save()
+    }
+
+    func removeAllPendingDeletes() throws {
+        let queued = try modelContext.fetch(FetchDescriptor<DeletedMessage>(predicate: #Predicate { $0.awaitsServerDelete }))
+        guard !queued.isEmpty else { return }
+        for tombstone in queued { tombstone.awaitsServerDelete = false }
+        try modelContext.save()
+    }
+
     func markRead(sequenceIDs: [String], clearedAt: Date, subscriptionID: UUID) throws {
         let now = Date.now
         let rows = try fetchMessages(withSequenceIDs: sequenceIDs, subscriptionID: subscriptionID)
@@ -473,6 +557,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
             }
             result.merge(try deleteMessages(subscriptionID: subscription.id, olderThan: cutoff, readOnly: readOnly))
         }
+        try writeUnwrittenTombstones()
 
         // Files that age out before their message (#11). Run after the
         // deletes, so a message that just went isn't fetched again here.
@@ -499,6 +584,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         for subscription in try fetchSubscriptions() {
             result.merge(try deleteMessages(subscriptionID: subscription.id, olderThan: nil, readOnly: true))
         }
+        try writeUnwrittenTombstones()
         try modelContext.save()
         return result
     }
@@ -524,7 +610,18 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     /// The caller saves. `delete(model:where:)` only sees saved rows, which is
     /// fine here: every public method saves before it returns, so there are no
     /// pending changes when this runs.
-    private func deleteMessages(subscriptionID: UUID, olderThan cutoff: Date? = nil, readOnly: Bool = false) throws -> RemovalResult {
+    ///
+    /// With `leavesTombstones` (retention and Delete All Read), a deleted
+    /// message the sync marker hasn't passed gets a tombstone, for the same
+    /// reason a reader's delete does (#42): a push put it there, and the next
+    /// catch-up would fetch it again. Usually none: the marker is normally
+    /// past anything old enough to prune or already read.
+    private func deleteMessages(
+        subscriptionID: UUID,
+        olderThan cutoff: Date? = nil,
+        readOnly: Bool = false,
+        leavesTombstones: Bool = true
+    ) throws -> RemovalResult {
         let anyAge = cutoff == nil
         let cutoff = cutoff ?? .distantPast
         let predicate = #Predicate<Message> { message in
@@ -536,6 +633,22 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         let count = try modelContext.fetchCount(FetchDescriptor(predicate: predicate))
         guard count > 0 else { return RemovalResult() }
 
+        // Read as values now, and written by the caller after its last batch
+        // delete (`writeUnwrittenTombstones`): a batch delete only sees saved
+        // rows, so nothing may be pending when one runs.
+        var unpassed: [DeletedMessages.Record] = []
+        if leavesTombstones {
+            let marker = try fetchSubscription(subscriptionID)?.newestMessageTime
+            let anyTime = marker == nil
+            let since = marker ?? .distantPast
+            unpassed = try modelContext.fetch(FetchDescriptor<Message>(predicate: #Predicate { message in
+                message.subscriptionID == subscriptionID
+                    && (anyAge || message.time < cutoff)
+                    && (!readOnly || message.isRead)
+                    && (anyTime || message.time >= since)
+            })).map(\.record)
+        }
+
         var withFiles = FetchDescriptor<Message>(predicate: #Predicate { message in
             message.subscriptionID == subscriptionID
                 && (anyAge || message.time < cutoff)
@@ -546,6 +659,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         let paths = try modelContext.fetch(withFiles).compactMap(\.attachmentLocalPath)
 
         try modelContext.delete(model: Message.self, where: predicate)
+        unwrittenTombstones += unpassed
         return RemovalResult(messageCount: count, attachmentLocalPaths: paths)
     }
 
@@ -569,6 +683,85 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
                 modelContext.delete(row)
             }
         }
+    }
+
+    /// Tombstones for deleted rows (#42), one per sequence. A sequence
+    /// deleted again (an update came through after an earlier delete) keeps
+    /// its row, moved up to the newer time. A server delete already queued
+    /// stays queued. The caller saves.
+    private func writeTombstones(for rows: [Message], deletedAt: Date, awaitsServerDelete: Bool) throws {
+        try writeTombstones(for: rows.map(\.record), deletedAt: deletedAt, awaitsServerDelete: awaitsServerDelete)
+    }
+
+    private func writeTombstones(for rows: [DeletedMessages.Record], deletedAt: Date, awaitsServerDelete: Bool) throws {
+        for (subscriptionID, group) in Dictionary(grouping: rows, by: \.subscriptionID) {
+            var existing = try fetchTombstones(sequenceIDs: group.map(\.sequenceID), subscriptionID: subscriptionID)
+            for row in group {
+                if let tombstone = existing[row.sequenceID] {
+                    if row.time >= tombstone.messageTime {
+                        tombstone.messageTime = row.time
+                        tombstone.ntfyID = row.ntfyID
+                    }
+                    tombstone.deletedAt = deletedAt
+                    tombstone.awaitsServerDelete = tombstone.awaitsServerDelete || awaitsServerDelete
+                } else {
+                    let tombstone = DeletedMessage(
+                        subscriptionID: subscriptionID,
+                        sequenceID: row.sequenceID,
+                        ntfyID: row.ntfyID,
+                        messageTime: row.time,
+                        deletedAt: deletedAt,
+                        awaitsServerDelete: awaitsServerDelete
+                    )
+                    modelContext.insert(tombstone)
+                    existing[row.sequenceID] = tombstone
+                }
+            }
+        }
+    }
+
+    private func writeUnwrittenTombstones() throws {
+        guard !unwrittenTombstones.isEmpty else { return }
+        defer { unwrittenTombstones = [] }
+        try writeTombstones(for: unwrittenTombstones, deletedAt: .now, awaitsServerDelete: false)
+    }
+
+    /// Tombstones the sync marker has passed: a `since=` poll can't return
+    /// those messages any more. Strictly before the marker, because ntfy's
+    /// times are whole seconds, and a message in the marker's second can
+    /// still come after it. Not those with a server delete to send. The
+    /// caller saves.
+    ///
+    /// Fetched and deleted one by one, not with `delete(model:where:)`: this
+    /// runs inside `upsert`, before its save, and a batch delete only sees
+    /// saved rows (see `deleteMessages(subscriptionID:…)`). Running one there
+    /// with the upsert's rows pending broke the last-read marker's next write
+    /// in `LastReadTests`. There are rarely more than a handful.
+    private func dropPassedTombstones(subscriptionID: UUID, marker: Date) throws {
+        let passed = try modelContext.fetch(FetchDescriptor<DeletedMessage>(predicate: #Predicate {
+            $0.subscriptionID == subscriptionID && !$0.awaitsServerDelete && $0.messageTime < marker
+        }))
+        for tombstone in passed { modelContext.delete(tombstone) }
+    }
+
+    /// A gone subscription's tombstones. The caller saves.
+    private func deleteTombstones(subscriptionID: UUID) throws {
+        try modelContext.delete(model: DeletedMessage.self, where: #Predicate { $0.subscriptionID == subscriptionID })
+    }
+
+    /// A subscription's tombstones for these sequences, keyed by sequence.
+    private func fetchTombstones(sequenceIDs: [String], subscriptionID: UUID) throws -> [String: DeletedMessage] {
+        var found: [String: DeletedMessage] = [:]
+        let unique = Array(Set(sequenceIDs))
+        for start in stride(from: 0, to: unique.count, by: Self.fetchBatchSize) {
+            let batch = Array(unique[start..<min(start + Self.fetchBatchSize, unique.count)])
+            for tombstone in try modelContext.fetch(FetchDescriptor<DeletedMessage>(predicate: #Predicate {
+                $0.subscriptionID == subscriptionID && batch.contains($0.sequenceID)
+            })) {
+                found[tombstone.sequenceID] = tombstone
+            }
+        }
+        return found
     }
 
     /// A gone subscription's queued clears. The caller saves.

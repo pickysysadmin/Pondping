@@ -261,7 +261,7 @@ nonisolated final class Message {
 /// can't always go at once: the device is offline, or a mark-all is more
 /// requests than the server's rate limit lets through in one go. So the read
 /// is written here in the same save as the read state itself, and
-/// `ReadSyncSender` works through the rows. A row in the store survives a
+/// `OutboxSender.readSync` works through the rows. A row in the store survives a
 /// quit, which an in-memory queue wouldn't.
 ///
 /// Keyed by sequence rather than message id, because that's what a clear
@@ -282,6 +282,63 @@ nonisolated final class PendingClear {
         self.subscriptionID = subscriptionID
         self.sequenceID = sequenceID
         self.messageTime = messageTime
+    }
+}
+
+// MARK: - DeletedMessage
+
+/// A message the reader deleted (#42): a tombstone that keeps it from coming
+/// back, and the outbox for telling the server, when the reader opted in.
+///
+/// **Why a tombstone, when `since=` resumes from `Subscription.newestMessageID`
+/// and no delete moves that.** The extension's push fetch deliberately never
+/// advances the marker (#4, #12), so a message that arrived by push sits
+/// *after* it until the next catch-up. Deleted before then, the catch-up would
+/// fetch it again. Retention and Delete All Read can remove such a message
+/// too, so their deletes leave one as well.
+///
+/// **What it holds back:** a message in the sequence at or before
+/// `messageTime`, by the server's clock. An update published later is new
+/// content and comes through, as `SyncEngine.apply` already lets a message
+/// republished after a server's `message_delete` stay (#6).
+///
+/// **When it goes:** once the marker has passed `messageTime`, a `since=`
+/// poll can't return the message, so `upsert` drops the tombstone, unless it
+/// still has a server delete to send.
+@Model
+nonisolated final class DeletedMessage {
+    #Unique<DeletedMessage>([\.subscriptionID, \.sequenceID])
+    #Index<DeletedMessage>([\.subscriptionID], [\.awaitsServerDelete])
+
+    /// `Subscription.id`.
+    var subscriptionID: UUID
+    var sequenceID: String
+    /// The deleted row's id, which a relay-only notification names (#26).
+    var ntfyID: String
+    /// The deleted row's server time: the newest of the sequence held back.
+    var messageTime: Date
+    /// When the reader deleted it, by this device's clock. The server delete
+    /// waits out the undo window from here, so a quit during the window
+    /// still sends it at the next launch, and an undo in time sends nothing.
+    var deletedAt: Date
+    /// A server delete is still to be sent (#42), because Sync Deletes with
+    /// Server was on when the reader deleted it.
+    var awaitsServerDelete: Bool
+
+    init(
+        subscriptionID: UUID,
+        sequenceID: String,
+        ntfyID: String,
+        messageTime: Date,
+        deletedAt: Date,
+        awaitsServerDelete: Bool
+    ) {
+        self.subscriptionID = subscriptionID
+        self.sequenceID = sequenceID
+        self.ntfyID = ntfyID
+        self.messageTime = messageTime
+        self.deletedAt = deletedAt
+        self.awaitsServerDelete = awaitsServerDelete
     }
 }
 
@@ -314,13 +371,30 @@ nonisolated enum PondpingSchemaV2: VersionedSchema {
     }
 }
 
+/// Adds `DeletedMessage`, the tombstones and server-delete outbox (#42).
+/// Again only a new entity, so the stage is lightweight. An entity, not
+/// columns on `PendingClear`: every version lists the same live classes, so
+/// a column added to one would change V2's own version hash under it.
+nonisolated enum PondpingSchemaV3: VersionedSchema {
+    static var versionIdentifier: Schema.Version { Schema.Version(3, 0, 0) }
+
+    static var models: [any PersistentModel.Type] {
+        [Server.self, Subscription.self, Message.self, PendingClear.self, DeletedMessage.self]
+    }
+}
+
 /// Adding a version means adding it to `schemas` *and* the stage that gets
 /// rows there. See `PondpingSchemaV1`.
 nonisolated enum PondpingMigrationPlan: SchemaMigrationPlan {
-    static var schemas: [any VersionedSchema.Type] { [PondpingSchemaV1.self, PondpingSchemaV2.self] }
+    static var schemas: [any VersionedSchema.Type] {
+        [PondpingSchemaV1.self, PondpingSchemaV2.self, PondpingSchemaV3.self]
+    }
 
     static var stages: [MigrationStage] {
-        [.lightweight(fromVersion: PondpingSchemaV1.self, toVersion: PondpingSchemaV2.self)]
+        [
+            .lightweight(fromVersion: PondpingSchemaV1.self, toVersion: PondpingSchemaV2.self),
+            .lightweight(fromVersion: PondpingSchemaV2.self, toVersion: PondpingSchemaV3.self),
+        ]
     }
 }
 
@@ -330,7 +404,7 @@ nonisolated enum PondpingSchema {
 
     static let appGroupIdentifier = "group.ca.pickysysadmin.Pondping"
 
-    static var models: [any PersistentModel.Type] { PondpingSchemaV2.models }
+    static var models: [any PersistentModel.Type] { PondpingSchemaV3.models }
 
     /// Where a container keeps its rows.
     nonisolated enum Location: Sendable, Equatable {
