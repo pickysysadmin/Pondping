@@ -1,0 +1,220 @@
+# Threat model: Pondping
+<!-- threat-model-format: 1 -->
+
+<!-- Drafted by an agent from the repository on 2026-12-14. Not yet reviewed by the owner:
+     every "(assumed)" statement, and the Wanted and Validation entries, need confirming. -->
+
+## System
+An ntfy client for iPhone, iPad and native macOS (minimum OS 27), distributed through the public App Store. One
+multiplatform SwiftUI/SwiftData app plus a Notification Service Extension (NSE) that share an App Group container
+(the store and attachment files) and a Keychain access group (server credentials). It talks to the reader's own
+ntfy servers (JSON stream while open, polls on refresh, poll-by-ID from the NSE) and registers topic hashes with
+the content-blind Pondping relay (separate repo, its own THREAT-MODEL.md). No analytics, no third-party SDKs, no
+SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the hardened runtime on both targets.
+`PondpingTests/`, `PondpingUITests/`, `scripts/` and `docs/` do not ship.
+
+## Principals
+- P1 Publisher: anyone who can publish to a topic the reader follows (on an open server, anyone who knows the
+  topic name (assumed)). Controls: every field of a message (title, body, `content_type` markdown, tags,
+  priority, `click`, `actions` with URL, method, headers and body, `attachment` URL, name, type, size and
+  expiry, the `apple` options `critical` and `volume`). Trusted for: nothing.
+- P2 Link sender: whoever gets the reader to open an `ntfy://` link (QR code, Safari, Messages) or paste text
+  into Add Server or Subscribe. Controls: the link's host, port, topic, `secure` and `display`. Trusted for:
+  nothing.
+- P3 Relay or APNs sender: the Pondping relay, Apple, or anyone holding the relay's APNs key. Controls: the APNs
+  payload's `hash` and `poll_id`, and push timing. Trusted for: nothing about content (the relay never sees it).
+- P4 Network attacker: on the path to an `http://` server on the local network, which ATS allows
+  (`NSAllowsLocalNetworking`); https servers are protected by TLS (assumed: no certificate pinning, the system
+  trust store decides). Controls: plaintext traffic to http servers. Trusted for: nothing.
+- P5 ntfy server: a server the reader added (self-hosted or ntfy.sh), possibly compromised. Controls: every
+  response (NDJSON polls and stream, `/v1/config` including its reported base URL, status codes, redirects,
+  attachment bytes and headers, `message_delete` and `message_clear` events). Trusted for: the content of its own
+  topics and the credentials the reader gave it; not for anything belonging to another server.
+- P6 Other apps on the device: can register `ntfy://` too, and can open `ntfy://` links. Trusted for: nothing.
+- P7 The reader (device owner): adds servers, credentials, topics, the relay URL, opt-ins and settings. Trusted
+  for: everything on the device.
+- P8 Maintainer (Eric): signs and ships the build; no CI pipeline is in this repository. Trusted for: everything.
+
+## Assets
+- A1 Server credentials (username/password or token) in the Keychain: read and publish rights on the reader's
+  servers.
+- A2 Message history, read state and attachment files in the App Group container: private content.
+- A3 The privacy promise (CLAUDE.md principle 1): nothing leaves the device except requests to the reader's own
+  servers and the relay registration `{token, platform, env, hashes}`; the relay never sees content.
+- A4 The critical-alert promises made to Apple (docs/notes/13-critical-alerts.md): losing them risks the
+  entitlement, and a wrong critical alert wakes the reader.
+- A5 Notification integrity: a notification shows only what the reader's own server sent for that topic, at the
+  loudness the reader chose.
+- A6 Which topics the device follows (the topic-to-device link the relay holds as hashes).
+- A7 Availability of the NSE within its memory and time limits (docs/notes/17-extension-memory.md), and of the
+  device's storage.
+
+## Wanted
+- W1 Something new leaves the device: a value reaching a party other than the reader's own server for that data,
+  or the relay receiving more than `{token, platform, env, hashes}`. Where: S1, S2, S3, S4, S7. Why: principle 1
+  (CLAUDE.md: "If a change would send anything new off the device, stop and ask").
+- W2 A notification becomes critical, or louder than its priority and mute state allow, against a rule in
+  docs/notes/13-critical-alerts.md. Where: S2. Why: principle 3.
+- W3 A server's credentials are sent to another host (an attachment URL, a redirect, a reported base URL, an
+  `http` action, a link) or become readable outside the shared Keychain group. Where: S3, S4, S6, S1. Why: A1
+  (assumed).
+- W4 Content from a publisher or server makes the app contact a third-party host without a reader tap (remote
+  markdown images, automatic external attachment downloads, `http` actions, links). Where: S3, S4, S5. Why:
+  stated in docs/notes/06-messages.md, 09-attachments.md, 15-links.md.
+- W5 A push payload or server response makes the NSE fetch from a host other than the stored server, or files a
+  message under another subscription or server. Where: S2, S1. Why: A5 (assumed).
+- W6 Hostile server or publisher input escapes its bounds: path traversal in attachment paths, unbounded memory
+  in stream, poll or NSE parsing, a crash that stops a topic syncing. Where: S1, S2, S3. Why: A2, A7 (assumed).
+- W7 Opening a link or pasting text subscribes, adds a server or contacts a server without the reader's
+  confirmation. Where: S5. Why: stated in docs/notes/15-links.md.
+
+## Not wanted
+- N1 Recovering a guessable topic name from its hash `sha256(baseURL/topic)`. Reason: inherent; the app
+  encourages random topic names. Source: docs/notes/00-architecture.md "Brute-force caveat".
+- N2 Another app that registers `ntfy://` receiving links meant for Pondping. Reason: iOS picks one handler and
+  which one is undefined. Source: docs/notes/15-links.md.
+- N3 The ntfy server reading message content (no end-to-end encryption). Reason: JWE (#19) won't be implemented
+  until ntfy settles a format. Source: docs/notes/00-architecture.md "Deferred".
+
+## Validation
+- V1 A finding names the principal, the exact input (message JSON field, HTTP response, APNs `userInfo`, URL or
+  pasted text), and the code path from the entry point to the sink (assumed).
+- V2 A privacy finding names the value and the host or log it reaches, against CLAUDE.md principle 1 and the
+  "what each party learns" table in docs/notes/00-architecture.md (assumed).
+- V3 A loudness finding names the rule in docs/notes/13-critical-alerts.md that it breaks and the message
+  fields that trigger it. Note that critical alerts are compiled out unless the `CRITICAL_ALERTS` flag is set.
+- V4 Check with `scripts/run-tests.sh unit` (Swift Testing; network stubbed through
+  `PondpingTests/Support/StubURLProtocol.swift`, sample NDJSON in `PondpingTests/Fixtures/ntfy-poll.ndjson`;
+  existing tests such as `AttachmentFilesTests`, `PushHandlerTests`, `CriticalAlertsTests`, `NtfyLinkTests`).
+  Never run two test runs at once (CLAUDE.md).
+
+## Surfaces
+### S1 ntfy client, sync and store
+- paths: `Pondping/Networking/NtfyClient.swift`, `Pondping/Networking/NtfyAPI.swift`, `Pondping/Networking/NtfyMessage.swift`, `Pondping/Networking/NtfyServer.swift`, `Pondping/Networking/NtfySubscription.swift`, `Pondping/Networking/NtfyError.swift`, `Pondping/Sync/*.swift`, `Pondping/Persistence/*.swift`
+- reached by: P5, P1, P4
+- input: NDJSON poll and stream bodies, `/v1/config`, status codes; publisher fields inside each message
+- invariants:
+  - I1 A server address is `http` or `https` with a host and no user info, query, fragment or path, and is
+    normalised before it is stored or hashed. Enforced: `Pondping/Networking/NtfyServer.swift` `NtfyServerURL.init`.
+  - I2 Topics and sequence IDs match `[A-Za-z0-9_-]{1,64}` before they go into a URL path. Enforced:
+    `Pondping/Networking/NtfyServer.swift` `NtfyTopic.isValid`, `NtfyServerURL.url(topics:suffix:)`;
+    `Pondping/Networking/NtfyClient.swift` `clear`, `delete`.
+  - I3 A stream line over 1 MiB ends the connection with an error. Enforced: `Pondping/Networking/NtfyClient.swift`
+    `stream`, `maxLineBytes`.
+  - I4 A line that does not decode is skipped rather than failing the response, and control events are dropped
+    from polls. Enforced: `Pondping/Networking/NtfyClient.swift` `decodeLines`, `poll`.
+  - I5 A streamed message is filed only under the subscription on that server whose topic it names, and a
+    server's `message_delete` or `message_clear` touches only that subscription's rows. Enforced:
+    `Pondping/Sync/SyncEngine.swift` `runStream` (`byTopic`), `apply(_:to:)`.
+  - I6 The `Authorization` header carries only the credentials of the client's own server. Enforced:
+    `Pondping/Networking/NtfyClient.swift` `makeRequest`.
+- sinks: SwiftData upserts, deletes and read marks; `PUT` clear, `DELETE` and `POST` publish to the server.
+
+### S2 Push payload, Notification Service Extension and loudness
+- paths: `PondpingNotificationService/**`, `Pondping/Push/PushPayload.swift`, `Pondping/Push/PushHandler.swift`, `Pondping/Push/PushNotificationContent.swift`, `Pondping/Push/CriticalAlerts.swift`, `Pondping/Push/RelayTargets.swift`, `Pondping/Push/NotificationActions.swift`, `Pondping/Push/PushCheckNotice.swift`, `Pondping/Push/ExtensionPreferences.swift`, `Pondping/Push/ExtensionMemory.swift`, `Pondping/Push/NotificationRouter.swift`, `Pondping/Push/DeliveredNotifications.swift`, `Pondping/Push/StoreChangeSignal.swift`
+- reached by: P3, P5, P1
+- input: APNs `userInfo`; the message the server returns for the poll ID; its priority and `apple` options
+- invariants:
+  - I7 A payload is used only if `hash` is 64 lowercase hex and `poll_id` is 12 characters of `[A-Za-z0-9]`;
+    otherwise the notification is left as sent. Enforced: `Pondping/Push/PushPayload.swift`
+    `PushPayload.init?(userInfo:)`; `PondpingNotificationService/NotificationService.swift` `didReceive`.
+  - I8 The NSE fetches only from the stored server of the subscription whose topic hash matches, with the stored
+    topic; nothing in the payload names a host. Enforced: `Pondping/Push/PushHandler.swift` `handle(_:)`,
+    `Pondping/Push/RelayTargets.swift` `target(for:)`.
+  - I9 Only a fetched `message` event with the requested ID is stored and shown. Enforced:
+    `Pondping/Networking/NtfyClient.swift` `message(id:topic:)`, `Pondping/Push/PushHandler.swift` `handle(_:)`.
+  - I10 A notification is critical only with the build flag, the reader's per-topic opt-in, the topic unmuted,
+    the system setting enabled, and the publisher asking (`apple.critical`, else priority 5); volume is clamped to
+    (0, 1]. Enforced: `Pondping/Push/CriticalAlerts.swift` `volume(priority:apple:subscriptionID:isMuted:gate:)`,
+    `publisherAsks`; `PondpingNotificationService/NotificationService.swift` `criticalAlertGate`.
+  - I11 A muted topic, or priority 1-2, is passive and silent; only priority 4-5 is time-sensitive. Enforced:
+    `Pondping/Push/PushNotificationContent.swift` `level(priority:isMuted:)`.
+  - I12 Notifications offer at most three `view` actions plus Mark as Read, never an `http` action. Enforced:
+    `Pondping/Push/NotificationActions.swift` `viewActions`, `maxViewActions`.
+  - I13 The NSE uses an ephemeral session with 15 s request and 20 s resource timeouts. Enforced:
+    `PondpingNotificationService/NotificationService.swift` `makeSession`.
+- sinks: store upsert, badge, notification title, body, sound and interruption level, notification categories.
+
+### S3 Attachments
+- paths: `Pondping/Attachments/*.swift`, `Pondping/Push/PushAttachmentLoader.swift`, `Pondping/Features/Messages/AttachmentView.swift`
+- reached by: P1, P5, P4
+- input: attachment URL, name, MIME type, size, expiry; response status, redirects, length and bytes
+- invariants:
+  - I14 Automatic downloads skip an attachment whose scheme, host and port differ from the subscription's server;
+    an external one downloads only on the reader's tap. Enforced: `Pondping/Attachments/AttachmentPolicy.swift`
+    `AttachmentPolicy.decide`, `AttachmentOrigin.of`.
+  - I15 Credentials are attached only when the attachment is on the server's origin, and with credentials a
+    redirect to another origin is refused. Enforced: `Pondping/Attachments/AttachmentDownloader.swift` `attempt`;
+    `Pondping/Push/PushAttachmentLoader.swift` `load`; `Pondping/Attachments/AttachmentFetcher.swift`
+    `RedirectPolicy`.
+  - I16 Only `http`/`https` attachment URLs are fetched, and the size cap is checked against `Content-Length` and
+    again while streaming to disk in 256 KB chunks; the NSE's cap is never above its own `sizeLimit`. Enforced:
+    `Pondping/Attachments/AttachmentFetcher.swift` `fetch`; `Pondping/Push/PushAttachmentLoader.swift` `decide`.
+  - I17 A file's path is built from the sanitised message ID and file name, and a stored relative path with an
+    empty, `.` or `..` segment resolves to nothing. Files get `completeUntilFirstUserAuthentication` protection and
+    are excluded from backup. Enforced: `Pondping/Attachments/AttachmentFiles.swift` `relativePath`,
+    `safeFileName`, `sanitized`, `url(for:)`, `install`.
+- sinks: network fetches, file writes in the App Group container, image decoding for previews.
+
+### S4 Message rendering, links and actions
+- paths: `Pondping/Features/Messages/*.swift`, `Pondping/App/ExternalURL.swift`, `Pondping/App/AppEnvironment.swift`
+- reached by: P1
+- input: markdown and plain bodies, `click` URL, `actions`
+- invariants:
+  - I18 Markdown images are never fetched: an image run becomes a link to its URL. Enforced:
+    `Pondping/Features/Messages/MarkdownDocument.swift` `neutraliseImage`.
+  - I19 An `http` action is sent only after the reader confirms it, only to an `http`/`https` URL, on an
+    ephemeral session without the reader's credentials. Enforced: `Pondping/Features/Messages/MessageDetailView.swift`
+    `perform` (`pendingHTTPAction`), `send`, `actionSession`; `Pondping/Features/Messages/MessageText.swift`
+    `NtfyAction.httpRequest`, `URL.isWebURL`.
+  - I20 `view` and `click` URLs (any scheme) open through the system only on a reader's tap, and a notification's
+    view action is looked up in the stored message by index. Enforced: `Pondping/Features/Messages/MessageDetailView.swift`
+    `perform`, `linkButton`; `Pondping/App/AppEnvironment.swift` `handle(_:)`; `Pondping/App/ExternalURL.swift` `open`.
+- sinks: `openURL` / `NSWorkspace.open`, `URLSession` requests to publisher-chosen hosts, clipboard.
+
+### S5 Links, onboarding and subscribing
+- paths: `Pondping/Networking/NtfyLink.swift`, `Pondping/Features/Subscriptions/*.swift`, `Pondping/Features/Onboarding/*.swift`, `Pondping/App/RootView.swift`, `Pondping-Info.plist`
+- reached by: P2, P6, P7
+- input: `ntfy://`, `https://` or `http://` URL or pasted text
+- invariants:
+  - I21 A link parses locally to one server and exactly one valid, non-reserved topic; only `ntfy`, `https` and
+    `http`, with no user info or fragment. Enforced: `Pondping/Networking/NtfyLink.swift` `NtfyLink.init(parsing:)`.
+  - I22 Opening a link only records `linkRequest`; nothing is added or contacted until the reader taps. Enforced:
+    `Pondping/App/AppEnvironment.swift` `openLink`; `Pondping/App/RootView.swift` (`onOpenURL`).
+- sinks: server and subscription creation, the requests Test, Add and Subscribe make.
+
+### S6 Credentials, shared container and platform boundary
+- paths: `Pondping/Networking/NtfyCredentialStore.swift`, `Pondping.entitlements`, `PondpingNotificationService.entitlements`, `PondpingNotificationService-Info.plist`, `PondpingNotificationService-Info-macOS.plist`, `Pondping.xcodeproj/project.xcproj`, `Pondping/App/UITestFixture.swift`, `Pondping/App/LoginItem.swift`
+- reached by: P6, P7
+- input: credentials typed by the reader; launch arguments (UI-test hooks)
+- invariants:
+  - I23 Credentials live only in the data-protection Keychain, in the shared access group, keyed by the normalised
+    server address, added as `AfterFirstUnlockThisDeviceOnly`. Enforced: `Pondping/Networking/NtfyCredentialStore.swift`
+    `KeychainCredentialStore.baseQuery`, `save`.
+  - I24 Credentials are loaded only for the server being contacted, and not at all when its auth kind is none.
+    Enforced: `Pondping/Push/PushHandler.swift` `handle(_:)`; `Pondping/Attachments/AttachmentDownloader.swift` `attempt`.
+  - I25 Both targets build sandboxed with the hardened runtime; ATS is relaxed only for local networking.
+    Enforced: `Pondping.xcodeproj/project.xcproj` (`ENABLE_APP_SANDBOX`, `ENABLE_HARDENED_RUNTIME`);
+    `Pondping-Info.plist` (`NSAllowsLocalNetworking`).
+- sinks: Keychain reads and writes.
+
+### S7 Relay registration and push health check
+- paths: `Pondping/Push/RelayClient.swift`, `Pondping/Push/PushRegistrar.swift`, `Pondping/Push/PushHealthCheck.swift`, `Pondping/Push/RelayTargets.swift`
+- reached by: P3, P7
+- input: relay responses (status, `Retry-After`); the relay URL the reader sets
+- invariants:
+  - I26 A registration carries only `{token, platform, env, hashes}`; hashes are `sha256(baseURL/topic)` of
+    unmuted topics on servers that use the relay and are not ntfy.sh, at most 200. Enforced:
+    `Pondping/Push/RelayClient.swift` `RelayRegistration`; `Pondping/Push/RelayTargets.swift` `init`, `hashes`;
+    `Pondping/Networking/NtfyServer.swift` `NtfyTopicHash.hash`.
+  - I27 Relay requests use an ephemeral session with no cookies and no cache, to an `http`/`https` URL with no
+    user info, query or fragment. Enforced: `Pondping/Push/RelayClient.swift` `session`, `normalizedURL`.
+- sinks: `PUT` and `DELETE /v1/registrations` on the relay.
+
+## Global invariants
+- G1 Log lines mark as `.public` only enumerated outcomes, event kinds and memory figures; message content,
+  topics, hashes, URLs and credentials are never public. Enforced:
+  `PondpingNotificationService/NotificationService.swift` `rewrite`; `Pondping/Push/NotificationRouter.swift`;
+  `Pondping/Push/ExtensionMemory.swift`.
+- G2 The project has no package dependencies. Enforced: `Pondping.xcodeproj/project.xcproj` (no package
+  references).
