@@ -144,7 +144,21 @@ struct RootView: View {
         // would go on showing a topic that isn't there (#6).
         .onChange(of: environment.sidebar.sections) {
             if let selection, !environment.sidebar.contains(selection) {
-                self.selection = nil
+                self.selection = Self.fallback(from: selection)
+            }
+        }
+        // Turning an inbox on or off changes the rows and their counts, and
+        // turning off the one being read returns the reader to Unread (#41).
+        .onChange(of: environment.settings.priorityInboxes) {
+            if let selection, !environment.sidebar.contains(selection) {
+                self.selection = Self.fallback(from: selection)
+            }
+            Task { await environment.sidebar.load() }
+        }
+        .onChange(of: environment.settings.priorityInboxesIncludeMuted) {
+            Task {
+                await environment.sidebar.load()
+                await environment.messageList.load()
             }
         }
         // Live streams only while the app is in front (#6). In the
@@ -319,6 +333,17 @@ struct RootView: View {
         }
     }
 
+    /// Where to go when `scope` stops naming a row. A priority inbox turned
+    /// off falls back to Unread, which holds every message it did (#41). A
+    /// topic that's gone falls back to the launch state (#6): on a phone,
+    /// Pane 1 rather than a list pushed for a topic the reader didn't pick.
+    static func fallback(from scope: MessageScope) -> MessageScope? {
+        switch scope {
+        case .priority: .all
+        case .all, .subscription: nil
+        }
+    }
+
     /// Puts back the scope and the open message the app was last showing.
     /// Pane 2's filter is restored by `MessageListModel` itself.
     ///
@@ -330,11 +355,17 @@ struct RootView: View {
         // No scope means the launch state, where a phone shows Pane 1 with
         // nothing pushed. A message left waiting there would be pushed onto
         // whichever topic the reader picks next, so it isn't restored.
-        guard let scope = session.scope else { return }
-        guard environment.sidebar.contains(scope) else {
-            environment.readingSession.setScope(nil)
-            environment.readingSession.setOpenMessageID(nil)
-            return
+        guard var scope = session.scope else { return }
+        if !environment.sidebar.contains(scope) {
+            // A priority inbox turned off since is still a place to read
+            // from: Unread, which held all its messages (#41).
+            guard let fallback = Self.fallback(from: scope) else {
+                environment.readingSession.setScope(nil)
+                environment.readingSession.setOpenMessageID(nil)
+                return
+            }
+            scope = fallback
+            environment.readingSession.setScope(scope)
         }
         restoringScope = scope
         selection = scope

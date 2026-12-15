@@ -61,6 +61,23 @@ struct PerformanceTests {
         try await results.measure("message counts (Settings)") {
             _ = try await store.messageCounts()
         }
+        // Priority inboxes (#41): what the sidebar adds with all five on,
+        // and an Urgent page, with a muted topic left out and with it in.
+        try await results.measure("priority inbox counts (5)") {
+            for priority in 1...5 {
+                _ = try await store.unreadCount(priority: priority, includingMuted: false)
+            }
+        }
+        try await results.measure("urgent inbox page (\(page))") {
+            _ = try await store.messages(matching: MessageQuery(scope: .priority(5), unreadOnly: true, limit: page))
+        }
+        try await store.setMuted(true, subscriptionID: corpus.otherTopic)
+        try await results.measure("urgent inbox page, muted left out (\(page))") {
+            _ = try await store.messages(matching: MessageQuery(
+                scope: .priority(5), unreadOnly: true, includesMutedTopics: false, limit: page
+            ))
+        }
+        try await store.setMuted(false, subscriptionID: corpus.otherTopic)
 
         // The rows a load builds: a markdown parse for every fifth message
         // (06-messages.md asked for this one to be measured).
@@ -183,6 +200,10 @@ nonisolated enum Budget {
         "stream 10 new messages": .milliseconds(3.1),
         "open a message": .milliseconds(1.8),
         "mark 7,500 read": .milliseconds(2_400),
+        // Added on 2026-12-14 with priority inboxes (#41).
+        "priority inbox counts (5)": .milliseconds(4.1),
+        "urgent inbox page (500)": .milliseconds(11.4),
+        "urgent inbox page, muted left out (500)": .milliseconds(11.5),
     ]
     static let mac: [String: Duration] = [
         "seed 10,000 messages": .milliseconds(1_750),
@@ -199,6 +220,10 @@ nonisolated enum Budget {
         "stream 10 new messages": .milliseconds(2.7),
         "open a message": .milliseconds(1.3),
         "mark 7,500 read": .milliseconds(2_500),
+        // Added on 2026-12-14 with priority inboxes (#41).
+        "priority inbox counts (5)": .milliseconds(2.1),
+        "urgent inbox page (500)": .milliseconds(15.4),
+        "urgent inbox page, muted left out (500)": .milliseconds(15.4),
     ]
 }
 
@@ -259,17 +284,21 @@ nonisolated enum Corpus {
 
     struct Seeded {
         let largeTopic: UUID
+        /// One of the small topics, for a test to mute.
+        let otherTopic: UUID
     }
 
     static func seed(into store: SwiftDataStore) async throws -> Seeded {
         let server = try await store.addServer(try NtfyServerURL("https://ntfy.example.com"), authKind: .none, usesRelay: true)
         let large = try await store.addSubscription(topic: "large", serverID: server.id)
         try await fill(large.id, topic: "large", count: largeTopicCount, store: store)
+        var others: [UUID] = []
         for index in 0..<otherTopicCount {
             let other = try await store.addSubscription(topic: "other-\(index)", serverID: server.id)
             try await fill(other.id, topic: "other-\(index)", count: otherTopicMessages, store: store)
+            others.append(other.id)
         }
-        return Seeded(largeTopic: large.id)
+        return Seeded(largeTopic: large.id, otherTopic: others[0])
     }
 
     /// Oldest first in 500-message batches, as a catch-up poll arrives, then

@@ -252,9 +252,18 @@ final class MessageListModel {
         MessageQuery(
             scope: scope,
             unreadOnly: readFilter == .unread,
+            includesMutedTopics: includesMutedTopics,
             searchText: searchText,
             limit: Self.fetchLimit * pageCount
         )
+    }
+
+    /// Only a priority inbox leaves muted topics out, and only while the
+    /// reader hasn't asked for them (#41). Unread and a muted topic's own
+    /// list show them, as before.
+    var includesMutedTopics: Bool {
+        guard case .priority = scope else { return true }
+        return settings?.priorityInboxesIncludeMuted ?? false
     }
 
     // MARK: - Selection
@@ -533,8 +542,16 @@ final class MessageListModel {
             var results = try await messages.messages(matching: probe)
             let hasOlder = query.limit.map { results.count > $0 } ?? false
             if hasOlder { results.removeLast() }
-            let counts = try await messages.unreadCounts()
-            let newest = try await messages.messages(matching: MessageQuery(scope: query.scope, limit: 1)).first?.time
+            let scopeUnread: Int = switch query.scope {
+            case .all: try await messages.unreadCounts().total
+            case .subscription(let id): try await messages.unreadCounts().count(for: id)
+            // The sidebar's count for the inbox, so the two can't disagree.
+            case .priority(let priority):
+                try await messages.unreadCount(priority: priority, includingMuted: query.includesMutedTopics)
+            }
+            let newest = try await messages.messages(
+                matching: MessageQuery(scope: query.scope, includesMutedTopics: query.includesMutedTopics, limit: 1)
+            ).first?.time
 
             if let sticky = try await stickyMessage(missingFrom: results, query: query) {
                 results = Self.splice(sticky, into: results)
@@ -586,10 +603,7 @@ final class MessageListModel {
                 scrollRequest = MessageScrollRequest(target: .keep(keep), token: scrollToken)
             }
             matchCount = rows.count
-            scopeUnreadCount = switch query.scope {
-            case .all: counts.total
-            case .subscription(let id): counts.count(for: id)
-            }
+            scopeUnreadCount = scopeUnread
             scopeNewestTime = newest
             groups = MessageGrouping.groups(for: rows, now: now(), calendar: calendar)
             failure = nil
@@ -610,7 +624,11 @@ final class MessageListModel {
               !results.contains(where: { $0.id == stickyMessageID })
         else { return nil }
         guard let message = try await messages.message(id: stickyMessageID) else { return nil }
-        if case .subscription(let id) = query.scope, message.subscriptionID != id { return nil }
+        switch query.scope {
+        case .all: break
+        case .subscription(let id): if message.subscriptionID != id { return nil }
+        case .priority(let priority): if message.priority != priority { return nil }
+        }
         return message
     }
 
@@ -645,7 +663,7 @@ final class MessageListModel {
         guard let cutoff = scopeNewestTime else { return }
         stickyMessageID = nil
         do {
-            try await messages.markAllRead(in: scope, through: cutoff)
+            try await messages.markAllRead(in: scope, includingMuted: includesMutedTopics, through: cutoff)
         } catch {
             failure = error.localizedDescription
             return

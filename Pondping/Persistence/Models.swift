@@ -157,7 +157,13 @@ nonisolated final class Message {
     /// ntfy ids are random per server, and two servers can mint the same one,
     /// so uniqueness is per subscription rather than global.
     #Unique<Message>([\.subscriptionID, \.ntfyID])
-    #Index<Message>([\.subscriptionID], [\.isRead], [\.time], [\.subscriptionID, \.isRead])
+    /// `[priority]` serves a priority inbox and its count (#41). Not
+    /// `[priority, isRead]`: every read-state change would then update one
+    /// more index, and marking 7,500 read is already the slowest thing
+    /// measured. An index isn't part of an entity's version hash (checked
+    /// with Core Data's `entityVersionHashesByName`), so adding one needs no
+    /// new `VersionedSchema`.
+    #Index<Message>([\.subscriptionID], [\.isRead], [\.time], [\.subscriptionID, \.isRead], [\.priority])
 
     /// `Subscription.id`.
     var subscriptionID: UUID

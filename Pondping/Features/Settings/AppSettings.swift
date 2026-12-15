@@ -76,6 +76,8 @@ final class AppSettings {
         // The next three are #5's and #8's keys, unchanged.
         static let sidebarSort = "ca.pickysysadmin.Pondping.sidebar.sort"
         static let hidesRead = "ca.pickysysadmin.Pondping.sidebar.hidesRead"
+        static let priorityInboxes = "ca.pickysysadmin.Pondping.sidebar.priorityInboxes"
+        static let priorityInboxesIncludeMuted = "ca.pickysysadmin.Pondping.sidebar.priorityInboxesIncludeMuted"
         static let messageOrder = "ca.pickysysadmin.Pondping.messages.order"
         static let marksReadOnOpen = "ca.pickysysadmin.Pondping.reading.marksReadOnOpen"
         static let rendersMarkdown = "ca.pickysysadmin.Pondping.reading.rendersMarkdown"
@@ -189,6 +191,39 @@ final class AppSettings {
     /// Off by default, so a fresh install shows every topic it subscribed to.
     var hidesReadTopics = false {
         didSet { storage.setBool(hidesReadTopics, forKey: Key.hidesRead) }
+    }
+
+    // MARK: Priority inboxes (#41)
+
+    /// The priority inboxes shown under Unread. Five toggles and no master
+    /// switch: the feature is off when the set is empty, which it is by
+    /// default, so a fresh install's sidebar is unchanged.
+    var priorityInboxes: Set<PriorityInbox> = [] {
+        didSet { storage.setString(PriorityInbox.string(from: priorityInboxes), forKey: Key.priorityInboxes) }
+    }
+
+    /// The enabled inboxes in sidebar order, Urgent first.
+    var enabledPriorityInboxes: [PriorityInbox] {
+        PriorityInbox.allCases.filter(priorityInboxes.contains)
+    }
+
+    func isPriorityInboxEnabled(_ inbox: PriorityInbox) -> Bool {
+        priorityInboxes.contains(inbox)
+    }
+
+    func setPriorityInbox(_ inbox: PriorityInbox, enabled: Bool) {
+        if enabled {
+            priorityInboxes.insert(inbox)
+        } else {
+            priorityInboxes.remove(inbox)
+        }
+    }
+
+    /// Off by default: a muted topic's Urgent messages turning up in the
+    /// Urgent inbox would undo the mute (#41). Unread still counts them,
+    /// whatever this says, as it did before.
+    var priorityInboxesIncludeMuted = false {
+        didSet { storage.setBool(priorityInboxesIncludeMuted, forKey: Key.priorityInboxesIncludeMuted) }
     }
 
     // MARK: Reading
@@ -330,6 +365,12 @@ final class AppSettings {
         }
         if let stored = storage.bool(forKey: Key.hidesRead) {
             hidesReadTopics = stored
+        }
+        if let stored = storage.string(forKey: Key.priorityInboxes) {
+            priorityInboxes = PriorityInbox.inboxes(from: stored)
+        }
+        if let stored = storage.bool(forKey: Key.priorityInboxesIncludeMuted) {
+            priorityInboxesIncludeMuted = stored
         }
         if let stored = storage.string(forKey: Key.messageOrder).flatMap(MessageOrder.init(rawValue:)) {
             messageOrder = stored

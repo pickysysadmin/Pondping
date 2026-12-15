@@ -94,6 +94,7 @@ nonisolated struct ReadingSessionStore: Sendable {
         switch scope {
         case .all: "all"
         case .subscription(let id): "subscription:\(id.uuidString)"
+        case .priority(let priority): "priority:\(priority)"
         }
     }
 
@@ -102,6 +103,14 @@ nonisolated struct ReadingSessionStore: Sendable {
     /// a worse restore and not a broken app.
     static func scope(from string: String) -> MessageScope? {
         if string == "all" { return .all }
+        // Only ntfy's 1–5. Whether that inbox is still turned on is the
+        // restore's question (#41), not the decoder's.
+        let priorityPrefix = "priority:"
+        if string.hasPrefix(priorityPrefix) {
+            guard let priority = Int(string.dropFirst(priorityPrefix.count)), PriorityInbox(rawValue: priority) != nil
+            else { return nil }
+            return .priority(priority)
+        }
         let prefix = "subscription:"
         guard string.hasPrefix(prefix),
               let id = UUID(uuidString: String(string.dropFirst(prefix.count)))

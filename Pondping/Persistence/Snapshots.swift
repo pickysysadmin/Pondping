@@ -123,11 +123,28 @@ nonisolated enum MessageScope: Sendable, Hashable {
     /// Every subscription: the global unread view.
     case all
     case subscription(UUID)
+    /// Every subscription's messages at one ntfy priority, 1–5: a priority
+    /// inbox under Unread (#41). An `Int` rather than `PriorityInbox`, so the
+    /// store keeps trading in what it stores.
+    case priority(Int)
+
+    /// Whether the scope's messages come from more than one topic, so each
+    /// row has to say which.
+    var spansTopics: Bool {
+        switch self {
+        case .all, .priority: true
+        case .subscription: false
+        }
+    }
 }
 
 nonisolated struct MessageQuery: Sendable, Hashable {
     var scope: MessageScope = .all
     var unreadOnly: Bool = false
+    /// False leaves muted topics' messages out. A priority inbox does that
+    /// unless the reader asks otherwise (#41). Unread doesn't, so the default
+    /// is to include them.
+    var includesMutedTopics: Bool = true
     /// Matched against the title and body, ignoring case and diacritics
     /// (ntfy-ios PR 60, #7). Blank means no search.
     var searchText: String?

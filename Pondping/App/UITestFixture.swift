@@ -356,7 +356,15 @@ enum UITestFixture {
             }
         default:
             fields.append(#""message":"\#(bodies[index % bodies.count])""#)
-            fields.append(#""priority":\#(index % 2 == 0 ? 2 : 3)"#)
+            // Every priority turns up somewhere, so each inbox (#41) has
+            // something to show: 5 comes from case 1, and these add 4, 2 and 1.
+            let priority = switch index % 12 {
+            case 4: 4
+            case 10: 2
+            case 11: 1
+            default: 3
+            }
+            fields.append(#""priority":\#(priority)"#)
         }
 
         return "{" + fields.joined(separator: ",") + "}"

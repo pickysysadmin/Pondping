@@ -220,13 +220,12 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     }
 
     func messages(matching query: MessageQuery) throws -> [MessageSnapshot] {
-        let (anySubscription, subscriptionID) = resolve(query.scope)
-        let anyReadState = !query.unreadOnly
         var descriptor = FetchDescriptor<Message>(
-            predicate: #Predicate { message in
-                (anySubscription || message.subscriptionID == subscriptionID)
-                    && (anyReadState || !message.isRead)
-            },
+            predicate: messagePredicate(
+                query.scope,
+                unreadOnly: query.unreadOnly,
+                excluding: query.includesMutedTopics ? [] : try mutedSubscriptionIDs()
+            ),
             sortBy: [SortDescriptor(\.time, order: .reverse)]
         )
         guard let search = query.normalizedSearchText else {
@@ -270,6 +269,14 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         return UnreadCounts(bySubscription: bySubscription, total: total)
     }
 
+    func unreadCount(priority: Int, includingMuted: Bool) throws -> Int {
+        try modelContext.fetchCount(FetchDescriptor<Message>(predicate: messagePredicate(
+            .priority(priority),
+            unreadOnly: true,
+            excluding: includingMuted ? [] : try mutedSubscriptionIDs()
+        )))
+    }
+
     func setRead(_ ids: [MessageID], _ isRead: Bool) throws {
         let now = Date.now
         var changed: [Message] = []
@@ -304,15 +311,13 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         return states
     }
 
-    func markAllRead(in scope: MessageScope, through cutoff: Date) throws {
-        let (anySubscription, subscriptionID) = resolve(scope)
-        let unread = try modelContext.fetch(FetchDescriptor<Message>(
-            predicate: #Predicate { message in
-                (anySubscription || message.subscriptionID == subscriptionID)
-                    && !message.isRead
-                    && message.time <= cutoff
-            }
-        ))
+    func markAllRead(in scope: MessageScope, includingMuted: Bool, through cutoff: Date) throws {
+        let unread = try modelContext.fetch(FetchDescriptor<Message>(predicate: messagePredicate(
+            scope,
+            unreadOnly: true,
+            through: cutoff,
+            excluding: includingMuted ? [] : try mutedSubscriptionIDs()
+        )))
         guard !unread.isEmpty else { return }
 
         let now = Date.now
@@ -324,12 +329,19 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
 
         // The marker goes to the newest message the reader saw, read or not,
         // so a message they'd already opened individually still counts as
-        // where they got to.
+        // where they got to. In a priority inbox, only as far as that
+        // priority's newest (see the protocol).
         let affected = Set(unread.map(\.subscriptionID))
         for subscription in try fetchSubscriptions() where affected.contains(subscription.id) {
             let id = subscription.id
+            let predicate: Predicate<Message>
+            if case .priority(let priority) = scope {
+                predicate = #Predicate { $0.subscriptionID == id && $0.time <= cutoff && $0.priority == priority }
+            } else {
+                predicate = #Predicate { $0.subscriptionID == id && $0.time <= cutoff }
+            }
             var newest = FetchDescriptor<Message>(
-                predicate: #Predicate { $0.subscriptionID == id && $0.time <= cutoff },
+                predicate: predicate,
                 sortBy: [SortDescriptor(\.time, order: .reverse)]
             )
             newest.fetchLimit = 1
@@ -576,14 +588,66 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         return found
     }
 
-    /// A scope as the two values a message predicate needs. `anySubscription` is
-    /// captured as a plain value so the predicate never has to switch on an
-    /// enum, which `#Predicate` can't.
-    private func resolve(_ scope: MessageScope) -> (anySubscription: Bool, subscriptionID: UUID) {
+    /// `scope`'s messages, optionally unread only and up to a cutoff, less any
+    /// in `excluded` subscriptions.
+    ///
+    /// **One predicate per kind of scope**, not one with a term per field.
+    /// A `(anyPriority || priority == p)` term on every query cost the topic
+    /// page about half again on the 10,000-message fixture (#41), so Unread
+    /// and a topic keep exactly the predicates they had before, and only a
+    /// priority inbox says `priority`. The values are captured as plain
+    /// constants because `#Predicate` can't switch on an enum. The exclusion
+    /// wraps the rest, and only when there's something to exclude.
+    private func messagePredicate(
+        _ scope: MessageScope,
+        unreadOnly: Bool,
+        through cutoff: Date? = nil,
+        excluding excluded: [UUID] = []
+    ) -> Predicate<Message> {
+        let anyReadState = !unreadOnly
+        let until = cutoff ?? .distantFuture
+        let hasCutoff = cutoff != nil
+        let base: Predicate<Message>
         switch scope {
-        case .all: (true, UUID())
-        case .subscription(let id): (false, id)
+        case .all, .subscription:
+            let anySubscription = scope == .all
+            let subscriptionID: UUID = if case .subscription(let id) = scope { id } else { UUID() }
+            if hasCutoff {
+                base = #Predicate { message in
+                    (anySubscription || message.subscriptionID == subscriptionID)
+                        && (anyReadState || !message.isRead)
+                        && message.time <= until
+                }
+            } else {
+                base = #Predicate { message in
+                    (anySubscription || message.subscriptionID == subscriptionID)
+                        && (anyReadState || !message.isRead)
+                }
+            }
+        case .priority(let priority):
+            if hasCutoff {
+                base = #Predicate { message in
+                    message.priority == priority
+                        && (anyReadState || !message.isRead)
+                        && message.time <= until
+                }
+            } else {
+                base = #Predicate { message in
+                    message.priority == priority && (anyReadState || !message.isRead)
+                }
+            }
         }
+        guard !excluded.isEmpty else { return base }
+        return #Predicate { message in
+            base.evaluate(message) && !excluded.contains(message.subscriptionID)
+        }
+    }
+
+    /// The muted subscriptions, for a priority inbox that leaves them out
+    /// (#41). Read here rather than passed in, so the inbox and its count
+    /// agree with the store's own idea of what's muted.
+    private func mutedSubscriptionIDs() throws -> [UUID] {
+        try modelContext.fetch(FetchDescriptor<Subscription>(predicate: #Predicate { $0.isMuted })).map(\.id)
     }
 
     private func fetchServer(_ id: UUID) throws -> Server? {

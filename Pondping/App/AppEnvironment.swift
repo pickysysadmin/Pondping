@@ -247,7 +247,7 @@ final class AppEnvironment {
         self.storage = storage
         let showsWelcome = !uiTesting || arguments.contains(Self.showWelcomeArgument)
         self.hasSeenWelcome = !showsWelcome || (storage.bool(forKey: Self.welcomeSeenKey) ?? false)
-        let sidebar = SidebarModel(subscriptions: store, messages: store)
+        let sidebar = SidebarModel(subscriptions: store, messages: store, settings: settings)
         self.sidebar = sidebar
         let messageList = MessageListModel(messages: store, session: readingSession, settings: settings)
         self.messageList = messageList

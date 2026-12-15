@@ -43,6 +43,8 @@ struct UITestFixtureTests {
         #expect(messages.allSatisfy { $0.title != nil && !$0.body.isEmpty })
         #expect(messages.contains { $0.isMarkdown })
         #expect(messages.contains { $0.priority == 5 && !$0.tags.isEmpty })
+        // Every priority inbox (#41) has unread messages to show.
+        #expect(Set(messages.filter { !$0.isRead }.map(\.priority)) == [1, 2, 3, 4, 5])
         #expect(messages.contains { !$0.actions.isEmpty })
         #expect(messages.contains { $0.attachment != nil })
     }

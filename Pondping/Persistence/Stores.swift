@@ -98,6 +98,12 @@ nonisolated protocol MessageStore: Sendable {
 
     func unreadCounts() async throws -> UnreadCounts
 
+    /// Unread messages at one priority across every topic, for a priority
+    /// inbox (#41). Separate from `unreadCounts()`, which the badge, the menu
+    /// bar extra and the extension call too: they'd pay for inboxes they
+    /// never show.
+    func unreadCount(priority: Int, includingMuted: Bool) async throws -> Int
+
     /// Marks messages read or unread, as the reader asked. A message that
     /// goes from unread to read also queues a clear for the server (#28), in
     /// the same save. One that goes back to unread drops its queued clear if
@@ -119,7 +125,13 @@ nonisolated protocol MessageStore: Sendable {
     /// between the list drawing and the tap would be marked read unseen.
     ///
     /// Queues a clear for each message it marks (#28), as `setRead` does.
-    func markAllRead(in scope: MessageScope, through cutoff: Date) async throws
+    ///
+    /// In a priority inbox (#41) a marker only moves as far as the newest
+    /// message *of that priority*. Moving it to the topic's newest would put
+    /// the topic's unread messages at other priorities behind the marker,
+    /// as if read. `includingMuted: false` leaves muted topics alone, as the
+    /// inbox the reader is looking at does.
+    func markAllRead(in scope: MessageScope, includingMuted: Bool, through cutoff: Date) async throws
 
     /// The topic's last-read marker (#8), or nil if the reader has never
     /// reached anything in it.
@@ -205,5 +217,10 @@ nonisolated protocol MessageStore: Sendable {
 extension MessageStore {
     func setRead(_ id: MessageID, _ isRead: Bool) async throws {
         try await setRead([id], isRead)
+    }
+
+    /// Every topic in the scope, muted ones included, as Unread counts them.
+    func markAllRead(in scope: MessageScope, through cutoff: Date) async throws {
+        try await markAllRead(in: scope, includingMuted: true, through: cutoff)
     }
 }

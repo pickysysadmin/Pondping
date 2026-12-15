@@ -51,6 +51,7 @@ struct SettingsView: View {
             serversSection
             appearanceSection($settings)
             readingSection($settings)
+            priorityInboxesSection($settings)
             notificationsSection
             #if os(macOS)
             macSection($settings)
@@ -266,6 +267,32 @@ struct SettingsView: View {
             Text("Reading")
         } footer: {
             Text("Oldest first reads a topic from the top down, like a thread. Either way, a topic opens where you stopped reading. With Mark Read When Opened off, a message stays unread until you mark it. Render Markdown formats messages sent as Markdown; off, they show as sent. Sync Read Status tells your ntfy server when you read a message, so the ntfy web app and your other devices mark it read too. It needs write access to the topic, and ntfy 2.16 or later.")
+        }
+    }
+
+    // MARK: - Priority inboxes (#41)
+
+    /// One toggle per priority and no master switch, as #41 decided: the
+    /// feature is off when all five are. Shared by iOS and the Mac's Settings
+    /// window, like every section here.
+    private func priorityInboxesSection(_ settings: Bindable<AppSettings>) -> some View {
+        Section {
+            ForEach(PriorityInbox.allCases) { inbox in
+                Toggle(isOn: Binding(
+                    get: { environment.settings.isPriorityInboxEnabled(inbox) },
+                    set: { environment.settings.setPriorityInbox(inbox, enabled: $0) }
+                )) {
+                    Label(inbox.title, systemImage: inbox.symbol)
+                }
+                .accessibilityIdentifier("settings.priorityInbox.\(inbox.title.lowercased())")
+            }
+            Toggle("Include Muted Topics", isOn: settings.priorityInboxesIncludeMuted)
+                .disabled(environment.settings.priorityInboxes.isEmpty)
+                .accessibilityIdentifier("settings.priorityInbox.includeMuted")
+        } header: {
+            Text("Priority Inboxes")
+        } footer: {
+            Text("Each inbox you turn on appears under Unread and holds the unread messages of that priority from every topic. Muted topics are left out unless you include them. Unread always counts them.")
         }
     }
 

@@ -274,7 +274,24 @@ struct SubscriptionSidebarView: View {
                 identifier: "sidebar.row.all"
             )
             .tag(MessageScope.all)
+            // In the same section as Unread, since each is a slice of it
+            // (#41). With every toggle off there are none, and the sidebar
+            // is as it was.
+            ForEach(settings.enabledPriorityInboxes) { inbox in
+                row(
+                    title: inbox.title,
+                    font: Typography.sidebarSection,
+                    count: model.unreadCount(for: inbox),
+                    icon: (inbox.symbol, PriorityBadge.color(inbox.rawValue)),
+                    identifier: Self.priorityRowIdentifier(inbox)
+                )
+                .tag(inbox.scope)
+            }
         }
+    }
+
+    nonisolated static func priorityRowIdentifier(_ inbox: PriorityInbox) -> String {
+        "sidebar.row.priority.\(inbox.title.lowercased())"
     }
 
     private func serverSection(_ section: SidebarModel.ServerSection) -> some View {
@@ -627,9 +644,17 @@ struct SubscriptionSidebarView: View {
         count: Int,
         isMuted: Bool = false,
         problem: SyncProblem? = nil,
+        icon: (symbol: String, color: Color)? = nil,
         identifier: String
     ) -> some View {
         HStack(spacing: Spacing.small) {
+            if let icon {
+                // Decorative: the title already says which priority.
+                Image(systemName: icon.symbol)
+                    .font(font)
+                    .foregroundStyle(icon.color)
+                    .frame(minWidth: Metrics.faviconSize)
+            }
             Text(title)
                 .font(font)
                 .foregroundStyle(Palette.primaryText)

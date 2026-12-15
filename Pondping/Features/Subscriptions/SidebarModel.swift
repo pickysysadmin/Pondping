@@ -92,12 +92,24 @@ final class SidebarModel {
     private(set) var loadFailure: String?
     private(set) var hasLoaded = false
 
+    /// Unread in each enabled priority inbox (#41). An inbox with nothing
+    /// unread is absent rather than zero, as in `UnreadCounts`.
+    private(set) var priorityUnread: [PriorityInbox: Int] = [:]
+
     private let subscriptions: any SubscriptionStore
     private let messages: any MessageStore
+    /// Which priority inboxes to count, and whether muted topics count in
+    /// them (#41). Nil in tests that don't care, which means none.
+    private let settings: AppSettings?
 
-    init(subscriptions: any SubscriptionStore, messages: any MessageStore) {
+    init(subscriptions: any SubscriptionStore, messages: any MessageStore, settings: AppSettings? = nil) {
         self.subscriptions = subscriptions
         self.messages = messages
+        self.settings = settings
+    }
+
+    func unreadCount(for inbox: PriorityInbox) -> Int {
+        priorityUnread[inbox] ?? 0
     }
 
     /// Rebuilds the tree from the store. Every count comes from one
@@ -107,6 +119,14 @@ final class SidebarModel {
             let servers = try await subscriptions.servers()
             let subscriptionSnapshots = try await subscriptions.subscriptions()
             let counts = try await messages.unreadCounts()
+            // One count per enabled inbox, and none at all with every toggle
+            // off, so the feature costs nothing until it's used.
+            let includingMuted = settings?.priorityInboxesIncludeMuted ?? false
+            var priorityUnread: [PriorityInbox: Int] = [:]
+            for inbox in settings?.enabledPriorityInboxes ?? [] {
+                let count = try await messages.unreadCount(priority: inbox.rawValue, includingMuted: includingMuted)
+                if count > 0 { priorityUnread[inbox] = count }
+            }
 
             sections = Self.build(servers: servers, subscriptions: subscriptionSnapshots, counts: counts)
             topicsByID = Dictionary(
@@ -121,6 +141,7 @@ final class SidebarModel {
                 uniquingKeysWith: { first, _ in first }
             )
             totalUnread = counts.total
+            self.priorityUnread = priorityUnread
             serverCount = servers.count
             subscriptionCount = subscriptionSnapshots.count
             loadFailure = nil
@@ -149,12 +170,14 @@ final class SidebarModel {
     private(set) var serversBySubscription: [UUID: ServerSnapshot] = [:]
 
     /// Whether a restored scope still names something. A subscription can be
-    /// deleted between launches (#6), and restoring onto it would select a
-    /// row that isn't there.
+    /// deleted between launches (#6), and a priority inbox turned off (#41).
+    /// Restoring onto either would select a row that isn't there.
     func contains(_ scope: MessageScope) -> Bool {
         switch scope {
         case .all: true
         case .subscription(let id): topic(id: id) != nil
+        case .priority(let priority):
+            PriorityInbox(rawValue: priority).map { settings?.isPriorityInboxEnabled($0) ?? false } ?? false
         }
     }
 

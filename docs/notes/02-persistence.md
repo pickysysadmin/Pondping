@@ -75,7 +75,9 @@ to 0. Prune, `deleteSubscription` and `deleteServer` return `RemovalResult`, wit
 `attachmentLocalPath`s they orphaned. The store never touches files.
 
 **Unread counts include muted subscriptions.** `UnreadCounts.bySubscription` has what a
-badge policy needs either way.
+badge policy needs either way. Priority inboxes (#41) leave muted topics out by default,
+through `MessageQuery.includesMutedTopics` and `unreadCount(priority:includingMuted:)`.
+Unread doesn't (`24-priority-inboxes.md`).
 
 **Server auth.** `Server.authKindRawValue` is `none`, `basic` or `token`. The secret stays
 in the Keychain, keyed by `Server.baseURL` (#3). `reportedBaseURL` holds `/v1/config`'s

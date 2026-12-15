@@ -337,6 +337,7 @@ struct MessageListView: View {
         switch scope {
         case .all: "Unread"
         case .subscription(let id): environment.sidebar.topic(id: id)?.title ?? "Topic"
+        case .priority(let priority): PriorityInbox(rawValue: priority)?.title ?? "Unread"
         }
     }
 
@@ -391,7 +392,7 @@ struct MessageListView: View {
             HStack(alignment: .top, spacing: Spacing.medium) {
                 VStack(alignment: .leading, spacing: Spacing.tight) {
                     HStack(alignment: .firstTextBaseline, spacing: Spacing.small) {
-                        if scope == .all {
+                        if scope.spansTopics {
                             Text(topicTitle(for: message).localizedUppercase)
                                 .font(typography.messageSource)
                                 .foregroundStyle(Palette.secondaryText)
@@ -524,7 +525,7 @@ struct MessageListView: View {
     private func accessibilityLabel(for row: MessageRow) -> String {
         let message = row.message
         var parts: [String] = []
-        if scope == .all { parts.append(topicTitle(for: message)) }
+        if scope.spansTopics { parts.append(topicTitle(for: message)) }
         if let priority = PriorityBadge.spokenName(message.priority) { parts.append(priority) }
         parts.append(message.time.formatted(date: .omitted, time: .shortened))
         parts.append(row.headline)
@@ -814,17 +815,16 @@ struct PriorityBadge: View {
         }
     }
 
+    /// `PriorityInbox`'s, so a message and its inbox (#41) look alike.
     private var symbol: String? {
-        switch priority {
-        case 5: "exclamationmark.2"
-        case 4: "exclamationmark"
-        case 2: "arrow.down"
-        case 1: "arrow.down.to.line"
-        default: nil
-        }
+        priority == 3 ? nil : PriorityInbox(rawValue: priority)?.symbol
     }
 
     private var color: Color {
+        Self.color(priority)
+    }
+
+    static func color(_ priority: Int) -> Color {
         switch priority {
         case 5: Palette.urgent
         case 4: Palette.high
