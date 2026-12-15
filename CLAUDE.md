@@ -111,20 +111,22 @@ processes.
 - Unit tests use Swift Testing (`@Suite`, `@Test`, `#expect`). UI tests are XCUITest
   classes marked `nonisolated`, with `@MainActor` on each test.
 
-### Xcode-provided skills
+### Xcode-provided skills and MCP tools
 
-Xcode 27 ships agent skills that its MCP tools refer to by name. They aren't on disk
-until exported, and they live at user level (`~/.agents/skills`, which `~/.claude/skills`
-links to), not in this repo:
+Xcode's agent skills, MCP tools and `xcodebuild` hook come from Apple's Claude Code plugin
+`xcode@claude-plugins-official`, which loads as `xcode-integration`. It is installed at user
+level, not in this repo. It links to the plugin Xcode generates for the installed build, so
+it stays current across Xcode updates. Don't export or copy skills by hand, and don't add
+`xcrun mcpbridge` as a separate MCP server: either would duplicate what the plugin provides.
 
-```sh
-xcrun mcpbridge run-agent skills export --output-dir <dir>   # add --replace-existing to refresh
-```
-
-Copy the ones you want into `~/.agents/skills/` and `chmod -R u+w` them, because the
-export is read-only. Re-export after an Xcode update.
-
-- **`device-interaction`** (installed). Use it to check a UI change on a simulator by
+- Xcode must be running, with "Allow External Agents to Use Xcode Tools" turned on in
+  Settings > Intelligence. Open the project with `XcodeOpenWorkspace` before using the tools.
+- The plugin's hook denies the first `xcodebuild` command in each session, as a reminder to
+  prefer `BuildProject` and `XcodeRefreshCodeIssuesInFile`. Re-issue the command when you need
+  `xcodebuild`, for example for the test runs above.
+- Skills are named `xcode-integration:<name>`, for example `swiftui-specialist`, `xctrace`
+  (profiling), `modernize-tests`, `localization` and `app-intents-specialist`.
+- **`xcode-integration:device-interaction`**: use it to check a UI change on a simulator by
   hand: tap, type and take screenshots, with no XCUITest file. The flow is
   `DeviceInteractionStartWorkspaceSession`, then `DeviceInteractionInstallAndRun`, then
   `DeviceInteractionSynthesize`, then `DeviceInteractionEndSession`. The skill expects a
@@ -137,12 +139,6 @@ export is read-only. Re-export after an Xcode update.
     can drop.
   - The test-parallelism rules above still apply: one simulator, shut down afterwards,
     and end the session when you're done.
-- **Not installed, available from the export:** `xctrace` (profiling),
-  `swiftui-specialist`, `swiftui-whats-new-27`, `modernize-tests`,
-  `audit-xcode-security-settings`, `app-intents-specialist`, `app-intents-whats-new-27`,
-  `adopt-c-bounds-safety`, `app-resizability` and
-  `building-document-based-swiftui-applications`. Install one when an issue calls for
-  it.
 
 ## Code style
 
