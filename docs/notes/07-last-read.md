@@ -138,6 +138,16 @@ showing. The deep-link UI test checks the divider's height.
   iPad and, since #16, the Mac.
 - `UITest.waitForHittable` waits for "on screen", because the landing scroll runs a
   moment after the rows appear.
+- **Hittable isn't seen (#44).** The scroll test failed on iPhone in about 2 runs in 3.
+  It swiped until `fx5m0` was hittable, and one swipe often stopped with the row only
+  partly on screen. Hittable means any part of it is showing, and seen means 60%, so the
+  commit listed `fx5m1`…`fx5m6`, the marker stopped one row short, and `fx5m0` stayed new
+  with the divider under it. The runs that passed were the ones whose first swipe left
+  `fx5m0` unhittable, so a second swipe brought it fully on screen. The test now swipes
+  at least once and then until the list's title row (`messages.title`) is hittable,
+  which puts the list at its top. The app's rule was right. The issue's first guess, a
+  swipe inside the 300 ms before `didLand`, was wrong. Logging showed XCUITest starts the
+  swipe about 5 s after `didLand`, and every swipe counted as the reader's.
 
 ## For later issues
 

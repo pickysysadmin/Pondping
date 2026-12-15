@@ -43,11 +43,11 @@ nonisolated final class LastReadTests: XCTestCase {
     /// Scrolling up to the newest messages moves the marker past them, so
     /// the next visit has nothing new and no divider. This is the check that
     /// the scroll-phase and row-visibility callbacks fire inside a `List`.
-    @MainActor
     ///
     /// On the Mac the rows are measured by frame and the scroll by offset
     /// (#16), because an AppKit `List` reports every row visible and no
     /// scroll phases.
+    @MainActor
     func testScrollingToTheNewestMovesTheMarker() throws {
         let app = UITest.launch(extra: [UITest.Fixture.lastReadArgument])
         XCTAssertTrue(UITest.select("sidebar.topic.\(UITest.Fixture.lastReadTopic)",
@@ -58,10 +58,21 @@ nonisolated final class LastReadTests: XCTestCase {
 
         let newest = UITest.element("messages.row.fx5m0", in: app)
         let list = UITest.element("messages.root", in: app)
-        for _ in 0..<4 where !newest.isHittable {
+        // Up to the list's title row, not just until the newest row is
+        // hittable (#44). Hittable means any part of it is on screen, and
+        // seen means 60% of it. A swipe that stopped with fx5m0 peeking out
+        // moved the marker only to fx5m1, which left fx5m0 new and the
+        // divider drawn, in 2 runs of 3 on iPhone. At least one swipe, even
+        // if a tall screen already shows the title: only the reader's scroll
+        // counts rows as seen.
+        let top = UITest.element("messages.title", in: app)
+        var swipes = 0
+        repeat {
             list.swipeDown()
-        }
-        XCTAssertTrue(UITest.waitForHittable(newest), "the swipe should reach the newest message")
+            swipes += 1
+        } while swipes < 4 && !UITest.waitForHittable(top, timeout: 3)
+        XCTAssertTrue(UITest.waitForHittable(top), "the swipe should reach the top of the list")
+        XCTAssertTrue(UITest.waitForHittable(newest), "the newest message should be on screen")
         // Past the scroll's settling, when the marker is written.
         sleep(1)
 
