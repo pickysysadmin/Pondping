@@ -189,6 +189,33 @@ struct AttachmentDownloaderTests {
         #expect(try await snapshot(id).attachment?.localPath != nil)
     }
 
+    @Test(
+        "F-e7743a9e61: a reported base-url on another host or scheme doesn't make its files the server's",
+        arguments: ["https://other.example", "http://ntfy.example.com", "https://ntfy.example.com:8443"]
+    )
+    func f_e7743a9e61_reportedBaseURLIsNotACredentialOrigin(reported: String) async throws {
+        // Written straight to the store, as a row from before #49 would be.
+        try await store.setReportedBaseURL(reported, serverID: server.id)
+        let downloader = makeDownloader()
+        let id = try await receive("a1", attachment("a.png", url: "\(reported)/file/a.png"))
+
+        await downloader.downloadPending()
+        #expect(fetcher.requests.isEmpty)
+
+        await downloader.download(id)
+        #expect(fetcher.requests.map(\.credentials) == [nil])
+    }
+
+    @Test("F-e7743a9e61: a reported base-url that spells the same origin differently still counts")
+    func f_e7743a9e61_sameOriginSpellingCounts() async throws {
+        try await store.setReportedBaseURL("https://NTFY.example.com:443/", serverID: server.id)
+        let downloader = makeDownloader()
+        try await receive("a1", attachment("a.png", url: "https://ntfy.example.com:443/file/a.png"))
+
+        await downloader.downloadPending()
+        #expect(fetcher.requests.map(\.credentials) == [.token("tk_reader")])
+    }
+
     @Test("F-e6931625cc: a tapped external link that declares a small size is fetched under a cap near it")
     func f_e6931625cc_tapCapsAtDeclaredSize() async throws {
         let downloader = makeDownloader()

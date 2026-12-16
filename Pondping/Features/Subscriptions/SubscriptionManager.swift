@@ -32,9 +32,17 @@ nonisolated enum ServerAuthInput: Sendable, Equatable {
 nonisolated struct ConnectionCheck: Sendable, Equatable {
     let url: NtfyServerURL
     let auth: ServerAuthInput
-    /// The server's own `base-url`, from `/v1/config`.
+    /// The server's own `base-url`, from `/v1/config`, as it was sent. Only
+    /// the sheet's warning shows it; `acceptedBaseURL` is what's stored.
     let reportedBaseURL: String?
     let isNtfySH: Bool
+
+    /// The reported `base-url` if it's the same origin as `url`, otherwise
+    /// nil (#49). A server can't name another host as itself, since that
+    /// would decide where the reader's credentials and push routing go.
+    var acceptedBaseURL: String? {
+        NtfyServer.acceptedBaseURL(reportedBaseURL, addedAs: url)
+    }
 
     /// Push (#12) routes on `sha256(<base-url>/<topic>)`, computed with the
     /// server's own `base-url` setting (#3), so pushes only arrive if the
@@ -44,12 +52,16 @@ nonisolated struct ConnectionCheck: Sendable, Equatable {
     /// `"base_url": ""` ("Will translate to window.location.origin",
     /// `newConfigResponse` in the server's `server_web.go`), found against a
     /// real server in #6. So for a real server this is the note, not a
-    /// warning: the typed address is what gets hashed. The mismatch case
-    /// stays for a server that ever does report one.
+    /// warning: the typed address is what gets hashed. The mismatch cases
+    /// stay for a server that ever does report one: another host, scheme or
+    /// port is ignored (#49), and a different spelling of this one is used.
     var pushWarning: String? {
         guard !isNtfySH else { return nil }
         guard let reportedBaseURL else {
             return "For instant push, this address must match base-url in the server's server.yml exactly, including any port."
+        }
+        guard acceptedBaseURL != nil else {
+            return "This server calls itself \(reportedBaseURL), which isn't the address you added, so Pondping ignores it. For instant push, add the server at the address that base-url gives in its server.yml."
         }
         guard reportedBaseURL.trimmingTrailingSlashes == url.string else {
             return "This server calls itself \(reportedBaseURL). Pondping will use that address for push, so make sure it's right."
@@ -137,7 +149,7 @@ final class SubscriptionManager {
         // `addServer` returns an existing row for the same address, so this
         // also updates a re-added server's sign-in.
         try await subscriptions.setAuthKind(check.auth.kind, serverID: server.id)
-        try await subscriptions.setReportedBaseURL(check.reportedBaseURL, serverID: server.id)
+        try await subscriptions.setReportedBaseURL(check.acceptedBaseURL, serverID: server.id)
         await didChangeStore()
         await sync.reconnect(serverID: server.id)
         return try await subscriptions.server(id: server.id) ?? server

@@ -43,6 +43,8 @@ nonisolated final class Server {
     /// hashes use it in preference to `baseURL` (see `NtfyServer.hashBaseURL`),
     /// so it's kept rather than re-fetched before every relay registration. Nil
     /// until the config has been fetched, or when the server doesn't set one.
+    /// Only a value with the same origin as `baseURL` is stored, and readers
+    /// check that again (`NtfyServer.acceptedBaseURL`, #49).
     var reportedBaseURL: String?
     /// `ServerAuthKind`, stored raw so a row written by a newer build with a
     /// kind this one doesn't know still loads.

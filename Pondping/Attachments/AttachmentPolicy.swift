@@ -74,7 +74,8 @@ nonisolated enum AttachmentOrigin: Sendable, Equatable {
 
     /// Compares scheme, host and port with the address the server was added
     /// under, and with the `base-url` it reported, since ntfy builds file URLs
-    /// from `base-url`. Exact, not a suffix match: `files.ntfy.example` isn't
+    /// from `base-url`. Callers pass `ServerSnapshot.serverAddresses`, which
+    /// drops a reported `base-url` on another origin (#49). Exact, not a suffix match: `files.ntfy.example` isn't
     /// `ntfy.example`.
     static func of(_ url: URL, serverAddresses: [String]) -> AttachmentOrigin {
         let candidate = Authority(url)

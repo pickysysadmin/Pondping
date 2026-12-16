@@ -144,6 +144,17 @@ struct PushAttachmentLoaderTests {
         #expect(try await store.messagesAwaitingAttachment(now: TestDate.reference).contains { $0.id == over.id })
     }
 
+    @Test("F-00248ae3c6: the extension doesn't fetch from, or send credentials to, a host only the reported base-url names")
+    func f_00248ae3c6_reportedBaseURLIsNotACredentialOrigin() async throws {
+        // Written straight to the store, as a row from before #49 would be.
+        try await store.setReportedBaseURL("https://files.elsewhere.example", serverID: server.id)
+        let hostile = try #require(try await store.server(id: server.id))
+        let message = try await receive("t1", attachment("x.txt", type: "text/plain", host: "files.elsewhere.example"))
+
+        #expect(await loader().load(message, server: hostile, now: TestDate.reference) == nil)
+        #expect(fetcher.requests.isEmpty)
+    }
+
     @Test("A file that's already kept isn't fetched again")
     func alreadyKept() async throws {
         let message = try await receive("t1", attachment("a.txt", type: "text/plain"))

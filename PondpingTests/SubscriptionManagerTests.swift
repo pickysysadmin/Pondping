@@ -69,6 +69,8 @@ struct SubscriptionManagerTests {
             (nil as String?, true),
             ("https://ntfy.example.com/", false),
             ("https://push.example.com", true),
+            ("http://ntfy.example.com", true),
+            ("https://ntfy.example.com:443", true),
         ]
     )
     func pushWarning(reported: String?, warns: Bool) {
@@ -95,6 +97,27 @@ struct SubscriptionManagerTests {
 
         let hosted = try await manager.addServer(try await manager.testConnection(address: "ntfy.sh", auth: .none))
         #expect(!hosted.usesRelay)
+    }
+
+    @Test("F-3cda03bf8d: a base-url on another host, scheme or port isn't stored, and the sheet says it's ignored")
+    func f_3cda03bf8d_foreignBaseURLIsNotStored() async throws {
+        for reported in ["https://other.example", "http://private.example.com", "https://private.example.com:8443", "https://private.example.com/x"] {
+            stub.configHandler = { _ in NtfyServerConfig(baseURL: reported) }
+            let check = try await manager.testConnection(address: "private.example.com", auth: .token("tk_1"))
+            #expect(check.reportedBaseURL == reported)
+            #expect(check.acceptedBaseURL == nil, "\(reported)")
+            #expect(check.pushWarning?.contains("ignores it") == true, "\(reported)")
+
+            let server = try await manager.addServer(check)
+            #expect(server.reportedBaseURL == nil, "\(reported)")
+            #expect(server.serverAddresses == ["https://private.example.com"])
+        }
+
+        // The same origin, spelled as the server's setting, is kept for the hash.
+        stub.configHandler = { _ in NtfyServerConfig(baseURL: "https://private.example.com:443") }
+        let server = try await manager.addServer(try await manager.testConnection(address: "private.example.com", auth: .none))
+        #expect(server.reportedBaseURL == "https://private.example.com:443")
+        #expect(server.ntfyServer?.hashBaseURL == "https://private.example.com:443")
     }
 
     @Test("Removing a server deletes its topics and its Keychain item")

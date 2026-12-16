@@ -18,7 +18,8 @@ import Foundation
 /// The port is kept as typed, not dropped when it's the scheme's default.
 /// ntfy hashes its `base-url` setting verbatim, so `https://host:443` and
 /// `https://host` really are different hashes. When the two disagree,
-/// `NtfyServer.hashBaseURL` prefers what the server reports about itself.
+/// `NtfyServer.hashBaseURL` prefers what the server reports about itself, if
+/// it's the same origin (#49).
 ///
 /// `http` is accepted because ntfy accepts it for `base-url`, and a server on
 /// the LAN often has no certificate. Whether ATS lets the request through is
@@ -54,6 +55,29 @@ nonisolated struct NtfyServerURL: Sendable, Hashable, Codable, CustomStringConve
     var url: URL { URL(string: string)! }
 
     var description: String { string }
+
+    /// Whether the two name the same scheme, host and port, with default
+    /// ports filled in and a rooted name's trailing dot ignored, the rule
+    /// `AttachmentOrigin` uses. `https://host` and `https://host:443` are the
+    /// same origin even though they hash differently.
+    func hasSameOrigin(as other: NtfyServerURL) -> Bool {
+        Origin(self) == Origin(other)
+    }
+
+    private struct Origin: Equatable {
+        let scheme: String?
+        let host: String?
+        let port: Int?
+
+        init(_ address: NtfyServerURL) {
+            let components = URLComponents(string: address.string)
+            scheme = components?.scheme
+            var host = components?.percentEncodedHost
+            if host?.hasSuffix(".") == true { host?.removeLast() }
+            self.host = host
+            port = components?.port ?? (scheme == "https" ? 443 : 80)
+        }
+    }
 
     /// For display: the host, plus the port when one was given.
     var displayName: String {
@@ -195,13 +219,37 @@ nonisolated struct NtfyServer: Sendable, Equatable {
     /// The base URL topic hashes are computed with.
     ///
     /// The server hashes with its own `base-url` setting, exactly as written,
-    /// which isn't necessarily what the user typed: they may have used an IP
-    /// address, a LAN name, or a different case. `/v1/config` reports that
-    /// setting, so it wins when present, and the typed URL is the fallback.
-    /// The add-server sheet warns about a mismatch between the two
-    /// (`ConnectionCheck.pushWarning`, #6), because pushes won't arrive until
-    /// it's fixed.
-    var hashBaseURL: String { config?.baseURL ?? baseURL.string }
+    /// which can differ from the typed address in case or an explicit default
+    /// port. `/v1/config` would report that setting (stock ntfy sends it
+    /// empty), so an accepted one wins and the typed URL is the fallback.
+    ///
+    /// Only an accepted one (`acceptedBaseURL`, #49): a server that could name
+    /// any address here could claim another server's hash, and RelayTargets
+    /// keeps only one subscription per hash, so that server's pushes would
+    /// poll this one.
+    var hashBaseURL: String { Self.acceptedBaseURL(config?.baseURL, addedAs: baseURL) ?? baseURL.string }
+
+    /// The `base_url` a server reported, if Pondping may treat it as the
+    /// server's own address, otherwise nil (#49).
+    ///
+    /// It counts as the server's origin: it decides the topic hash, which
+    /// attachments download without a tap, and where the reader's credentials
+    /// go. So it must be a well-formed server address with an explicit scheme
+    /// and the **same scheme, host and port** as the address the reader added.
+    /// Anything else, including an `http` downgrade, an `https` upgrade or
+    /// another host, is ignored and the added address is used instead. What
+    /// that leaves is a different spelling of the same origin, which is the
+    /// case the field is for: a `base-url` of `https://host:443`, or with a
+    /// trailing slash or another case.
+    ///
+    /// This is checked where the value is read, not only where it's stored,
+    /// so a row stored before #49 is held to the same rule.
+    static func acceptedBaseURL(_ reported: String?, addedAs added: NtfyServerURL) -> String? {
+        guard let reported, reported.contains("://"),
+              let parsed = try? NtfyServerURL(reported),
+              parsed.hasSameOrigin(as: added) else { return nil }
+        return reported
+    }
 
     func topicHash(_ topic: String) -> String {
         NtfyTopicHash.hash(baseURL: hashBaseURL, topic: topic)

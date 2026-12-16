@@ -37,7 +37,9 @@ or its reported `base-url`, with default ports filled in. The match is exact, no
 suffix match. Hosts are compared ignoring case and a trailing dot (Pondscroll's
 `FaviconLoader.matches`). ntfy builds file URLs from its `base-url`, so a server added by
 IP address whose `base-url` is a domain name sees its own files as external. `/v1/config`
-doesn't report `base-url` (see `05-sync.md`), so that case stays until a server does.
+doesn't report `base-url` (see `05-sync.md`), and since #49 a reported one only counts when
+it's the same origin as the added address anyway (`29-reported-base-url.md`), so that case
+stays.
 
 **Credentials go to the reader's own server only.** For those requests, a redirect off
 that scheme, host and port is refused, so `Authorization` can't follow it. A request for

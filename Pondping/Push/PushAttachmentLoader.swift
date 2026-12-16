@@ -72,7 +72,7 @@ nonisolated struct PushAttachmentLoader: Sendable {
 
         if let existing = files.existingFile(for: attachment.localPath) { return existing }
 
-        let origin = AttachmentOrigin.of(url, serverAddresses: [server.baseURL, server.reportedBaseURL].compactMap { $0 })
+        let origin = AttachmentOrigin.of(url, serverAddresses: server.serverAddresses)
         let decision = Self.decide(attachment, origin: origin, preferences: preferences, now: now)
         guard case .download(let allowsExpensiveNetwork, let maxBytes) = decision else { return nil }
 

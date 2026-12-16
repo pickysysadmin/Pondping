@@ -49,12 +49,43 @@ struct NtfyServerTests {
 
     @Test("The server's reported base_url wins over the typed address for hashing")
     func hashPrefersServerBaseURL() throws {
-        let typed = try NtfyServerURL("192.168.1.10")
+        let typed = try NtfyServerURL("http://MyServer.internal:80")
         var server = NtfyServer(baseURL: typed)
-        #expect(server.hashBaseURL == "https://192.168.1.10")
+        #expect(server.hashBaseURL == "http://myserver.internal:80")
 
         server.config = NtfyServerConfig(baseURL: "http://myserver.internal")
         #expect(server.topicHash("mytopic") == "87c9cddf7b0105f5fe849bf084c6e600be0fde99be3223335199b4965bd7b735")
+    }
+
+    @Test(
+        "A reported base_url is accepted only for the same scheme, host and port (#49)",
+        arguments: [
+            ("https://ntfy.example.com", true),
+            ("https://ntfy.example.com/", true),
+            ("HTTPS://NTFY.example.com:443", true),
+            ("https://ntfy.example.com.", true),
+            ("http://ntfy.example.com", false),
+            ("https://ntfy.example.com:8443", false),
+            ("https://other.example", false),
+            ("https://ntfy.example.com.evil.example", false),
+            ("https://ntfy.example.com/sub", false),
+            ("https://user@ntfy.example.com", false),
+            ("ntfy.example.com", false),
+            ("ftp://ntfy.example.com", false),
+            ("not a url", false),
+        ]
+    )
+    func acceptedBaseURL(reported: String, accepted: Bool) throws {
+        let added = try NtfyServerURL("https://ntfy.example.com")
+        #expect((NtfyServer.acceptedBaseURL(reported, addedAs: added) == reported) == accepted)
+        #expect(NtfyServer.acceptedBaseURL(nil, addedAs: added) == nil)
+    }
+
+    @Test("A reported base_url on another origin doesn't change the hash (#49)")
+    func hashIgnoresOtherOrigin() throws {
+        let typed = try NtfyServerURL("https://hostile.example")
+        let server = NtfyServer(baseURL: typed, config: NtfyServerConfig(baseURL: "https://ntfy.example.com"))
+        #expect(server.hashBaseURL == "https://hostile.example")
     }
 
     // MARK: Base URL normalisation

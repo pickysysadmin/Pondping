@@ -25,11 +25,24 @@ struct RelayTargetsTests {
         #expect(targets.target(for: Self.alertsHash)?.subscription.id == subscription.id)
     }
 
-    @Test("The server's reported base-url wins over the typed address")
+    @Test("The server's reported base-url wins over the typed address when it's the same origin")
     func reportedBaseURLWins() {
-        let server = PushSample.server("https://192.168.1.10", reportedBaseURL: "https://ntfy.example.com")
+        let server = PushSample.server("https://ntfy.example.com:443", reportedBaseURL: "https://ntfy.example.com")
         let targets = RelayTargets(servers: [server], subscriptions: [PushSample.subscription("alerts")])
         #expect(targets.hashes == [Self.alertsHash])
+    }
+
+    @Test("F-d029f96f54: a server that reports another server's address can't take over its pushes")
+    func f_d029f96f54_reportedBaseURLCantClaimAnotherServer() {
+        let hostile = PushSample.server("https://hostile.example", id: UUID(), reportedBaseURL: "https://ntfy.example.com")
+        let honest = PushSample.server("https://ntfy.example.com", id: UUID())
+        let hostileAlerts = PushSample.subscription("alerts", serverID: hostile.id, sortOrder: 0)
+        let honestAlerts = PushSample.subscription("alerts", serverID: honest.id, sortOrder: 1)
+        let targets = RelayTargets(servers: [hostile, honest], subscriptions: [hostileAlerts, honestAlerts])
+
+        #expect(targets.hashes.count == 2)
+        #expect(targets.target(for: Self.alertsHash)?.subscription.id == honestAlerts.id)
+        #expect(targets.target(for: Self.alertsHash)?.server.id == honest.id)
     }
 
     @Test("A different port or scheme is a different hash, so it doesn't match")

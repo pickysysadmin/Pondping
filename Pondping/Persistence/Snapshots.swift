@@ -33,6 +33,16 @@ nonisolated struct ServerSnapshot: Sendable, Identifiable, Hashable {
         }
         return server
     }
+
+    /// The addresses an attachment URL must match to count as this server's
+    /// own: the added address, plus the reported `base-url` only when it
+    /// passes `NtfyServer.acceptedBaseURL` (#49). Own-server files download
+    /// without a tap and get the reader's credentials, so a raw reported value
+    /// here would send them to whatever host the server named.
+    var serverAddresses: [String] {
+        guard let url = try? NtfyServerURL(baseURL) else { return [baseURL] }
+        return [baseURL, NtfyServer.acceptedBaseURL(reportedBaseURL, addedAs: url)].compactMap { $0 }
+    }
 }
 
 // MARK: - Subscription

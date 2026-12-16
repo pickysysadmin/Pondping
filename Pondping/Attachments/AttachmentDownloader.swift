@@ -105,7 +105,7 @@ final class AttachmentDownloader {
             decision = AttachmentPolicy.decide(
                 attachment,
                 hasLocalCopy: local != nil,
-                origin: AttachmentOrigin.of(url, serverAddresses: Self.addresses(of: server)),
+                origin: AttachmentOrigin.of(url, serverAddresses: server.serverAddresses),
                 preferences: preferences(),
                 now: now(),
                 isAgedOut: isAgedOut(message)
@@ -203,7 +203,7 @@ final class AttachmentDownloader {
         guard let files, let attachment = message.attachment,
               let url = URL(string: attachment.url),
               ["https", "http"].contains(url.scheme?.lowercased() ?? "") else { return }
-        let origin = AttachmentOrigin.of(url, serverAddresses: Self.addresses(of: server))
+        let origin = AttachmentOrigin.of(url, serverAddresses: server.serverAddresses)
         let decision = AttachmentPolicy.decide(
             attachment,
             hasLocalCopy: files.existingFile(for: attachment.localPath) != nil,
@@ -280,10 +280,6 @@ final class AttachmentDownloader {
 
     private func isAgedOut(_ message: MessageSnapshot) -> Bool {
         retention().attachmentHasAgedOut(messageTime: message.time, isRead: message.isRead, now: now())
-    }
-
-    private static func addresses(of server: ServerSnapshot) -> [String] {
-        [server.baseURL, server.reportedBaseURL].compactMap { $0 }
     }
 
     /// - Parameter isUserInitiated: a tap ignores the reader's limit, so a

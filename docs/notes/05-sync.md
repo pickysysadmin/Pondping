@@ -92,7 +92,8 @@ today.
   carried the setting. So `reportedBaseURL` is always nil for a real server, and the
   topic hash uses the typed address. The sheet shows a note saying that address must
   match `base-url` in `server.yml` exactly, including any port. The mismatch warning
-  stays, for a server that ever does report one.
+  stays, for a server that ever does report one. Since #49 a reported `base-url` on
+  another scheme, host or port is ignored, not used (`29-reported-base-url.md`).
 - `usesRelay` is `!isNtfySH`. No UI sets it yet (see #12 and #13 below).
 
 **Subscribe.**

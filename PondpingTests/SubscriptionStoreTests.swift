@@ -22,15 +22,21 @@ struct SubscriptionStoreTests {
         #expect(try await store.servers().count == 1)
     }
 
-    @Test("A server's reported base URL feeds the topic hash")
+    @Test("A server's reported base URL feeds the topic hash, unless it names another origin")
     func reportedBaseURL() async throws {
         let store = try makeTestStore()
-        let server = try await store.addServer(try NtfyServerURL("http://192.168.1.5:8080"), authKind: .none, usesRelay: true)
+        let server = try await store.addServer(try NtfyServerURL("https://ntfy.example.com:443"), authKind: .none, usesRelay: true)
 
         try await store.setReportedBaseURL("https://ntfy.example.com", serverID: server.id)
-
         let stored = try #require(try await store.server(id: server.id)?.ntfyServer)
         #expect(stored.hashBaseURL == "https://ntfy.example.com")
+
+        // A row written before #49 could hold another host. Reading it back
+        // still ignores that.
+        try await store.setReportedBaseURL("https://192.168.1.5:8080", serverID: server.id)
+        let old = try #require(try await store.server(id: server.id))
+        #expect(old.ntfyServer?.hashBaseURL == "https://ntfy.example.com:443")
+        #expect(old.serverAddresses == ["https://ntfy.example.com:443"])
     }
 
     @Test("Subscriptions dedupe per server, append in order, and validate the topic")
