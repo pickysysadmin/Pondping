@@ -7,9 +7,11 @@
   every file under Pondping/ is copied into the bundle.
 
   ATS (#6): plain http:// is allowed only to local-network hosts (unqualified
-  names, .local, and IP addresses), where a self-hosted ntfy server often has
-  no certificate. No NSAllowsArbitraryLoads: http:// to a public hostname is
-  refused and the sidebar says why. See docs/notes/05-sync.md.
+  names, .local, and private, link-local and loopback IP addresses), where a
+  self-hosted ntfy server often has no certificate. ATS refuses a public IP
+  literal or hostname over http:// and the sidebar says why; checked on OS 27
+  and pinned by AppTransportSecurityTests (#51). No NSAllowsArbitraryLoads.
+  See docs/notes/05-sync.md and docs/notes/31-ats-local-networking.md.
 
   Background (#11): the "processing" mode and the task identifier are for
   retention's BGProcessingTask (RetentionPruner). iOS and iPadOS only; macOS

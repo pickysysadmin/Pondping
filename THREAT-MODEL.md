@@ -196,9 +196,11 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
     `KeychainCredentialStore.baseQuery`, `save`.
   - I24 Credentials are loaded only for the server being contacted, and not at all when its auth kind is none.
     Enforced: `Pondping/Push/PushHandler.swift` `handle(_:)`; `Pondping/Attachments/AttachmentDownloader.swift` `attempt`.
-  - I25 Both targets build sandboxed with the hardened runtime; ATS is relaxed only for local networking.
+  - I25 Both targets build sandboxed with the hardened runtime; ATS is relaxed only for local networking,
+    which on OS 27 means private, link-local and loopback addresses, bare names and `.local`, never a public IP
+    literal (#51, `docs/notes/31-ats-local-networking.md`).
     Enforced: `Pondping.xcodeproj/project.xcproj` (`ENABLE_APP_SANDBOX`, `ENABLE_HARDENED_RUNTIME`);
-    `Pondping-Info.plist` (`NSAllowsLocalNetworking`).
+    `Pondping-Info.plist` (`NSAllowsLocalNetworking`); pinned by `PondpingTests/AppTransportSecurityTests.swift`.
 - sinks: Keychain reads and writes.
 
 ### S7 Relay registration and push health check

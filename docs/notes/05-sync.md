@@ -68,8 +68,10 @@ the server's header and a sentence for its footer.
 **ATS: local networks only.** `NSAllowsLocalNetworking` is on and
 `NSAllowsArbitraryLoads` isn't. Apple's documentation says that key covers bare
 hostnames, `.local` names, and IPv4 and IPv6 addresses, which since iOS 17 are
-otherwise blocked. So a LAN server on `http://192.168.1.5` or `http://ntfy.local` works,
-and `http://ntfy.example.com` is refused with "Needs HTTPS".
+otherwise blocked. Only private, link-local and loopback addresses count, not public
+ones, as checked on OS 27 in #51 (`31-ats-local-networking.md`). So a LAN server on
+`http://192.168.1.5` or `http://ntfy.local` works, and `http://ntfy.example.com` or
+`http://203.0.113.5` is refused with "Needs HTTPS".
 
 **No trusting self-signed certificates.** A certificate problem gets a clear message,
 but there's no "trust anyway" option. That would need a store of pinned certificates and
