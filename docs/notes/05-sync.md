@@ -9,7 +9,7 @@ add-server and subscribe sheets.
 |------|----------|
 | `Networking/NtfyAPI.swift` | The `NtfyAPI` seam (poll, config, credential check, live events), `NtfyAPIFactory`, `NtfyClient`'s conformance, and `OfflineNtfyAPI` for test launches |
 | `Networking/NtfyClient.swift` | Adds `verifyCredentials()` (`GET /v1/account`) |
-| `Sync/SyncEngine.swift` | Catch-up polls, one live stream per server, per-server state, per-topic 403 flags, and how events are applied |
+| `Sync/SyncEngine.swift` | Catch-up polls, one live stream per server, per-server state, per-topic 403 and 400 flags (#58), and how events are applied |
 | `Sync/SyncProblem.swift` | Classifies errors as unauthorized (401), forbidden (403), unreachable, TLS, needs-HTTPS or other, with the sidebar's wording |
 | `Features/Subscriptions/SubscriptionManager.swift` | Connection test, add and remove server (with the Keychain), subscribe, unsubscribe, rename, random topic names |
 | `Features/Subscriptions/AddServerView.swift`, `SubscribeView.swift` | The sheets. `SubscribeView.swift` also holds `RenameTopicView` |
@@ -64,6 +64,26 @@ doesn't poll again, because `NtfySubscription` already resumes from the last id 
 sign-in, a server that can't be reached, and TLS. It adds `forbidden` (403) and
 `insecureConnection` (ATS refused a plain `http://` request). Each case has a title for
 the server's header and a sentence for its footer.
+
+**A refused `since=` marker (#58).** A catch-up poll that answers **400** to
+`since=<id>` is retried once with `since=all`, and upsert skips what's already stored.
+Checked against ntfy 2.38.3: a well-formed id the server doesn't know (a reset cache, a
+replaced server) returns the whole cache with a 200, but a malformed one returns
+`400 {"code":40008,"error":"invalid since parameter"}`. A real ntfy only hands out
+valid ids, so this needs a server with another id format (the stand-in server in #53
+used 11-character ids) or a corrupted marker. Before the fix, every catch-up for the
+topic failed while its stream stayed green, and the 400 counted as server-wide, so it
+also stopped the topics after it.
+- A 400, like a 403, is a problem with one topic. If the retry at `since=all` is refused
+  too, it's flagged in `topicProblems` (shown on the topic's row) and the other topics
+  carry on. Unlike a 403, the topic stays in the live stream, which sends no marker.
+- The marker isn't reset. It only moves forward in time, so it keeps the refused id
+  until a newer message arrives, and each catch-up polls the topic twice until then.
+  Resetting it would take a new store call for a case no real server is known to
+  produce.
+- There's no way to edit a server's address (only add or remove), so there's no
+  "address changed" moment to reset markers at. If editing an address is ever added,
+  clear its subscriptions' markers then too.
 
 **ATS: local networks only.** `NSAllowsLocalNetworking` is on and
 `NSAllowsArbitraryLoads` isn't. Apple's documentation says that key covers bare
@@ -140,6 +160,11 @@ running against an in-memory store. It covers:
   stream
 - reconnecting
 - stopping, and subscribing while live
+
+`SyncEngineHTTPTests`, in the same file, runs the engine over the real `NtfyClient` and
+`StubURLProtocol`, where the HTTP status matters: a 400 to `since=<id>` falls back to
+`since=all` and the next topic is still polled, a topic refused at `since=all` too is
+flagged without failing the server, and a 400 at `since=all` isn't retried (#58).
 
 `SubscriptionManagerTests` covers the connection test, the push warning, add and
 remove (including the Keychain), subscribing (refused or offline), rename, and random

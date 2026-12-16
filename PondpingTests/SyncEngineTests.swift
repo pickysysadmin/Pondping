@@ -408,3 +408,112 @@ struct SyncProblemTests {
         #expect(message.contains("502"))
     }
 }
+
+/// Catch-up through the real `NtfyClient` and `StubURLProtocol`, for what
+/// depends on the HTTP status a server answers with (#58).
+@MainActor
+@Suite("Sync engine over HTTP", .serialized)
+struct SyncEngineHTTPTests {
+
+    let store: SwiftDataStore
+    let alerts: SubscriptionSnapshot
+    let backups: SubscriptionSnapshot
+    let server: ServerSnapshot
+
+    init() async throws {
+        store = try makeTestStore()
+        server = try await store.addServer(try NtfyServerURL("https://ntfy.example.com"), authKind: .none, usesRelay: true)
+        alerts = try await store.addSubscription(topic: "alerts", serverID: server.id)
+        backups = try await store.addSubscription(topic: "backups", serverID: server.id)
+        // An 11-character id, as the stand-in server in #53 handed out. ntfy
+        // 2.38.3 refuses it as a `since=` marker.
+        try await store.upsert([ntfyEvent("short000001")], subscriptionID: alerts.id, advancesSyncMarker: true)
+    }
+
+    private func makeEngine() -> SyncEngine {
+        SyncEngine(
+            subscriptions: store, messages: store, credentials: EphemeralCredentialStore(),
+            makeAPI: { server, credentials in
+                NtfyClient(server: server, credentials: credentials, session: StubURLProtocol.makeSession())
+            }
+        )
+    }
+
+    private func ids(_ subscription: SubscriptionSnapshot) async throws -> Set<String> {
+        Set(try await store.messages(matching: MessageQuery(scope: .subscription(subscription.id))).map(\.id.ntfyID))
+    }
+
+    /// The server's answer to a malformed `since=`, as ntfy 2.38.3 sends it.
+    nonisolated private static let invalidSince = StubExchange.status(400, #"{"code":40008,"http":400,"error":"invalid since parameter"}"#)
+
+    nonisolated private static func lines(_ messages: [(id: String, topic: String, time: Int)]) -> StubExchange {
+        let body = messages.map { message in
+            #"{"id":"\#(message.id)","time":\#(message.time),"event":"message","topic":"\#(message.topic)","message":"body"}"#
+        }.joined(separator: "\n")
+        return .ok(body + "\n")
+    }
+
+    /// The topic and `since=` of each poll, in order.
+    private var polls: [String] {
+        StubURLProtocol.requests.map { "\($0.path) since=\($0.queryValue("since") ?? "-")" }
+    }
+
+    @Test("A refused since= marker falls back to since=all, and the next topic is still polled")
+    func refusedMarkerFallsBack() async throws {
+        StubURLProtocol.install { request in
+            switch (request.path, request.queryValue("since")) {
+            case ("/alerts/json", "short000001"): Self.invalidSince
+            case ("/alerts/json", "all"): Self.lines([("short000001", "alerts", 1_700_000_000), ("missed00001", "alerts", 1_700_000_100)])
+            case ("/backups/json", "all"): Self.lines([("backup00001", "backups", 1_700_000_050)])
+            default: .status(500, "unexpected request")
+            }
+        }
+        defer { StubURLProtocol.reset() }
+        let engine = makeEngine()
+
+        await engine.refresh()
+
+        #expect(polls == ["/alerts/json since=short000001", "/alerts/json since=all", "/backups/json since=all"])
+        #expect(try await ids(alerts) == ["short000001", "missed00001"], "the stored message isn't duplicated")
+        #expect(try await ids(backups) == ["backup00001"])
+        #expect(try await store.lastMessageID(for: alerts.id) == "missed00001", "a newer message moves the marker on")
+        #expect(engine.topicProblems.isEmpty)
+        #expect(engine.state(for: server.id) == .idle)
+    }
+
+    @Test("A topic refused even at since=all is flagged, and the other topics still sync")
+    func refusedTopicIsFlagged() async throws {
+        StubURLProtocol.install { request in
+            request.path == "/alerts/json"
+                ? Self.invalidSince
+                : Self.lines([("backup00001", "backups", 1_700_000_050)])
+        }
+        defer { StubURLProtocol.reset() }
+        let engine = makeEngine()
+
+        await engine.refresh()
+
+        #expect(polls == ["/alerts/json since=short000001", "/alerts/json since=all", "/backups/json since=all"])
+        #expect(try await ids(backups) == ["backup00001"])
+        let problem = try #require(engine.topicProblems[alerts.id])
+        guard case .other(let message) = problem else {
+            Issue.record("expected .other, got \(problem)")
+            return
+        }
+        #expect(message.contains("400"))
+        #expect(engine.state(for: server.id) == .idle, "one topic's 400 doesn't fail the server")
+    }
+
+    @Test("A 400 at since=all isn't retried")
+    func noRetryFromAll() async throws {
+        let fresh = try await store.addSubscription(topic: "fresh", serverID: server.id)
+        StubURLProtocol.install { _ in Self.invalidSince }
+        defer { StubURLProtocol.reset() }
+        let engine = makeEngine()
+
+        await engine.didSubscribe(fresh)
+
+        #expect(polls == ["/fresh/json since=all"])
+        #expect(engine.topicProblems[fresh.id] != nil)
+    }
+}

@@ -56,7 +56,9 @@ final class SyncEngine {
     private(set) var serverStates: [UUID: ServerState] = [:]
     /// Topics the server refused with a 403. They're left out of the stream,
     /// so one topic the account can't read doesn't fail the whole multi-topic
-    /// connection, and retried on the next refresh.
+    /// connection, and retried on the next refresh. A topic whose catch-up
+    /// got a 400 even at `since=all` (#58) is flagged here too, but stays in
+    /// the stream, which doesn't send a marker.
     private(set) var topicProblems: [UUID: SyncProblem] = [:]
     private(set) var isRefreshing = false
     /// True between `startLive()` and `stopLive()`.
@@ -147,22 +149,22 @@ final class SyncEngine {
     }
 
     /// Polls one server's subscriptions in turn. Returns the problem that
-    /// stopped it, if any. A 403 is a problem with one topic, recorded in
-    /// `topicProblems`, and the rest carry on. Anything else (a 401, an
-    /// unreachable server) would fail every topic the same way, so it stops.
+    /// stopped it, if any. A 403 or a 400 is a problem with one topic,
+    /// recorded in `topicProblems`, and the rest carry on (#58). Anything
+    /// else (a 401, an unreachable server) would fail every topic the same
+    /// way, so it stops.
     private func catchUp(_ server: ServerSnapshot, _ topics: [SubscriptionSnapshot]) async -> SyncProblem? {
         guard let api = api(for: server) else { return .other("The server's address is invalid.") }
         for subscription in topics {
             do {
-                let since = try await messages.lastMessageID(for: subscription.id).map(NtfySince.id) ?? .all
-                let batch = try await api.poll(topics: [subscription.topic], since: since)
+                let batch = try await pollSinceMarker(subscription, api)
                 try await apply(batch, to: subscription.id)
                 topicProblems[subscription.id] = nil
             } catch is CancellationError {
                 return nil
             } catch {
                 let problem = SyncProblem(error)
-                if problem == .forbidden {
+                if problem == .forbidden || error as? NtfyError == .httpFailure(status: 400) {
                     topicProblems[subscription.id] = problem
                     continue
                 }
@@ -170,6 +172,31 @@ final class SyncEngine {
             }
         }
         return nil
+    }
+
+    /// Polls a topic from its stored `since=` marker, and falls back to
+    /// `since=all` when the server refuses the marker (#58).
+    ///
+    /// ntfy answers a well-formed id it doesn't know with its whole cache,
+    /// but a malformed one with `400 invalid since parameter` (checked on
+    /// 2.38.3). A real ntfy only hands out valid ids, so this takes a server
+    /// with another id format or a corrupted marker. Without the fallback,
+    /// every catch-up for the topic failed the same way while its stream
+    /// stayed green, and missed messages were never fetched. Upsert skips
+    /// what's already stored, so the whole cache costs a bigger response
+    /// and nothing else.
+    ///
+    /// The marker isn't reset. It moves forward in time only, so it keeps the
+    /// refused id until a newer message arrives, and until then each catch-up
+    /// for the topic polls twice. Resetting it would take a new store call
+    /// for a case no real server is known to produce.
+    private func pollSinceMarker(_ subscription: SubscriptionSnapshot, _ api: any NtfyAPI) async throws -> [NtfyMessage] {
+        let since = try await messages.lastMessageID(for: subscription.id).map(NtfySince.id) ?? .all
+        do {
+            return try await api.poll(topics: [subscription.topic], since: since)
+        } catch NtfyError.httpFailure(status: 400) where since != .all {
+            return try await api.poll(topics: [subscription.topic], since: .all)
+        }
     }
 
     /// Catches up one topic that was just subscribed to: the server's cache
