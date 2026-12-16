@@ -155,7 +155,12 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
     empty, `.` or `..` segment resolves to nothing. Files get `completeUntilFirstUserAuthentication` protection and
     are excluded from backup. Enforced: `Pondping/Attachments/AttachmentFiles.swift` `relativePath`,
     `safeFileName`, `sanitized`, `url(for:)`, `install`.
-- sinks: network fetches, file writes in the App Group container, image decoding for previews.
+  - I17a Opening an attachment in Quick Look sends nothing off the device: an HTML or SVG file's remote
+    subresources and scripts aren't loaded. This is the OS's behaviour, checked on iOS and macOS 27.3
+    inside the app (#53, `docs/notes/32-quick-look-remote-loads.md`); `qlmanage` outside the app does fetch.
+    Enforced: the system Quick Look (no app code, no automated test); `Pondping/Features/Messages/AttachmentView.swift`
+    `quickLookPreview`.
+- sinks: network fetches, file writes in the App Group container, image decoding and Quick Look for previews.
 
 ### S4 Message rendering, links and actions
 - paths: `Pondping/Features/Messages/*.swift`, `Pondping/App/ExternalURL.swift`, `Pondping/App/AppEnvironment.swift`

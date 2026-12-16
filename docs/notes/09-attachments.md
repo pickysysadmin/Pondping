@@ -150,6 +150,11 @@ for `fx0m3`, whose server copy expired a minute after it was sent: that's the ac
 case in the UI. `fx0m15` has expired with no copy, and `fx1m3` is an external link on
 `files.elsewhere.example`.
 
+**Quick Look loads nothing remote (#53).** An HTML or SVG attachment can point at a
+publisher's server, but Pondping's preview, on iOS and on the Mac, blocks remote loads and
+scripts (OS 27.3). This is the OS's behaviour, not Pondping's, so re-check it after major
+releases. See `32-quick-look-remote-loads.md`.
+
 **#33 closed a gap:** the extension fetched only images, and background refresh never
 swept, so a pushed text file still expired overnight. See `20-background-attachments.md`.
 
