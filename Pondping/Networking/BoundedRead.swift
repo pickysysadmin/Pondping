@@ -47,13 +47,19 @@ nonisolated extension URLSession {
     /// - Parameter checkResponse: runs on the headers, before any of the body
     ///   is read. Whatever it throws is rethrown, so a refused status isn't
     ///   reported as an oversized error page, and the page isn't downloaded.
+    /// - Parameter followsRedirect: asked before each redirect. False hands
+    ///   the 3xx back as the response. The reader is the task's delegate, so
+    ///   a redirect rule has to live here rather than on the session (#50).
     func boundedData(
         for request: URLRequest,
         limit: Int,
         overflow: BodyOverflow,
+        followsRedirect: @escaping @Sendable (URLRequest) -> Bool = { _ in true },
         checkResponse: @escaping @Sendable (URLResponse) throws -> Void = { _ in }
     ) async throws -> (data: Data, response: URLResponse, isTruncated: Bool) {
-        let reader = BoundedBodyReader(limit: limit, overflow: overflow, checkResponse: checkResponse)
+        let reader = BoundedBodyReader(
+            limit: limit, overflow: overflow, followsRedirect: followsRedirect, checkResponse: checkResponse
+        )
         let task = dataTask(with: request)
         task.delegate = reader
         return try await withTaskCancellationHandler {
@@ -81,13 +87,31 @@ nonisolated private final class BoundedBodyReader: NSObject, URLSessionDataDeleg
 
     private let limit: Int
     private let overflow: BodyOverflow
+    private let followsRedirect: @Sendable (URLRequest) -> Bool
     private let checkResponse: @Sendable (URLResponse) throws -> Void
     private let state = OSAllocatedUnfairLock(initialState: State())
 
-    init(limit: Int, overflow: BodyOverflow, checkResponse: @escaping @Sendable (URLResponse) throws -> Void) {
+    init(
+        limit: Int,
+        overflow: BodyOverflow,
+        followsRedirect: @escaping @Sendable (URLRequest) -> Bool,
+        checkResponse: @escaping @Sendable (URLResponse) throws -> Void
+    ) {
         self.limit = limit
         self.overflow = overflow
+        self.followsRedirect = followsRedirect
         self.checkResponse = checkResponse
+    }
+
+    /// The completion-handler spelling, as in `SameOriginRedirectPolicy`.
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(followsRedirect(request) ? request : nil)
     }
 
     func start(_ continuation: CheckedContinuation<Result, any Error>) {

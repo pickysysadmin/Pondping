@@ -34,6 +34,7 @@
             "Networking/NtfyError.swift",
             "Networking/NtfyMessage.swift",
             "Networking/NtfyServer.swift",
+            "Networking/SameOriginRedirect.swift",
             "Persistence/Models.swift",
             "Persistence/Retention.swift",
             "Persistence/Snapshots.swift",

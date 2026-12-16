@@ -433,6 +433,28 @@ struct NtfyClientTests {
         }
     }
 
+    @Test("F-c4924de193: a bounded read hands back a redirect its rule refuses, and follows one it allows")
+    func f_c4924de193_boundedReadRedirects() async throws {
+        defer { StubURLProtocol.reset() }
+        let session = StubURLProtocol.makeSession()
+        let confirmed = URL(string: "https://hooks.example/run")!
+        var request = URLRequest(url: confirmed)
+        request.httpMethod = "POST"
+        request.httpBody = Data("open=1".utf8)
+        let rule: @Sendable (URLRequest) -> Bool = { MessageDetailView.followsActionRedirect($0, confirmed: confirmed) }
+
+        StubURLProtocol.installSequence([.redirect(to: URL(string: "http://192.168.1.1/apply.cgi")!, status: 307), .ok("ran")])
+        let refused = try await session.boundedData(for: request, limit: 1_024, overflow: .truncate, followsRedirect: rule)
+        #expect((refused.response as? HTTPURLResponse)?.statusCode == 307)
+        #expect(StubURLProtocol.requests.map(\.url.host) == ["hooks.example"])
+
+        StubURLProtocol.installSequence([.redirect(to: URL(string: "https://hooks.example/run/2")!, status: 307), .ok("ran")])
+        let followed = try await session.boundedData(for: request, limit: 1_024, overflow: .truncate, followsRedirect: rule)
+        #expect((followed.response as? HTTPURLResponse)?.statusCode == 200)
+        #expect(followed.data == Data("ran".utf8))
+        #expect(StubURLProtocol.requests.map(\.url.path) == ["/run", "/run/2"])
+    }
+
     @Test("The bounded read works on the shared session the app uses, not only the stub's")
     func boundedReadSharedSession() async throws {
         // A data: URL loads locally, so nothing reaches the network.

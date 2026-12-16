@@ -224,9 +224,12 @@ final class AttachmentDownloader {
         let id = message.id
         activity[id] = .downloading
         do {
+            // Only the reader's tap may end on another host (#50): the sweep
+            // chose this file for its origin, so a redirect can't move it.
             let temporary = try await fetcher.fetch(
                 url,
                 credentials: stored,
+                followsRedirectsOffOrigin: isUserInitiated && stored == nil,
                 allowsExpensiveNetwork: allowsExpensiveNetwork,
                 maxBytes: maxBytes
             )
@@ -292,7 +295,7 @@ final class AttachmentDownloader {
         case .waitingForWiFi: "Waiting for Wi-Fi."
         case .gone: "The server no longer has this file."
         case .httpFailure(let status): "The server answered \(status)."
-        case .redirectRefused: "The server redirected to another host, which Pondping doesn't follow with your sign-in."
+        case .redirectRefused: "The server redirected to another host, which Pondping doesn't follow with your sign-in or without a tap."
         case .offline: "Downloads are off in this test run."
         case .transport(let description): description
         case nil: error.localizedDescription

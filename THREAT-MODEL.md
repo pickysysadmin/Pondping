@@ -143,10 +143,11 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
   - I14 Automatic downloads skip an attachment whose scheme, host and port differ from the subscription's server;
     an external one downloads only on the reader's tap. Enforced: `Pondping/Attachments/AttachmentPolicy.swift`
     `AttachmentPolicy.decide`, `AttachmentOrigin.of`.
-  - I15 Credentials are attached only when the attachment is on the server's origin, and with credentials a
-    redirect to another origin is refused. Enforced: `Pondping/Attachments/AttachmentDownloader.swift` `attempt`;
+  - I15 Credentials are attached only when the attachment is on the server's origin. A redirect to another
+    origin is refused with credentials and for every automatic download; only a tap without credentials follows
+    one (#50). Enforced: `Pondping/Attachments/AttachmentDownloader.swift` `attempt`;
     `Pondping/Push/PushAttachmentLoader.swift` `load`; `Pondping/Attachments/AttachmentFetcher.swift`
-    `RedirectPolicy`.
+    `redirectPolicy`; `Pondping/Networking/SameOriginRedirect.swift`.
   - I16 Only `http`/`https` attachment URLs are fetched, and the size cap is checked against `Content-Length` and
     again while streaming to disk in 256 KB chunks; the NSE's cap is never above its own `sizeLimit`. Enforced:
     `Pondping/Attachments/AttachmentFetcher.swift` `fetch`; `Pondping/Push/PushAttachmentLoader.swift` `decide`.
@@ -164,8 +165,10 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
   - I18 Markdown images are never fetched: an image run becomes a link to its URL. Enforced:
     `Pondping/Features/Messages/MarkdownDocument.swift` `neutraliseImage`.
   - I19 An `http` action is sent only after the reader confirms it, only to an `http`/`https` URL, on an
-    ephemeral session without the reader's credentials. Enforced: `Pondping/Features/Messages/MessageDetailView.swift`
-    `perform` (`pendingHTTPAction`), `send`, `actionSession`; `Pondping/Features/Messages/MessageText.swift`
+    ephemeral session without the reader's credentials, and a redirect is followed only on the confirmed scheme,
+    host and port (#50). Enforced: `Pondping/Features/Messages/MessageDetailView.swift`
+    `perform` (`pendingHTTPAction`), `send`, `actionSession`, `followsActionRedirect`;
+    `Pondping/Networking/BoundedRead.swift` `boundedData`; `Pondping/Features/Messages/MessageText.swift`
     `NtfyAction.httpRequest`, `URL.isWebURL`.
   - I20 `view` and `click` URLs (any scheme) open through the system only on a reader's tap, and a notification's
     view action is looked up in the stored message by index. Enforced: `Pondping/Features/Messages/MessageDetailView.swift`

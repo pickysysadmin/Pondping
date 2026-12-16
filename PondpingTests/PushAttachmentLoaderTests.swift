@@ -110,6 +110,8 @@ struct PushAttachmentLoaderTests {
         #expect(request.credentials == .token("tk_reader"))
         #expect(request.allowsExpensiveNetwork == false)
         #expect(request.maxBytes == AttachmentSizeLimit.mb5.bytes)
+        // Nobody tapped: a redirect can't take it off the server (F-3ddd8f45bc, #50).
+        #expect(!request.followsRedirectsOffOrigin)
     }
 
     @Test("The cap is the reader's or 5 MB, whichever is smaller")

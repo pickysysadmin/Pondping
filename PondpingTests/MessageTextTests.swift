@@ -169,4 +169,28 @@ struct MessageTextTests {
         #expect(MessageDetailView.actionTimeout <= 60)
         #expect(MessageDetailView.actionBodyLimit <= 64 << 10)
     }
+
+    @Test("F-c4924de193: the action's redirect rule keeps a confirmed request on the host it showed")
+    func f_c4924de193_actionRedirectStaysOnHost() {
+        let confirmed = URL(string: "https://hooks.example/run")!
+        func follows(_ target: String) -> Bool {
+            MessageDetailView.followsActionRedirect(URLRequest(url: URL(string: target)!), confirmed: confirmed)
+        }
+        #expect(follows("https://hooks.example/run/2"))
+        #expect(follows("https://HOOKS.example./other"))
+        #expect(!follows("http://hooks.example/run"))
+        #expect(!follows("https://hooks.example:8443/run"))
+        #expect(!follows("http://192.168.1.1/apply.cgi"))
+        #expect(!follows("https://evil.example/run"))
+    }
+
+    @Test("F-c4924de193: a redirect that wasn't followed says where the server pointed")
+    func f_c4924de193_refusedRedirectStatus() throws {
+        let url = URL(string: "https://hooks.example/run")!
+        let redirect = try #require(HTTPURLResponse(url: url, statusCode: 307, httpVersion: nil, headerFields: ["Location": "http://192.168.1.1/apply.cgi"]))
+        #expect(MessageDetailView.actionStatus(label: "Open door", response: redirect)
+                == "Open door: the server redirected to 192.168.1.1, which Pondping didn't follow.")
+        let ok = try #require(HTTPURLResponse(url: url, statusCode: 204, httpVersion: nil, headerFields: nil))
+        #expect(MessageDetailView.actionStatus(label: "Open door", response: ok) == "Open door: done.")
+    }
 }

@@ -213,7 +213,8 @@ back from the detail keeps the view instance, so it still doesn't load twice.
     method (POST by default), headers and body, and **never the server's
     credentials**. Only `http` and `https` URLs are sent. The result shows under the
     buttons. This is the only new way the app sends anything off the device, and it
-    only happens when the reader taps and then confirms.
+    only happens when the reader taps and then confirms. Since #50 a redirect is
+    followed only on the confirmed scheme, host and port (`30-redirects.md`).
   - `broadcast` (Android-only) and unknown kinds get no button.
 - **The attachment slot** shows the name and size, without fetching anything. #10
   fills it.

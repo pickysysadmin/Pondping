@@ -81,9 +81,11 @@ nonisolated struct PushAttachmentLoader: Sendable {
             login = (try? credentials.load(for: address)) ?? nil
         }
         do {
+            // Nobody tapped, so no redirect off the server's origin (#50).
             let temporary = try await fetcher.fetch(
                 url,
                 credentials: login,
+                followsRedirectsOffOrigin: false,
                 allowsExpensiveNetwork: allowsExpensiveNetwork,
                 maxBytes: maxBytes
             )

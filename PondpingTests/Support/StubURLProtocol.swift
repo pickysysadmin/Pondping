@@ -17,11 +17,18 @@ nonisolated struct StubExchange: Sendable {
     var chunks: [Data] = []
     /// After the chunks, fail the load with this instead of finishing it.
     var failure: URLError.Code?
+    /// Answer with `status` (a 3xx) and this `Location`, through the
+    /// protocol's redirect callback, so the session's redirect delegate is
+    /// asked as it would be on the network (#50).
+    var redirect: URL?
 
     static func ok(_ body: Data) -> StubExchange { StubExchange(chunks: [body]) }
     static func ok(_ text: String) -> StubExchange { .ok(Data(text.utf8)) }
     static func status(_ code: Int, _ text: String = "") -> StubExchange {
         StubExchange(status: code, chunks: [Data(text.utf8)])
+    }
+    static func redirect(to url: URL, status: Int = 302) -> StubExchange {
+        StubExchange(status: status, headers: ["Location": url.absoluteString], redirect: url)
     }
     static func stream(_ lines: [Data], then failure: URLError.Code? = nil) -> StubExchange {
         StubExchange(headers: ["Content-Type": "application/x-ndjson; charset=utf-8"], chunks: lines, failure: failure)
@@ -120,6 +127,17 @@ nonisolated final class StubURLProtocol: URLProtocol, @unchecked Sendable {
             httpVersion: "HTTP/1.1",
             headerFields: exchange.headers
         )!
+        if let target = exchange.redirect {
+            var next = request
+            next.url = target
+            client?.urlProtocol(self, wasRedirectedTo: next, redirectResponse: response)
+            // A delegate that refuses gets the 3xx as the response, and the
+            // session waits for this load to deliver it, as CFNetwork does.
+            // One that follows has moved to a new load, and ignores these.
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         for chunk in exchange.chunks {
             client?.urlProtocol(self, didLoad: chunk)

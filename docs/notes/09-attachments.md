@@ -46,6 +46,10 @@ that scheme, host and port is refused, so `Authorization` can't follow it. A req
 an external link carries no credentials and follows redirects. Both use an ephemeral
 session, the same rule as action buttons (#7).
 
+> **Changed in #50.** An automatic download refuses a redirect off the file's origin too,
+> with or without credentials, so a server can't bounce a no-tap download to another host.
+> Only a tap without credentials follows one anywhere. See `30-redirects.md`.
+
 **Policy: Always, Wi-Fi Only or Never, plus a size cap of 5, 15 or 50 MB, or no limit.**
 The defaults are **Always and 15 MB**. 15 MB is ntfy's default `attachment-file-size-limit`,
 so out of the box everything a stock server accepts downloads. A default of Wi-Fi Only

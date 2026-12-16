@@ -14,8 +14,9 @@ nonisolated enum AttachmentFetchError: Error, Equatable {
     /// 404 or 410: the server's copy has gone, usually because it expired.
     case gone
     case httpFailure(status: Int)
-    /// A redirect off the server, refused because the request carried the
-    /// reader's credentials.
+    /// A redirect off the file's scheme, host and port, refused because the
+    /// request carried the reader's credentials, or because nobody tapped
+    /// for it (#50).
     case redirectRefused
     /// Offline test runs, which must never reach the network.
     case offline
@@ -26,14 +27,19 @@ nonisolated enum AttachmentFetchError: Error, Equatable {
 nonisolated protocol AttachmentFetching: Sendable {
     /// - Parameters:
     ///   - credentials: sent only when the file is on the reader's own server.
-    ///     A redirect anywhere else is then refused, so the `Authorization`
-    ///     header can't follow it.
+    ///   - followsRedirectsOffOrigin: true only for a reader's tap that sends
+    ///     no credentials. Otherwise a redirect off the file's scheme, host and
+    ///     port is refused (`SameOriginRedirect`): credentials can't follow
+    ///     it, and an automatic download, allowed because the file was on the
+    ///     server's origin, can't end up somewhere else (#50). Ignored when
+    ///     `credentials` is set.
     ///   - maxBytes: enforced while reading, as well as against
     ///     `Content-Length`.
     /// - Returns: a temporary file the caller moves into place.
     func fetch(
         _ url: URL,
         credentials: NtfyCredentials?,
+        followsRedirectsOffOrigin: Bool,
         allowsExpensiveNetwork: Bool,
         maxBytes: Int64?
     ) async throws -> URL
@@ -78,6 +84,7 @@ nonisolated struct AttachmentFetcher: AttachmentFetching {
     func fetch(
         _ url: URL,
         credentials: NtfyCredentials?,
+        followsRedirectsOffOrigin: Bool,
         allowsExpensiveNetwork: Bool,
         maxBytes: Int64?
     ) async throws -> URL {
@@ -88,7 +95,7 @@ nonisolated struct AttachmentFetcher: AttachmentFetching {
         if let credentials {
             request.setValue(credentials.authorizationHeader, forHTTPHeaderField: "Authorization")
         }
-        let redirects = RedirectPolicy(allowsOtherHosts: credentials == nil, origin: url)
+        let redirects = Self.redirectPolicy(for: url, credentials: credentials, followsRedirectsOffOrigin: followsRedirectsOffOrigin)
 
         let bytes: URLSession.AsyncBytes
         let response: URLResponse
@@ -145,6 +152,16 @@ nonisolated struct AttachmentFetcher: AttachmentFetching {
         return temporary
     }
 
+    /// Credentials win over the flag, so a caller can't send them off the
+    /// server by asking for redirects (#50).
+    static func redirectPolicy(
+        for url: URL,
+        credentials: NtfyCredentials?,
+        followsRedirectsOffOrigin: Bool
+    ) -> SameOriginRedirectPolicy {
+        SameOriginRedirectPolicy(origin: url, isEnforced: credentials != nil || !followsRedirectsOffOrigin)
+    }
+
     private static func translate(_ error: URLError) -> any Error {
         if error.code == .cancelled { return CancellationError() }
         // Set when the request was refused for being on an expensive or
@@ -154,46 +171,15 @@ nonisolated struct AttachmentFetcher: AttachmentFetching {
     }
 }
 
-/// Follows redirects on the file's own scheme, host and port only, when the
-/// request carries credentials. URLSession would otherwise send the
-/// `Authorization` header on to wherever the server pointed. Adapted from
-/// Pondscroll's `SameHostRedirectPolicy`.
-nonisolated private final class RedirectPolicy: NSObject, URLSessionTaskDelegate, Sendable {
-
-    let allowsOtherHosts: Bool
-    let origin: URL
-
-    init(allowsOtherHosts: Bool, origin: URL) {
-        self.allowsOtherHosts = allowsOtherHosts
-        self.origin = origin
-    }
-
-    /// The completion-handler spelling, as in Pondscroll: the `async` form
-    /// crashed SILGen emitting its Objective-C thunk.
-    func urlSession(
-        _ session: URLSession,
-        task: URLSessionTask,
-        willPerformHTTPRedirection response: HTTPURLResponse,
-        newRequest request: URLRequest,
-        completionHandler: @escaping (URLRequest?) -> Void
-    ) {
-        guard !allowsOtherHosts else {
-            completionHandler(request)
-            return
-        }
-        guard let url = request.url,
-              AttachmentOrigin.of(url, serverAddresses: [origin.absoluteString]) == .server else {
-            // Refusing hands the 3xx back, which `fetch` reports.
-            completionHandler(nil)
-            return
-        }
-        completionHandler(request)
-    }
-}
-
 /// For offline test runs. Fails every fetch, so nothing reaches the network.
 nonisolated struct OfflineAttachmentFetcher: AttachmentFetching {
-    func fetch(_ url: URL, credentials: NtfyCredentials?, allowsExpensiveNetwork: Bool, maxBytes: Int64?) async throws -> URL {
+    func fetch(
+        _ url: URL,
+        credentials: NtfyCredentials?,
+        followsRedirectsOffOrigin: Bool,
+        allowsExpensiveNetwork: Bool,
+        maxBytes: Int64?
+    ) async throws -> URL {
         throw AttachmentFetchError.offline
     }
 }

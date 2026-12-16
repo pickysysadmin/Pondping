@@ -342,18 +342,19 @@ struct MessageDetailView: View {
     }
 
     private func send(_ action: NtfyAction) async {
-        guard let request = action.httpRequest() else { return }
+        guard let request = action.httpRequest(), let url = request.url else { return }
         actionStatus = "Sending…"
         do {
             // Only the status is shown. The body is the publisher's to
             // choose, so a little is read and the rest dropped unread (#48).
+            // The reader confirmed one host, so a redirect stays on it (#50).
             let (_, response, _) = try await Self.actionSession.boundedData(
-                for: request, limit: Self.actionBodyLimit, overflow: .truncate
+                for: request,
+                limit: Self.actionBodyLimit,
+                overflow: .truncate,
+                followsRedirect: { Self.followsActionRedirect($0, confirmed: url) }
             )
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            actionStatus = (200..<300).contains(status)
-                ? "\(action.label): done."
-                : "\(action.label): the server answered \(status)."
+            actionStatus = Self.actionStatus(label: action.label, response: response)
         } catch {
             actionStatus = "\(action.label): \(error.localizedDescription)"
         }
@@ -375,6 +376,32 @@ struct MessageDetailView: View {
 
     /// The most of an action's response read (#48). Only its status is used.
     nonisolated static let actionBodyLimit = 64 << 10
+
+    /// The confirmation showed one host, so a redirect is followed only on
+    /// that scheme, host and port (#50).
+    nonisolated static func followsActionRedirect(_ request: URLRequest, confirmed url: URL) -> Bool {
+        SameOriginRedirect.allows(request.url, from: url)
+    }
+
+    /// What the reader sees after an `http` action. A 3xx here is a redirect
+    /// off the confirmed host that wasn't followed (#50), so it names where
+    /// the server pointed rather than giving a bare status.
+    nonisolated static func actionStatus(label: String, response: URLResponse) -> String {
+        let http = response as? HTTPURLResponse
+        let status = http?.statusCode ?? 0
+        switch status {
+        case 200..<300:
+            return "\(label): done."
+        case 300..<400:
+            let location = (http?.value(forHTTPHeaderField: "Location")).flatMap { URL(string: $0, relativeTo: http?.url) }
+            if let host = location?.host() {
+                return "\(label): the server redirected to \(host), which Pondping didn't follow."
+            }
+            return "\(label): the server answered \(status)."
+        default:
+            return "\(label): the server answered \(status)."
+        }
+    }
 
     nonisolated static func confirmation(for action: NtfyAction) -> String {
         let request = action.httpRequest()

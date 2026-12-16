@@ -13,6 +13,7 @@ nonisolated final class FakeAttachmentFetcher: AttachmentFetching, @unchecked Se
     struct Request: Sendable, Equatable {
         let url: URL
         let credentials: NtfyCredentials?
+        var followsRedirectsOffOrigin = false
         let allowsExpensiveNetwork: Bool
         let maxBytes: Int64?
     }
@@ -34,9 +35,21 @@ nonisolated final class FakeAttachmentFetcher: AttachmentFetching, @unchecked Se
         lock.withLock { self.hook = hook }
     }
 
-    func fetch(_ url: URL, credentials: NtfyCredentials?, allowsExpensiveNetwork: Bool, maxBytes: Int64?) async throws -> URL {
+    func fetch(
+        _ url: URL,
+        credentials: NtfyCredentials?,
+        followsRedirectsOffOrigin: Bool,
+        allowsExpensiveNetwork: Bool,
+        maxBytes: Int64?
+    ) async throws -> URL {
         let (responder, hook) = lock.withLock { () -> (@Sendable (URL) throws -> Data, (@Sendable () async -> Void)?) in
-            recorded.append(Request(url: url, credentials: credentials, allowsExpensiveNetwork: allowsExpensiveNetwork, maxBytes: maxBytes))
+            recorded.append(Request(
+                url: url,
+                credentials: credentials,
+                followsRedirectsOffOrigin: followsRedirectsOffOrigin,
+                allowsExpensiveNetwork: allowsExpensiveNetwork,
+                maxBytes: maxBytes
+            ))
             return (self.responder, self.hook)
         }
         await hook?()
@@ -187,6 +200,32 @@ struct AttachmentDownloaderTests {
         // No size declared, so the hard ceiling (F-e6931625cc, #48).
         #expect(fetcher.requests.first?.maxBytes == AttachmentPolicy.hardCeiling)
         #expect(try await snapshot(id).attachment?.localPath != nil)
+    }
+
+    @Test("F-3ddd8f45bc: an automatic download from a server with no sign-in doesn't follow redirects off it")
+    func f_3ddd8f45bc_automaticWithoutCredentialsStaysOnOrigin() async throws {
+        let open = try await store.addServer(try NtfyServerURL("https://open.example"), authKind: .none, usesRelay: false)
+        let topic = try await store.addSubscription(topic: "news", serverID: open.id)
+        let attachment = attachment("a.png", url: "https://open.example/file/a.png")
+        try await store.upsert([Sample.message("o1", attachment: attachment)], subscriptionID: topic.id, advancesSyncMarker: true)
+        let downloader = makeDownloader()
+
+        await downloader.downloadPending()
+        let request = try #require(fetcher.requests.first)
+        #expect(request.credentials == nil)
+        #expect(!request.followsRedirectsOffOrigin)
+    }
+
+    @Test("F-3ddd8f45bc: only a tap without credentials may follow a redirect off the file's origin")
+    func f_3ddd8f45bc_onlyAnAnonymousTapFollows() async throws {
+        let downloader = makeDownloader()
+        try await receive("own", attachment("own.png"))
+        await downloader.downloadPending()
+        let external = try await receive("ext", attachment("report.pdf", url: "https://cdn.example/report.pdf", size: nil, expiresIn: nil))
+        await downloader.download(external)
+
+        #expect(fetcher.requests.map(\.followsRedirectsOffOrigin) == [false, true])
+        #expect(fetcher.requests.map(\.credentials) == [.token("tk_reader"), nil])
     }
 
     @Test(
