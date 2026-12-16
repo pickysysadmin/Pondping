@@ -25,14 +25,30 @@ import SwiftData
 actor SwiftDataStore: SubscriptionStore, MessageStore {
 
     nonisolated let modelContainer: ModelContainer
-    let modelContext: ModelContext
+
+    /// Built on first use, inside the actor's isolation, not in `init` (#56).
+    ///
+    /// A synchronous actor `init` runs on its caller's thread, and
+    /// `AppEnvironment` builds the store on the main actor (as do the tests). A
+    /// context made there binds to the main queue, and its first use on the
+    /// cooperative pool makes SwiftData log "Unbinding from the main queue".
+    /// Created lazily, it's made on the thread that will use it. Ported from
+    /// Pondscroll's fix for the same bug (its #122).
+    private(set) lazy var modelContext: ModelContext = {
+        contextWasCreatedOnMainThread = Thread.isMainThread
+        let context = ModelContext(modelContainer)
+        // Saves are explicit, so a write is visible to the other process at a
+        // known point rather than whenever autosave runs.
+        context.autosaveEnabled = false
+        return context
+    }()
+
+    /// Where `modelContext` was built: nil until first use.
+    /// `StoreThreadingTests` reads it.
+    private(set) var contextWasCreatedOnMainThread: Bool?
 
     init(modelContainer: ModelContainer) {
         self.modelContainer = modelContainer
-        self.modelContext = ModelContext(modelContainer)
-        // Saves are explicit, so a write is visible to the other process at a
-        // known point rather than whenever autosave runs.
-        self.modelContext.autosaveEnabled = false
     }
 
     /// Tombstones the bulk deletes owe (#42), written once the batch deletes

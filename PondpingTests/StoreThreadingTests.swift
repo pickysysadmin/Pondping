@@ -29,6 +29,19 @@ struct StoreThreadingTests {
         #expect(await store.runsOnMainThread() == false)
     }
 
+    /// #56: a context made in `init` was made on main, because a synchronous
+    /// actor init runs on its caller's thread. SwiftData then logged
+    /// "Unbinding from the main queue" on its first use off main.
+    @Test("A store built on the main actor creates its context off the main thread")
+    @MainActor
+    func contextCreatedOffMain() async throws {
+        let store = try makeTestStore()
+
+        #expect(await store.contextWasCreatedOnMainThread == nil)
+        _ = try await store.servers()
+        #expect(await store.contextWasCreatedOnMainThread == false)
+    }
+
     @Test("A long store call doesn't stall the main actor")
     func mainActorKeepsRunning() async throws {
         let store = try makeTestStore()

@@ -21,6 +21,14 @@ boundary, a versioned schema with an empty plan from day one, per-subscription
 `fetchCount` for unread counts (Pondscroll #89), a mark-all-read cutoff instead of
 `.now`, and a fixture decoded through the real `NtfyMessage` path.
 
+**The store's `ModelContext` is created on first use, not in `init`** (#56, ported from
+Pondscroll #122). A synchronous actor `init` runs on its caller's thread, and the app and
+the tests build the store on the main actor. A context made there is bound to the main
+queue, and its first use on the cooperative pool made SwiftData log "Unbinding from the
+main queue" (274 times per unit run, and once at app launch). `modelContext` is a
+`lazy var`, so it's made on the actor's own executor. `contextWasCreatedOnMainThread`
+lets `StoreThreadingTests` pin it. Don't move the context back into `init`.
+
 **Rows refer to each other by id.** `Subscription.serverID` and `Message.subscriptionID` are
 UUID columns, not SwiftData relationships, as in Pondscroll. Deletes cascade by hand in
 the store. Message uniqueness is `#Unique([\.subscriptionID, \.ntfyID])`, because two
