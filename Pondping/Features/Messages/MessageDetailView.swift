@@ -345,7 +345,11 @@ struct MessageDetailView: View {
         guard let request = action.httpRequest() else { return }
         actionStatus = "Sending…"
         do {
-            let (_, response) = try await Self.actionSession.data(for: request)
+            // Only the status is shown. The body is the publisher's to
+            // choose, so a little is read and the rest dropped unread (#48).
+            let (_, response, _) = try await Self.actionSession.boundedData(
+                for: request, limit: Self.actionBodyLimit, overflow: .truncate
+            )
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             actionStatus = (200..<300).contains(status)
                 ? "\(action.label): done."
@@ -357,7 +361,20 @@ struct MessageDetailView: View {
 
     /// Ephemeral: no cookies or cache shared with anything else, so an action
     /// URL learns nothing about the reader beyond the request itself.
-    private static let actionSession = URLSession(configuration: .ephemeral)
+    ///
+    /// The resource timeout bounds the whole exchange (#48). The default is
+    /// seven days, and the request timeout only counts idle time, so a host
+    /// that trickled its answer would leave "Sending…" up for good.
+    nonisolated static let actionSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForResource = actionTimeout
+        return URLSession(configuration: configuration)
+    }()
+
+    nonisolated static let actionTimeout: TimeInterval = 60
+
+    /// The most of an action's response read (#48). Only its status is used.
+    nonisolated static let actionBodyLimit = 64 << 10
 
     nonisolated static func confirmation(for action: NtfyAction) -> String {
         let request = action.httpRequest()

@@ -161,4 +161,12 @@ struct MessageTextTests {
         #expect(groups[2].title == groups[2].title.uppercased())
         #expect(groups[2].title.contains("2027"))
     }
+
+    @Test("F-8d2fa7f753: an http action's response is bounded in time and size (#48)")
+    func f_8d2fa7f753_actionBounds() {
+        let configuration = MessageDetailView.actionSession.configuration
+        #expect(configuration.timeoutIntervalForResource == MessageDetailView.actionTimeout)
+        #expect(MessageDetailView.actionTimeout <= 60)
+        #expect(MessageDetailView.actionBodyLimit <= 64 << 10)
+    }
 }

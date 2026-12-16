@@ -28,6 +28,7 @@
             "Features/Messages/MarkdownDocument.swift",
             "Features/Messages/MessageText.swift",
             "Features/Settings/SettingsStoring.swift",
+            "Networking/BoundedRead.swift",
             "Networking/NtfyClient.swift",
             "Networking/NtfyCredentialStore.swift",
             "Networking/NtfyError.swift",

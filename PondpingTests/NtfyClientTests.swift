@@ -304,4 +304,154 @@ struct NtfyClientTests {
         } catch NtfyError.streamEnded {}
         #expect(titles == ["Nightly backup"])
     }
+
+    // MARK: Security audit, #48
+
+    /// One poll line padded to about `size` bytes, newline included.
+    nonisolated private static func pollLine(_ index: Int, size: Int = 1_024) -> Data {
+        let head = #"{"id":"m\#(String(format: "%07d", index))","time":1700000000,"event":"message","topic":"alerts","message":""#
+        let tail = "\"}\n"
+        return Data((head + String(repeating: "x", count: max(0, size - head.utf8.count - tail.utf8.count)) + tail).utf8)
+    }
+
+    /// A body split into chunks, as a network would deliver it.
+    nonisolated private static func chunked(_ body: Data, size: Int = 256 * 1024) -> StubExchange {
+        StubExchange(chunks: stride(from: 0, to: body.count, by: size).map { body.subdata(in: $0..<min($0 + size, body.count)) })
+    }
+
+    @Test("F-fece639150: a poll past its cap keeps the complete lines, oldest first, and drops the cut one")
+    func f_fece639150_pollTruncates() async throws {
+        let lineSize = 1_024
+        let total = NtfyClient.pollBodyLimit / lineSize + 500
+        var body = Data(capacity: total * lineSize)
+        for index in 0..<total { body.append(Self.pollLine(index, size: lineSize)) }
+        let exchange = Self.chunked(body)
+        StubURLProtocol.install { _ in exchange }
+        defer { StubURLProtocol.reset() }
+
+        let messages = try await makeClient().poll(topics: ["alerts"])
+
+        // Exactly the lines that fit whole: the limit falls on a line
+        // boundary here, so the cut line is the one that starts at it.
+        let fitting = NtfyClient.pollBodyLimit / lineSize
+        #expect(messages.count == fitting)
+        #expect(messages.first?.id == "m0000000")
+        #expect(messages.last?.id == "m\(String(format: "%07d", fitting - 1))")
+    }
+
+    @Test("F-fece639150: a poll that is one endless line yields nothing, not a crash or an error")
+    func f_fece639150_pollEndlessLine() async throws {
+        let body = Data(repeating: UInt8(ascii: "x"), count: NtfyClient.pollBodyLimit + 1_000)
+        let exchange = Self.chunked(body)
+        StubURLProtocol.install { _ in exchange }
+        defer { StubURLProtocol.reset() }
+        #expect(try await makeClient().poll(topics: ["alerts"]).isEmpty)
+    }
+
+    @Test("F-fece639150: a single-message response past 1 MB is refused, the extension's path")
+    func f_fece639150_messageTooLarge() async throws {
+        var body = Fixture.data("ntfy-message-full")
+        body.append(contentsOf: [0x0A])
+        body.append(Data(repeating: 0x20, count: NtfyClient.singleBodyLimit))
+        let exchange = Self.chunked(body)
+        StubURLProtocol.install { _ in exchange }
+        defer { StubURLProtocol.reset() }
+
+        await #expect(throws: NtfyError.malformedResponse("the response exceeded \(NtfyClient.singleBodyLimit) bytes")) {
+            try await makeClient().message(id: "sPs71M8A2T", topic: "backups")
+        }
+    }
+
+    @Test("F-fece639150: a declared Content-Length past the cap is refused before the body is read")
+    func f_fece639150_declaredLength() async throws {
+        StubURLProtocol.install { _ in
+            StubExchange(headers: ["Content-Length": "\(500 << 20)"], chunks: [Fixture.data("ntfy-message-full")])
+        }
+        defer { StubURLProtocol.reset() }
+        await #expect(throws: NtfyError.self) {
+            try await makeClient().message(id: "sPs71M8A2T", topic: "backups")
+        }
+    }
+
+    @Test("F-fece639150: a config response past 1 MB is refused")
+    func f_fece639150_configTooLarge() async throws {
+        let exchange = Self.chunked(Data(repeating: 0x20, count: NtfyClient.singleBodyLimit + 1))
+        StubURLProtocol.install { _ in exchange }
+        defer { StubURLProtocol.reset() }
+        await #expect(throws: NtfyError.self) { try await makeClient().config() }
+    }
+
+    @Test("F-fece639150: the status is checked before the body, so a huge 404 page is still a 404")
+    func f_fece639150_statusFirst() async throws {
+        var notFound = Self.chunked(Data(repeating: 0x20, count: NtfyClient.singleBodyLimit + 1))
+        notFound.status = 404
+        let exchange = notFound
+        StubURLProtocol.install { _ in exchange }
+        defer { StubURLProtocol.reset() }
+        #expect(try await makeClient().config() == nil, "a 404 means no config endpoint")
+    }
+
+    @Test("X-539e099878: clear, delete and the account check succeed on a huge body they never read")
+    func x_539e099878_discardedBodies() async throws {
+        let exchange = Self.chunked(Data(repeating: 0x20, count: 4 << 20))
+        StubURLProtocol.install { _ in exchange }
+        defer { StubURLProtocol.reset() }
+        let client = makeClient()
+        try await client.clear(topic: "alerts", sequenceID: "seq1")
+        try await client.delete(topic: "alerts", sequenceID: "seq1")
+        try await client.verifyCredentials()
+    }
+
+    @Test("X-539e099878: a publish response past 1 MB is refused")
+    func x_539e099878_publishTooLarge() async throws {
+        let exchange = Self.chunked(Data(repeating: 0x20, count: NtfyClient.singleBodyLimit + 1))
+        StubURLProtocol.install { _ in exchange }
+        defer { StubURLProtocol.reset() }
+        await #expect(throws: NtfyError.self) {
+            try await makeClient().publish(topic: "check", message: "hi")
+        }
+    }
+
+    @Test("The bounded read stops at its limit: truncated, or an error")
+    func boundedRead() async throws {
+        let exchange = Self.chunked(Data(repeating: 0x41, count: 10_000), size: 1_000)
+        StubURLProtocol.install { _ in exchange }
+        defer { StubURLProtocol.reset() }
+        let session = StubURLProtocol.makeSession()
+        let request = URLRequest(url: URL(string: "https://ntfy.example.com/x")!)
+
+        let cut = try await session.boundedData(for: request, limit: 4_096, overflow: .truncate)
+        #expect(cut.data.count == 4_096)
+        #expect(cut.isTruncated)
+
+        let whole = try await session.boundedData(for: request, limit: 10_000, overflow: .fail)
+        #expect(whole.data.count == 10_000, "a body exactly at the limit is fine")
+        #expect(!whole.isTruncated)
+
+        await #expect(throws: URLError(.dataLengthExceedsMaximum)) {
+            try await session.boundedData(for: request, limit: 9_999, overflow: .fail)
+        }
+    }
+
+    @Test("The bounded read works on the shared session the app uses, not only the stub's")
+    func boundedReadSharedSession() async throws {
+        // A data: URL loads locally, so nothing reaches the network.
+        let body = Data(String(repeating: "a\n", count: 50_000).utf8)
+        let request = URLRequest(url: URL(string: "data:text/plain;base64," + body.base64EncodedString())!)
+
+        let whole = try await URLSession.shared.boundedData(for: request, limit: 200_000, overflow: .fail)
+        #expect(whole.data == body)
+        let cut = try await URLSession.shared.boundedData(for: request, limit: 4_096, overflow: .truncate)
+        #expect(cut.data == body.prefix(4_096))
+        #expect(cut.isTruncated)
+        await #expect(throws: URLError(.dataLengthExceedsMaximum)) {
+            try await URLSession.shared.boundedData(for: request, limit: 4_096, overflow: .fail)
+        }
+    }
+
+    @Test("A truncated poll body is cut back to its last newline")
+    func completeLines() {
+        #expect(NtfyClient.completeLines(Data("a\nb\nc".utf8)) == Data("a\nb".utf8))
+        #expect(NtfyClient.completeLines(Data("abc".utf8)).isEmpty)
+    }
 }

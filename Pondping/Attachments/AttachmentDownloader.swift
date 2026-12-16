@@ -166,7 +166,8 @@ final class AttachmentDownloader {
     }
 
     /// A tap on Download or Try Again. Ignores the policy, the size cap and
-    /// the external-host rule, because the reader chose this file.
+    /// the external-host rule, because the reader chose this file. It still
+    /// stops a little past the declared size, or at 1 GB (#48).
     func download(_ id: MessageID) async {
         guard activity[id] != .downloading,
               let message = try? await messages.message(id: id),
@@ -246,7 +247,7 @@ final class AttachmentDownloader {
             activity[id] = nil
         } catch {
             if !isUserInitiated { failedAutomatically.insert(id) }
-            activity[id] = .failed(Self.describe(error))
+            activity[id] = .failed(Self.describe(error, isUserInitiated: isUserInitiated))
         }
     }
 
@@ -285,8 +286,12 @@ final class AttachmentDownloader {
         [server.baseURL, server.reportedBaseURL].compactMap { $0 }
     }
 
-    nonisolated static func describe(_ error: any Error) -> String {
+    /// - Parameter isUserInitiated: a tap ignores the reader's limit, so a
+    ///   tapped file that's too large hit the declared size or the ceiling
+    ///   instead (#48).
+    nonisolated static func describe(_ error: any Error, isUserInitiated: Bool = false) -> String {
         switch error as? AttachmentFetchError {
+        case .overSizeLimit where isUserInitiated: "It's larger than the message said, or over Pondping's 1 GB limit."
         case .overSizeLimit: "It's larger than your download limit."
         case .waitingForWiFi: "Waiting for Wi-Fi."
         case .gone: "The server no longer has this file."

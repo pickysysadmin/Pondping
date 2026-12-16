@@ -174,6 +174,9 @@ nonisolated struct RelayClient: Sendable {
         return components.url
     }
 
+    /// The most of a relay response read into memory (#48).
+    static let bodyLimit = 64 << 10
+
     private func send(_ method: String, body: some Encodable) async throws(RelayError) {
         var request = URLRequest(url: baseURL.appending(path: "v1/registrations"))
         request.httpMethod = method
@@ -188,7 +191,12 @@ nonisolated struct RelayClient: Sendable {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await session.data(for: request)
+            // Only the error code is read from the body, and the relay's
+            // bodies are a few dozen bytes. A longer one is cut short, fails
+            // to decode, and is handled by its status alone (#48).
+            (data, response, _) = try await session.boundedData(
+                for: request, limit: Self.bodyLimit, overflow: .truncate
+            )
         } catch {
             throw .transport(error.localizedDescription)
         }

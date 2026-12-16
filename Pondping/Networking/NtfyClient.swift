@@ -83,6 +83,23 @@ nonisolated struct NtfyClient: Sendable {
     /// room for a server configured generously, while keeping memory bounded.
     static let maxLineBytes = 1 << 20
 
+    /// The most of a poll read into memory (#48). ntfy caches 12 hours by
+    /// default, and a busy topic's backlog at 4 KB a message plus its JSON is
+    /// well under this. A poll past it isn't refused: its complete lines are
+    /// kept and the partial last one dropped. The server sends oldest first,
+    /// so the `since=` marker advances to the last message kept, and the next
+    /// catch-up carries on from there instead of failing the topic for good.
+    static let pollBodyLimit = 16 << 20
+
+    /// A response that holds one message or the server's config. The same as
+    /// a stream line: anything longer isn't one (#48).
+    static let singleBodyLimit = maxLineBytes
+
+    /// A response only its status is read from: clear, delete and the
+    /// account check. A little is read, so the connection can usually be
+    /// reused, and anything past it is dropped unread (#48).
+    static let discardedBodyLimit = 64 << 10
+
     init(server: NtfyServerURL, credentials: NtfyCredentials? = nil, session: URLSession = .shared) {
         self.server = server
         self.credentials = credentials
@@ -96,8 +113,9 @@ nonisolated struct NtfyClient: Sendable {
     /// and on background refresh (#6, #13).
     func poll(topics: [String], since: NtfySince = .all) async throws -> [NtfyMessage] {
         let url = try server.url(topics: topics, suffix: "json")
-        let data = try await fetch(url, query: [("poll", "1"), ("since", since.queryValue)])
-        return Self.decodeLines(data).filter { !$0.event.isControl }
+        let request = makeRequest(url, query: [("poll", "1"), ("since", since.queryValue)], timeout: Self.pollTimeout)
+        let (data, isTruncated) = try await read(request, limit: Self.pollBodyLimit, overflow: .truncate)
+        return Self.decodeLines(isTruncated ? Self.completeLines(data) : data).filter { !$0.event.isControl }
     }
 
     /// One message by ID (`GET <base>/<topic>/json?poll=1&id=…`), or nil if
@@ -105,7 +123,7 @@ nonisolated struct NtfyClient: Sendable {
     /// Extension makes when a push only carries a poll ID (#12).
     func message(id: String, topic: String) async throws -> NtfyMessage? {
         let url = try server.url(topics: [topic], suffix: "json")
-        let data = try await fetch(url, query: [("poll", "1"), ("id", id)])
+        let data = try await fetch(url, query: [("poll", "1"), ("id", id)], limit: Self.singleBodyLimit)
         return Self.decodeLines(data).first { $0.id == id && !$0.event.isControl }
     }
 
@@ -116,7 +134,7 @@ nonisolated struct NtfyClient: Sendable {
         let url = server.url.appending(path: "v1/config")
         let data: Data
         do {
-            data = try await fetch(url, query: [])
+            data = try await fetch(url, query: [], limit: Self.singleBodyLimit)
         } catch NtfyError.httpFailure(let status) where status == 404 {
             return nil
         }
@@ -132,7 +150,8 @@ nonisolated struct NtfyClient: Sendable {
     /// either way, so it passes: the first poll will tell.
     func verifyCredentials() async throws {
         do {
-            _ = try await fetch(server.url.appending(path: "v1/account"), query: [])
+            let request = makeRequest(server.url.appending(path: "v1/account"), query: [], timeout: Self.pollTimeout)
+            _ = try await read(request, limit: Self.discardedBodyLimit, overflow: .truncate)
         } catch NtfyError.httpFailure(let status) where status == 404 {
             return
         }
@@ -153,8 +172,7 @@ nonisolated struct NtfyClient: Sendable {
         let url = try server.url(topics: [topic], suffix: sequenceID + "/clear")
         var request = makeRequest(url, query: [], timeout: Self.pollTimeout)
         request.httpMethod = "PUT"
-        let (_, response) = try await session.data(for: request)
-        try Self.check(response)
+        _ = try await read(request, limit: Self.discardedBodyLimit, overflow: .truncate)
     }
 
     /// Tells the server the reader deleted a message (#42):
@@ -173,8 +191,7 @@ nonisolated struct NtfyClient: Sendable {
         let url = try server.url(topics: [topic], suffix: sequenceID)
         var request = makeRequest(url, query: [], timeout: Self.pollTimeout)
         request.httpMethod = "DELETE"
-        let (_, response) = try await session.data(for: request)
-        try Self.check(response)
+        _ = try await read(request, limit: Self.discardedBodyLimit, overflow: .truncate)
     }
 
     /// Publishes a plain-text message (`POST <base>/<topic>`) and returns the
@@ -193,8 +210,7 @@ nonisolated struct NtfyClient: Sendable {
         request.setValue("text/plain; charset=utf-8", forHTTPHeaderField: "Content-Type")
         if let title { request.setValue(title, forHTTPHeaderField: "Title") }
         if !tags.isEmpty { request.setValue(tags.joined(separator: ","), forHTTPHeaderField: "Tags") }
-        let (data, response) = try await session.data(for: request)
-        try Self.check(response)
+        let (data, _) = try await read(request, limit: Self.singleBodyLimit, overflow: .fail)
         return Self.decodeLines(data).first
     }
 
@@ -245,11 +261,32 @@ nonisolated struct NtfyClient: Sendable {
 
     // MARK: Plumbing
 
-    private func fetch(_ url: URL, query: [(String, String)]) async throws -> Data {
+    private func fetch(_ url: URL, query: [(String, String)], limit: Int) async throws -> Data {
         let request = makeRequest(url, query: query, timeout: Self.pollTimeout)
-        let (data, response) = try await session.data(for: request)
-        try Self.check(response)
-        return data
+        return try await read(request, limit: limit, overflow: .fail).data
+    }
+
+    /// Every request that reads a body goes through here, so none can be
+    /// read into memory without a cap (#48). The status is checked on the
+    /// headers, before the body. An oversized body becomes the same
+    /// `malformedResponse` the stream's line cap throws.
+    private func read(_ request: URLRequest, limit: Int, overflow: BodyOverflow) async throws -> (data: Data, isTruncated: Bool) {
+        do {
+            let result = try await session.boundedData(
+                for: request, limit: limit, overflow: overflow, checkResponse: Self.check
+            )
+            return (result.data, result.isTruncated)
+        } catch let error as URLError where error.code == .dataLengthExceedsMaximum {
+            throw NtfyError.malformedResponse("the response exceeded \(limit) bytes")
+        }
+    }
+
+    /// A truncated body up to its last newline. The line cut off by the
+    /// limit is dropped rather than decoded, so it can't be mistaken for a
+    /// message; the next poll fetches it whole.
+    static func completeLines(_ data: Data) -> Data {
+        guard let newline = data.lastIndex(of: 0x0A) else { return Data() }
+        return data[data.startIndex..<newline]
     }
 
     func makeRequest(_ url: URL, query: [(String, String)], timeout: TimeInterval) -> URLRequest {

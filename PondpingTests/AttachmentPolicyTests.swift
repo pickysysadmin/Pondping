@@ -60,7 +60,8 @@ struct AttachmentPolicyTests {
     @Test("A tap downloads whatever the policy, the limit and the host")
     func userInitiated() {
         let big = attachment(size: 900_000_000)
-        let expected = AttachmentDecision.download(allowsExpensiveNetwork: true, maxBytes: nil)
+        // The declared size plus 10% (#48).
+        let expected = AttachmentDecision.download(allowsExpensiveNetwork: true, maxBytes: 990_000_000)
         #expect(decide(big, policy: .never, isUserInitiated: true) == expected)
         #expect(decide(big, policy: .wifiOnly, limit: .mb5, isUserInitiated: true) == expected)
         #expect(decide(big, origin: .external(host: "cdn.example"), isUserInitiated: true) == expected)
@@ -73,12 +74,16 @@ struct AttachmentPolicyTests {
         (.mb5, 5_000_000, true),
         (.mb15, 15_000_001, false),
         (.mb50, 49_000_000, true),
-        (.unlimited, 4_000_000_000, true),
+        (.unlimited, 900_000_000, true),
+        // No Limit stops at the hard ceiling (#48).
+        (.unlimited, 1_000_000_000, true),
+        (.unlimited, 1_000_000_001, false),
     ])
     func sizeLimit(limit: AttachmentSizeLimit, size: Int64, downloads: Bool) {
         let decision = decide(attachment(size: size), limit: limit)
         if downloads {
-            #expect(decision == .download(allowsExpensiveNetwork: true, maxBytes: limit.bytes))
+            let cap = limit.bytes ?? AttachmentPolicy.hardCeiling
+            #expect(decision == .download(allowsExpensiveNetwork: true, maxBytes: cap))
         } else {
             #expect(decision == .skip(.overSizeLimit))
         }
@@ -87,6 +92,44 @@ struct AttachmentPolicyTests {
     @Test("An unknown size downloads, with the cap passed on for the fetch to enforce")
     func unknownSize() {
         #expect(decide(attachment(size: nil), limit: .mb5) == .download(allowsExpensiveNetwork: true, maxBytes: 5_000_000))
+    }
+
+    // MARK: Security audit, #48
+
+    @Test("F-e6931625cc: a tapped download is capped near its declared size, or at the ceiling", arguments: [
+        // A file that says 20 KB and streams forever stops at 20 KB + 1 MB.
+        (Int64?(20_000), Int64(1_020_000)),
+        (Int64?(0), Int64(1_000_000)),
+        (Int64?(50_000_000), Int64(55_000_000)),
+        (nil, AttachmentPolicy.hardCeiling),
+        (-1, AttachmentPolicy.hardCeiling),
+        (999_999_999, AttachmentPolicy.hardCeiling),
+        (5_000_000_000, AttachmentPolicy.hardCeiling),
+        (.max, AttachmentPolicy.hardCeiling),
+    ] as [(Int64?, Int64)])
+    func f_e6931625cc_tapLimit(declared: Int64?, cap: Int64) {
+        let decision = decide(attachment(size: declared), policy: .never, origin: .external(host: "cdn.example"), isUserInitiated: true)
+        #expect(decision == .download(allowsExpensiveNetwork: true, maxBytes: cap))
+    }
+
+    @Test("F-e6931625cc: No Limit still has the ceiling, for a file of unknown size")
+    func f_e6931625cc_unlimitedHasCeiling() {
+        #expect(decide(attachment(size: nil), limit: .unlimited)
+            == .download(allowsExpensiveNetwork: true, maxBytes: AttachmentPolicy.hardCeiling))
+    }
+
+    @Test("F-e6931625cc: the shared download session has a total timeout, not just an idle one")
+    func f_e6931625cc_resourceTimeout() {
+        let configuration = AttachmentFetcher.sharedSession.configuration
+        #expect(configuration.timeoutIntervalForResource == AttachmentFetcher.resourceTimeout)
+        #expect(AttachmentFetcher.resourceTimeout <= 30 * 60)
+    }
+
+    @Test("F-e6931625cc: an oversized tap says why, without blaming the reader's limit")
+    func f_e6931625cc_tapMessage() {
+        let tapped = AttachmentDownloader.describe(AttachmentFetchError.overSizeLimit, isUserInitiated: true)
+        #expect(tapped.contains("message said"))
+        #expect(AttachmentDownloader.describe(AttachmentFetchError.overSizeLimit) == "It's larger than your download limit.")
     }
 
     // MARK: Expiry and local copies
@@ -166,7 +209,7 @@ struct AttachmentPolicyTests {
 
     @Test("Activity and the policy's reason show when there's no local copy")
     func displayStateActivity() {
-        let queued = AttachmentDecision.download(allowsExpensiveNetwork: true, maxBytes: nil)
+        let queued = AttachmentDecision.download(allowsExpensiveNetwork: true, maxBytes: AttachmentPolicy.hardCeiling)
         func state(_ activity: AttachmentDownloader.Activity?, _ decision: AttachmentDecision = queued) -> AttachmentState {
             AttachmentState.resolve(localFile: nil, activity: activity, isExpired: false, decision: decision, canDownload: true)
         }

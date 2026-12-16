@@ -121,13 +121,34 @@ nonisolated enum AttachmentSkipReason: Sendable, Equatable {
 }
 
 nonisolated enum AttachmentDecision: Sendable, Equatable {
-    /// `allowsExpensiveNetwork` false means Wi-Fi only. `maxBytes` nil means
-    /// no cap beyond what the device can hold.
-    case download(allowsExpensiveNetwork: Bool, maxBytes: Int64?)
+    /// `allowsExpensiveNetwork` false means Wi-Fi only. There's always a
+    /// `maxBytes`, even for a tap or No Limit (#48).
+    case download(allowsExpensiveNetwork: Bool, maxBytes: Int64)
     case skip(AttachmentSkipReason)
 }
 
 nonisolated enum AttachmentPolicy {
+
+    /// The most any download writes to disk, a tap or No Limit included
+    /// (#48). Without it, a link that streamed forever filled the device's
+    /// storage, which hurts the extension and other apps too. ntfy's own
+    /// default file limit is 15 MB; a server raised far past that is still
+    /// well under this.
+    static let hardCeiling: Int64 = 1_000_000_000
+
+    /// Room over a declared size for a tapped download: 10%, and at least
+    /// 1 MB, so a size that's slightly off (an external link's guess) still
+    /// downloads.
+    static let tapSlackMinimum: Int64 = 1_000_000
+
+    /// The cap for a tapped download (#48). The tap overrides the reader's
+    /// size limit, but not the size the message declared: a file that says
+    /// it's 20 KB and then streams without end stops just past 20 KB instead
+    /// of filling the disk. With no size declared, the hard ceiling.
+    static func tapLimit(declaredSize: Int64?) -> Int64 {
+        guard let size = declaredSize, size >= 0, size < hardCeiling else { return hardCeiling }
+        return min(hardCeiling, size + max(tapSlackMinimum, size / 10))
+    }
 
     /// Whether to download, and on what terms.
     ///
@@ -137,7 +158,8 @@ nonisolated enum AttachmentPolicy {
     ///   - isUserInitiated: a tap on Download. It overrides the policy, the
     ///     size cap and the external-host rule, since the reader chose this
     ///     file. It doesn't override expiry: a server that has dropped the file
-    ///     answers 404.
+    ///     answers 404. Nor does it lift every limit: the download stops a
+    ///     little past the declared size, or at `hardCeiling` (#48).
     ///   - isAgedOut: the message is past the attachment retention setting
     ///     (`RetentionRules.attachmentHasAgedOut`, #11). A tap still
     ///     downloads it, and the next prune removes it again.
@@ -152,11 +174,14 @@ nonisolated enum AttachmentPolicy {
     ) -> AttachmentDecision {
         if hasLocalCopy { return .skip(.alreadyDownloaded) }
         if isExpired(attachment, now: now) { return .skip(.expired) }
-        if isUserInitiated { return .download(allowsExpensiveNetwork: true, maxBytes: nil) }
+        if isUserInitiated {
+            return .download(allowsExpensiveNetwork: true, maxBytes: tapLimit(declaredSize: attachment.size))
+        }
         if isAgedOut { return .skip(.agedOut) }
         if case .external(let host) = origin { return .skip(.external(host: host)) }
 
-        let maxBytes = preferences.sizeLimit.bytes
+        // No Limit means the reader's limit is lifted, not every limit (#48).
+        let maxBytes = preferences.sizeLimit.bytes ?? hardCeiling
         switch preferences.policy {
         case .never:
             return .skip(.policyIsNever)
@@ -164,7 +189,7 @@ nonisolated enum AttachmentPolicy {
             // An unknown size passes here. The cap is enforced again while
             // the bytes arrive (`AttachmentFetcher`), so a missing or lying
             // `size` can't get past it.
-            if let size = attachment.size, let maxBytes, size > maxBytes {
+            if let size = attachment.size, size > maxBytes {
                 return .skip(.overSizeLimit)
             }
             return .download(allowsExpensiveNetwork: preferences.policy == .always, maxBytes: maxBytes)

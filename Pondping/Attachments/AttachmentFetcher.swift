@@ -53,11 +53,20 @@ nonisolated struct AttachmentFetcher: AttachmentFetching {
     /// Ephemeral: no cookies or cache shared with anything else, so an
     /// external host learns nothing about the reader beyond the request, the
     /// same rule as action buttons (#7).
+    ///
+    /// The request timeout only counts idle time, and the default resource
+    /// timeout is seven days, so a server trickling bytes kept a download
+    /// going for as long as it liked (#48). Thirty minutes fits
+    /// `AttachmentPolicy.hardCeiling` at about 5 Mbit/s. The extension
+    /// passes its own, much shorter session.
     static let sharedSession: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 60
+        configuration.timeoutIntervalForResource = resourceTimeout
         return URLSession(configuration: configuration)
     }()
+
+    static let resourceTimeout: TimeInterval = 30 * 60
 
     init(session: URLSession = AttachmentFetcher.sharedSession) {
         self.session = session

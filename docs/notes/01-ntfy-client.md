@@ -62,6 +62,9 @@ No iCloud scope.
 request's `timeoutInterval` (90 s, twice ntfy's default 45 s keepalive) acts as an idle
 timeout, so a silent connection fails with `timedOut` without a watchdog task.
 
+**Every other response is capped too (#48).** Polls, single messages, config, publish,
+clear and delete read through `URLSession.boundedData`. See `27-response-size-limits.md`.
+
 **Reconnecting.** `NtfySubscription` resumes with `since=<last message ID>`. Before any
 message has arrived, it resumes from the `open` event's server time, so a skewed device
 clock doesn't matter. The backoff doubles from 1 s up to a 60 s cap, without jitter (one

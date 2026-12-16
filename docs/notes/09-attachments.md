@@ -51,6 +51,10 @@ would miss files that expire overnight, which is the bug. A tap on Download over
 policy, the cap and the external rule. Nothing overrides expiry: a server that has
 dropped the file answers 404.
 
+> **Changed in #48.** No download is unlimited any more: a tap stops a little past the
+> declared size, and every download, No Limit included, stops at 1 GB. See
+> `27-response-size-limits.md`.
+
 **Wi-Fi Only is `allowsExpensiveNetworkAccess = false` plus
 `allowsConstrainedNetworkAccess = false`** on the request, not a path monitor. The system
 decides what's expensive (cellular, a personal hotspot) or constrained (Low Data Mode) at

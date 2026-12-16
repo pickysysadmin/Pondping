@@ -184,8 +184,18 @@ struct AttachmentDownloaderTests {
 
         await downloader.download(id)
         #expect(fetcher.requests.map(\.credentials) == [nil])
-        #expect(fetcher.requests.first?.maxBytes == nil)
+        // No size declared, so the hard ceiling (F-e6931625cc, #48).
+        #expect(fetcher.requests.first?.maxBytes == AttachmentPolicy.hardCeiling)
         #expect(try await snapshot(id).attachment?.localPath != nil)
+    }
+
+    @Test("F-e6931625cc: a tapped external link that declares a small size is fetched under a cap near it")
+    func f_e6931625cc_tapCapsAtDeclaredSize() async throws {
+        let downloader = makeDownloader()
+        let id = try await receive("a1", attachment("tiny.txt", url: "https://cdn.example/endless", size: 20_000, expiresIn: nil))
+
+        await downloader.download(id)
+        #expect(fetcher.requests.first?.maxBytes == 1_020_000)
     }
 
     @Test("Never and an over-limit size skip the automatic download; a tap still fetches")
