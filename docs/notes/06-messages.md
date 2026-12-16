@@ -88,7 +88,9 @@ CommonMark drops those backslashes everywhere except in one place:
   then links URLs written with a scheme or `www.` using `NSDataDetector`, the same
   way a plain body is linked. A linked run is only redone when it's a bare URL with a
   backslash in it. A `[text](url)` link's text has already had its escapes processed,
-  so the publisher's links are never touched.
+  so the publisher's links are never touched. Bare URLs are found by `BareURL`, a
+  linear scan that replaced a regex that backtracked quadratically
+  (#47, `28-markdown-backtracking.md`).
 - **One spec difference, on purpose.** Inside an angle-bracket autolink
   (`<https://x/\*>`), CommonMark keeps a literal backslash. After parsing, that can't
   be told apart from a bare autolink, so it's unescaped too. Apprise escapes `<`, so it

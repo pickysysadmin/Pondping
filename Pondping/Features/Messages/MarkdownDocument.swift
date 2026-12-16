@@ -180,18 +180,21 @@ nonisolated enum MarkdownDocument {
             // is a bare URL with a backslash in it: a `[text](url)` link's
             // text has had its escapes processed. Anything else is the
             // publisher's link and stays as it is.
-            guard string.contains("\\"), string.wholeMatch(of: Self.bareURL) != nil else { return }
+            guard string.contains("\\"), BareURL.isWhole(string) else { return }
             attributes.link = nil
         }
         let lowered = string.lowercased()
         guard lowered.contains("://") || lowered.contains("www.") || lowered.contains("www\\.") else { return }
 
-        let unescaped = string.replacing(Self.bareURL) { match in
-            let (whole, before, url) = match.output
+        var unescaped = ""
+        var copied = string.startIndex
+        for found in BareURL.all(in: string) where !found.isGlued {
             // Glued to a word, it isn't a URL, so it's left as it was.
-            guard before.isEmpty else { return String(whole) }
-            return String(url).replacing(/\\([!-\/:-@\[-`{-~])/) { String($0.output.1) }
+            unescaped += string[copied..<found.url.lowerBound]
+            unescaped += string[found.url].replacing(/\\([!-\/:-@\[-`{-~])/) { String($0.output.1) }
+            copied = found.url.upperBound
         }
+        unescaped += string[copied...]
         if unescaped != string || text.runs.first?.link != attributes.link {
             string = unescaped
             text = AttributedString(string, attributes: attributes)
@@ -204,14 +207,6 @@ nonisolated enum MarkdownDocument {
             text[lower..<upper].link = url
         }
     }
-
-    /// A bare URL as GFM's autolink extension finds one: a scheme and `://`,
-    /// or `www.` (perhaps escaped), running to whitespace or `<`, though an
-    /// escaped `\<` is Apprise's and part of the URL's text. The first
-    /// capture is the character in front when that glues it to a word; it's a
-    /// capture because Swift's `Regex` has no lookbehind.
-    nonisolated(unsafe) private static let bareURL =
-        /([A-Za-z0-9\\]??)((?:[A-Za-z][A-Za-z0-9+.\-]*:\/\/|[Ww][Ww][Ww]\\?\.)(?:\\<|[^\s<])*)/
 
     private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
@@ -299,6 +294,128 @@ nonisolated enum MarkdownDocument {
             if blocks.isEmpty, !text.characters.isEmpty { return [.paragraph(text)] }
             return blocks
         }
+    }
+}
+
+/// A bare URL as GFM's autolink extension finds one (#31): a scheme and
+/// `://`, or `www.` (perhaps escaped), running to whitespace or `<`, though
+/// an escaped `\<` is Apprise's and part of the URL's text.
+///
+/// **A hand-written scan, not a `Regex` (#47).** This was the regex
+/// `([A-Za-z0-9\\]??)((?:[A-Za-z][A-Za-z0-9+.\-]*:\/\/|[Ww][Ww][Ww]\\?\.)(?:\\<|[^\s<])*)`.
+/// Unanchored, it tried the scheme at every letter of a long word, ran to the
+/// word's end each time looking for `://`, and backtracked: quadratic in the
+/// word's length, and Swift's `Regex` has no literal-prefix search to skip
+/// that. A body of `x:// ` and 8 KB of letters took 1.7 s, on the main actor
+/// for a list row and in the notification extension, and a 1 MiB body hours.
+/// This finds the same matches, in the same places, in one pass:
+/// `MarkdownBacktrackingTests` checks it against the regex on random text.
+nonisolated struct BareURL {
+    /// The match: the URL, and the character in front when that glues it to
+    /// a word.
+    let range: Range<String.Index>
+    let url: Range<String.Index>
+
+    /// Glued to a word (`1https://…`, `xwww.…`), so not a URL. It's still
+    /// a match, because the regex's leftmost-match search resumed after it.
+    var isGlued: Bool { range.lowerBound != url.lowerBound }
+
+    /// Every match, left to right, as `string.matches(of:)` gave them.
+    static func all(in string: String) -> [BareURL] {
+        var found: [BareURL] = []
+        let end = string.endIndex
+        var searchFrom = string.startIndex
+        var index = searchFrom
+        while index < end {
+            guard isSchemeCharacter(string[index]) else {
+                index = string.index(after: index)
+                continue
+            }
+            // One run of scheme characters. A scheme ends at the first
+            // character outside them, so it can only start in this run, at
+            // its first letter, and only if `://` follows the run. `www` is
+            // letters, so it can't start before that letter.
+            var firstLetter: String.Index?
+            var firstWWW: String.Index?
+            var runEnd = index
+            while runEnd < end, isSchemeCharacter(string[runEnd]) {
+                if firstLetter == nil, isLetter(string[runEnd]) { firstLetter = runEnd }
+                if firstWWW == nil, startsWWW(string, at: runEnd) { firstWWW = runEnd }
+                runEnd = string.index(after: runEnd)
+            }
+            let schemeStart = string[runEnd...].hasPrefix("://") ? firstLetter : nil
+            guard let start = schemeStart ?? firstWWW else {
+                index = runEnd
+                continue
+            }
+            var lower = start
+            if start > searchFrom {
+                let before = string.index(before: start)
+                if isGlue(string[before]) { lower = before }
+            }
+            let upper = tailEnd(string, from: start)
+            found.append(BareURL(range: lower..<upper, url: start..<upper))
+            // The tail stops at whitespace, `<` or the end, none of which is
+            // a scheme character, so the next run starts afresh.
+            searchFrom = upper
+            index = upper
+        }
+        return found
+    }
+
+    /// Whether all of `string` is one bare URL, perhaps glued, as
+    /// `string.wholeMatch(of:)` said.
+    static func isWhole(_ string: String) -> Bool {
+        guard let first = all(in: string).first else { return false }
+        return first.range == string.startIndex..<string.endIndex
+    }
+
+    /// `[A-Za-z]`. `asciiValue` alone would call `"\r\n"` a newline.
+    private static func isLetter(_ character: Character) -> Bool {
+        guard character.unicodeScalars.count == 1, let value = character.asciiValue else { return false }
+        return (0x41...0x5A).contains(value) || (0x61...0x7A).contains(value)
+    }
+
+    /// `[A-Za-z0-9+.\-]`
+    private static func isSchemeCharacter(_ character: Character) -> Bool {
+        guard character.unicodeScalars.count == 1, let value = character.asciiValue else { return false }
+        return isLetter(character) || (0x30...0x39).contains(value) || "+.-".utf8.contains(value)
+    }
+
+    /// `[A-Za-z0-9\\]`
+    private static func isGlue(_ character: Character) -> Bool {
+        character == "\\" || (isSchemeCharacter(character) && !"+.-".contains(character))
+    }
+
+    /// `[Ww][Ww][Ww]\\?\.` at `index`.
+    private static func startsWWW(_ string: String, at index: String.Index) -> Bool {
+        var index = index
+        for expected: [Character] in [["W", "w"], ["W", "w"], ["W", "w"], [".", "\\"]] {
+            guard index < string.endIndex, expected.contains(string[index]) else { return false }
+            if string[index] == "\\" {
+                index = string.index(after: index)
+                return index < string.endIndex && string[index] == "."
+            }
+            index = string.index(after: index)
+        }
+        return true
+    }
+
+    /// The end of `(?:\\<|[^\s<])*` from `index`: whitespace or a `<` ends it,
+    /// unless a backslash escapes the `<`.
+    private static func tailEnd(_ string: String, from index: String.Index) -> String.Index {
+        var index = index
+        while index < string.endIndex {
+            let character = string[index]
+            if character == "\\" {
+                let next = string.index(after: index)
+                index = next < string.endIndex && string[next] == "<" ? string.index(after: next) : next
+                continue
+            }
+            if character == "<" || character.isWhitespace { break }
+            index = string.index(after: index)
+        }
+        return index
     }
 }
 
