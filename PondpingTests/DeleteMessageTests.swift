@@ -119,7 +119,7 @@ struct DeleteMessageTests {
             subscriptionID: alerts.id, advancesSyncMarker: true
         )
 
-        try await store.deleteMessages([id("a1"), id("a2")], sendsToServer: true)
+        _ = try await store.deleteMessages([id("a1"), id("a2")], sendsToServer: true)
 
         #expect(try await queued() == ["a2", "s1"], "by sequence, newest message first")
         #expect(try await store.pendingDeletes(deletedBefore: .distantPast, limit: 10).isEmpty,
@@ -130,7 +130,7 @@ struct DeleteMessageTests {
     func unsubscribeDrops() async throws {
         try await store.upsert([ntfyEvent("a1")], subscriptionID: alerts.id, advancesSyncMarker: true)
         try await store.upsert([ntfyEvent("b1", topic: "backups")], subscriptionID: backups.id, advancesSyncMarker: true)
-        try await store.deleteMessages([id("a1"), id("b1", in: backups)], sendsToServer: true)
+        _ = try await store.deleteMessages([id("a1"), id("b1", in: backups)], sendsToServer: true)
 
         try await store.deleteSubscription(id: alerts.id)
 
@@ -169,7 +169,7 @@ struct DeleteMessageTests {
         // The extension's fetch, which never moves the marker (#4).
         try await store.upsert([cache[1]], subscriptionID: alerts.id, advancesSyncMarker: false)
 
-        try await store.deleteMessages([id("a2")], sendsToServer: false)
+        _ = try await store.deleteMessages([id("a2")], sendsToServer: false)
         await makeEngine().refresh()
 
         #expect(stub.polls.first { $0.topics == ["alerts"] }?.since == .id("a1"), "the marker was behind it")
@@ -183,7 +183,7 @@ struct DeleteMessageTests {
         // A push-only topic: never caught up, so the next poll is since=all.
         try await store.upsert(cache, subscriptionID: alerts.id, advancesSyncMarker: false)
 
-        try await store.deleteMessages([id("a1")], sendsToServer: false)
+        _ = try await store.deleteMessages([id("a1")], sendsToServer: false)
         await makeEngine().refresh()
         await makeEngine().refresh()
 
@@ -196,7 +196,7 @@ struct DeleteMessageTests {
         serve(Array(cache.prefix(2)))
         await makeEngine().refresh()
 
-        try await store.deleteMessages([id("a2")], sendsToServer: false)
+        _ = try await store.deleteMessages([id("a2")], sendsToServer: false)
         // A push for the next message, then a late, duplicate push for the
         // deleted one.
         try await store.upsert([cache[2]], subscriptionID: alerts.id, advancesSyncMarker: false)
@@ -211,7 +211,7 @@ struct DeleteMessageTests {
     @Test("An update published after the delete is new content, and comes through")
     func laterUpdateComesThrough() async throws {
         try await store.upsert([ntfyEvent("a1", sequenceID: "s1")], subscriptionID: alerts.id, advancesSyncMarker: false)
-        try await store.deleteMessages([id("a1")], sendsToServer: false)
+        _ = try await store.deleteMessages([id("a1")], sendsToServer: false)
 
         serve([ntfyEvent("a1", sequenceID: "s1"), ntfyEvent("a2", sequenceID: "s1", time: 1_700_000_100)])
         await makeEngine().refresh()
@@ -222,8 +222,8 @@ struct DeleteMessageTests {
     @Test("A tombstone goes once the marker has passed it, unless its server delete is still queued")
     func tombstonesExpire() async throws {
         try await store.upsert([ntfyEvent("a1"), ntfyEvent("a2", time: 1_700_000_100)], subscriptionID: alerts.id, advancesSyncMarker: false)
-        try await store.deleteMessages([id("a1")], sendsToServer: false)
-        try await store.deleteMessages([id("a2")], sendsToServer: true)
+        _ = try await store.deleteMessages([id("a1")], sendsToServer: false)
+        _ = try await store.deleteMessages([id("a2")], sendsToServer: true)
 
         try await store.upsert([ntfyEvent("a3", time: 1_700_000_200)], subscriptionID: alerts.id, advancesSyncMarker: true)
         // Past the marker, a poll can't return a1 again, so nothing holds it
@@ -269,7 +269,7 @@ struct DeleteMessageTests {
     @Test("A queued delete is sent once the undo window has passed, and only then")
     func sendsAfterWindow() async throws {
         try await store.upsert([ntfyEvent("a1", sequenceID: "s1")], subscriptionID: alerts.id, advancesSyncMarker: true)
-        try await store.deleteMessages([id("a1")], sendsToServer: true)
+        _ = try await store.deleteMessages([id("a1")], sendsToServer: true)
 
         await makeSender(now: { .now }).send()
         #expect(stub.deletes.isEmpty, "still inside the window")
@@ -283,7 +283,7 @@ struct DeleteMessageTests {
     func sentKeepsTombstone() async throws {
         serve([ntfyEvent("a1")])
         try await store.upsert([ntfyEvent("a1")], subscriptionID: alerts.id, advancesSyncMarker: false)
-        try await store.deleteMessages([id("a1")], sendsToServer: true)
+        _ = try await store.deleteMessages([id("a1")], sendsToServer: true)
 
         await makeSender().send()
         await makeEngine().refresh()
@@ -296,7 +296,7 @@ struct DeleteMessageTests {
     func refusalsFinish() async throws {
         try await store.upsert([ntfyEvent("a1")], subscriptionID: alerts.id, advancesSyncMarker: true)
         try await store.upsert([ntfyEvent("b1", topic: "backups")], subscriptionID: backups.id, advancesSyncMarker: true)
-        try await store.deleteMessages([id("a1"), id("b1", in: backups)], sendsToServer: true)
+        _ = try await store.deleteMessages([id("a1"), id("b1", in: backups)], sendsToServer: true)
         stub.deleteHandler = { delete in
             if delete.topic == "alerts" { throw NtfyError.unauthorized(status: 403) }
             throw NtfyError.httpFailure(status: 404)
@@ -312,7 +312,7 @@ struct DeleteMessageTests {
     @Test("No network keeps the queue and schedules a retry")
     func offlineRetries() async throws {
         try await store.upsert([ntfyEvent("a1")], subscriptionID: alerts.id, advancesSyncMarker: true)
-        try await store.deleteMessages([id("a1")], sendsToServer: true)
+        _ = try await store.deleteMessages([id("a1")], sendsToServer: true)
         stub.deleteHandler = { _ in throw URLError(.notConnectedToInternet) }
         let sender = makeSender()
 
@@ -326,7 +326,7 @@ struct DeleteMessageTests {
     func switchedOff() async throws {
         serve([ntfyEvent("a1")])
         try await store.upsert([ntfyEvent("a1")], subscriptionID: alerts.id, advancesSyncMarker: false)
-        try await store.deleteMessages([id("a1")], sendsToServer: true)
+        _ = try await store.deleteMessages([id("a1")], sendsToServer: true)
 
         await makeSender(enabled: { false }).send()
         await makeEngine().refresh()
