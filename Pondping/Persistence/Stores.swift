@@ -229,8 +229,18 @@ nonisolated protocol MessageStore: Sendable {
     /// clears the downloaded file of every surviving message older than the
     /// attachment cutoff. The paths of every file this orphans come back in
     /// the result, for the caller to delete: the store never touches files.
+    /// Each topic is then trimmed to `rules.messagesPerTopic`, as `trim` does,
+    /// which catches what the extension stored while the app was closed.
     @discardableResult
     func prune(_ rules: RetentionRules, now: Date) async throws -> RemovalResult
+
+    /// Keeps a topic to about its newest `limit` messages (#52): the oldest
+    /// read ones go first, then the oldest unread ones if it's still over.
+    /// Messages that share the boundary's second all stay, so a topic can sit
+    /// a few over. Sync calls it after each write, because retention's
+    /// default of Never deletes nothing. The orphaned files are the caller's.
+    @discardableResult
+    func trim(subscriptionID: UUID, keeping limit: Int) async throws -> RemovalResult
 
     /// Settings' "Delete All Read Now" (#11): every read message in every
     /// topic, whatever its age or the topic's override.

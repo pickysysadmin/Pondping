@@ -128,6 +128,18 @@ nonisolated struct RetentionRules: Sendable, Equatable {
     /// which is exactly what they'd notice missing (Pondscroll's rule). It
     /// protects the message's attachment too.
     var keepsUnread = true
+    /// The most messages one topic keeps, whatever its retention (#52).
+    /// Without it, the default of Never let a publisher grow the shared store
+    /// without limit, and search loads a topic's rows into memory.
+    var messagesPerTopic = RetentionRules.defaultMessagesPerTopic
+
+    /// 10,000: the size #23 measured paging at (about 60 ms a page), a few MB
+    /// of store, and years of a normal topic's alerts. Past it the oldest read
+    /// messages go first, then the oldest unread ones, **even with
+    /// `keepsUnread` on**: a flood is all unread, so a cap that spared unread
+    /// messages wouldn't bound anything (Eric's call, 2026-12-16). Settings
+    /// and the end of the topic's list say so.
+    static let defaultMessagesPerTopic = 10_000
 
     /// The cutoff for one subscription's messages: its override when it has
     /// one, otherwise the app-wide setting. Nil means keep everything.

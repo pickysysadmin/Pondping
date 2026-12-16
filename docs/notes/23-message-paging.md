@@ -91,6 +91,13 @@ Run it when the list, its loading or its paging changes. The unit tests
 (`MessagePagingTests`, and the page measurements in `PondpingTests/PerformanceTests`)
 always run.
 
+## The per-topic cap (#52)
+
+A topic keeps about its newest 10,000 messages (`10-retention.md`), so it holds at most
+20 pages. Once the oldest is loaded at the cap, the older end shows a note
+(`messages.topicLimit`) where the loading row was. Search now fetches in chunks of 1,000
+and stops at its limit.
+
 ## Not done
 
 - Pages aren't dropped as the reader scrolls back. 10,000 messages is 20 pages, a reload

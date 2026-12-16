@@ -71,6 +71,9 @@ final class SyncEngine {
     /// Handed what a `message_delete` removed, so its attachment files go
     /// too (#10).
     private let didRemove: @MainActor (RemovalResult) -> Void
+    /// The cap applied after each write (#52). A parameter so tests can use
+    /// a small one.
+    private let messagesPerTopic: Int
 
     private var streamTasks: [UUID: Task<Void, Never>] = [:]
     private var refreshTask: Task<Void, Never>?
@@ -81,7 +84,8 @@ final class SyncEngine {
         credentials: any NtfyCredentialStoring,
         makeAPI: @escaping NtfyAPIFactory,
         didChangeStore: @escaping @MainActor () async -> Void = {},
-        didRemove: @escaping @MainActor (RemovalResult) -> Void = { _ in }
+        didRemove: @escaping @MainActor (RemovalResult) -> Void = { _ in },
+        messagesPerTopic: Int = RetentionRules.defaultMessagesPerTopic
     ) {
         self.subscriptions = subscriptions
         self.messages = messages
@@ -89,6 +93,7 @@ final class SyncEngine {
         self.makeAPI = makeAPI
         self.didChangeStore = didChangeStore
         self.didRemove = didRemove
+        self.messagesPerTopic = messagesPerTopic
     }
 
     func state(for serverID: UUID) -> ServerState {
@@ -319,11 +324,18 @@ final class SyncEngine {
     /// together; a delete or a clear acts on what came before it, so a
     /// message that's published and deleted in one poll ends up gone, and one
     /// republished after a delete stays.
+    ///
+    /// Ends by trimming the topic to `messagesPerTopic` when anything new was
+    /// stored (#52). Here rather than inside `upsert`, so the files a trim
+    /// orphans go to `didRemove` like a delete's, and the extension's upsert
+    /// stays as small as it is: the next prune trims what it adds.
     private func apply(_ batch: [NtfyMessage], to subscriptionID: UUID) async throws {
         var run: [NtfyMessage] = []
+        var stored = false
         func flush() async throws {
             guard !run.isEmpty else { return }
-            try await messages.upsert(run, subscriptionID: subscriptionID, advancesSyncMarker: true)
+            let inserted = try await messages.upsert(run, subscriptionID: subscriptionID, advancesSyncMarker: true)
+            stored = stored || !inserted.isEmpty
             run.removeAll()
         }
         for message in batch {
@@ -349,6 +361,10 @@ final class SyncEngine {
             }
         }
         try await flush()
+        if stored {
+            let trimmed = try await messages.trim(subscriptionID: subscriptionID, keeping: messagesPerTopic)
+            if trimmed.messageCount > 0 { didRemove(trimmed) }
+        }
     }
 
     // MARK: - Helpers

@@ -227,7 +227,10 @@ struct MessageListView: View {
 
     /// At the older end while there are older messages (#23). The rows near
     /// it fetch the next page (`MessageListModel.rowVisibilityChanged`), so
-    /// this is what a fast scroll catches up with, not the trigger.
+    /// this is what a fast scroll catches up with, not the trigger. Once the
+    /// oldest message of a topic at the cap is loaded, a note in its place
+    /// says why there's nothing older (#52): the cap can delete unread
+    /// messages, which mustn't happen silently.
     @ViewBuilder
     private var olderPageRow: some View {
         if model.hasOlderMessages {
@@ -238,6 +241,16 @@ struct MessageListView: View {
                 .listRowBackground(Color.clear)
                 .accessibilityLabel("Loading older messages")
                 .accessibilityIdentifier("messages.olderPage")
+        } else if model.reachedTopicLimit {
+            Text("Pondping keeps a topic's newest \(RetentionRules.defaultMessagesPerTopic.formatted()) messages. Older ones are removed, even unread ones.")
+                .font(typography.messageSource)
+                .foregroundStyle(Palette.tertiaryText)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, Spacing.tight)
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .accessibilityIdentifier("messages.topicLimit")
         }
     }
 

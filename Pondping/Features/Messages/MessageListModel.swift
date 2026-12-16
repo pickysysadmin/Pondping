@@ -159,6 +159,10 @@ final class MessageListModel {
     /// Whether there are messages older than the loaded pages. The list
     /// draws a loading row at its older end while there are.
     private(set) var hasOlderMessages = false
+    /// The whole topic is loaded and it's at the per-topic cap (#52), so the
+    /// older end says why the history stops there. Only for a topic's own
+    /// list with no search or filter: there the count is the topic's.
+    private(set) var reachedTopicLimit = false
     /// Pages of `fetchLimit` rows the list holds. Every reload (sync, a
     /// streamed message, a read-state change) refetches these and no more,
     /// so its cost follows how far back the reader went, not the topic's
@@ -576,6 +580,12 @@ final class MessageListModel {
             let olderEnd = order == .newestFirst ? rows.suffix(Self.olderPageMargin) : rows.prefix(Self.olderPageMargin)
             olderEdgeIDs = hasOlder ? Set(olderEnd.map(\.id)) : []
             hasOlderMessages = hasOlder
+            reachedTopicLimit = if case .subscription = query.scope,
+                                   !hasOlder, !query.unreadOnly, query.normalizedSearchText == nil {
+                results.count >= RetentionRules.defaultMessagesPerTopic
+            } else {
+                false
+            }
             // Read before `groups` changes, from the rows the reader sees.
             let keep = keepingPlace && order == .oldestFirst && self.order == .oldestFirst
                 ? onScreenRowIDs.first

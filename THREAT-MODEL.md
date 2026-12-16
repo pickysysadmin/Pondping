@@ -223,3 +223,8 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
   `Pondping/Push/ExtensionMemory.swift`.
 - G2 The project has no package dependencies. Enforced: `Pondping.xcodeproj/project.xcproj` (no package
   references).
+- G3 A topic keeps about its newest 10,000 messages whatever its retention, oldest read ones going first, then
+  oldest unread ones; sync trims after each write and every prune trims every topic. Search fetches in chunks and
+  stops at its limit (#52). Enforced: `Pondping/Persistence/SwiftDataStore.swift` `trim`, `trimRows`, `prune`,
+  `messages(matching:)`; `Pondping/Sync/SyncEngine.swift` `apply`; `Pondping/Persistence/Retention.swift`
+  `RetentionRules.defaultMessagesPerTopic`.

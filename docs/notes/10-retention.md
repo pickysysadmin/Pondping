@@ -96,6 +96,52 @@ worth of text read badly, so it's split up.
 **Topic override:** the sidebar topic's context menu has a **Delete Messages After**
 submenu. Its "Default (…)" entry names the current app-wide value.
 
+## The per-topic cap (#52)
+
+Added on 2026-12-16, from security audit finding F-018cce404b. With the default of
+Never, nothing bounded how many messages a publisher could make the shared App Group
+store keep, and search fetched every row in scope into memory. ntfy's visitor rate
+limit was the only bound.
+
+**A topic keeps about its newest 10,000 messages, whatever its retention.**
+`RetentionRules.defaultMessagesPerTopic`. That's the size #23 measured paging at (about
+60 ms a page), a few MB of store, and years of a normal topic.
+
+**Read messages go first, then unread ones, even with Keep Unread Messages on.** Eric's
+call. A flood is all unread, so a cap that spared unread messages would bound nothing.
+That breaks Keep Unread's "nothing unread is deleted", so it's said in two places:
+
+- The Retention footer: "Whatever these settings say, a topic keeps at most its newest
+  10,000 messages: past that, the oldest go, read ones first, then unread."
+- The older end of a topic's own list (`messages.topicLimit`), once its oldest message
+  is loaded and the topic holds 10,000 or more: "Pondping keeps a topic's newest 10,000
+  messages. Older ones are removed, even unread ones." Not under search, the Unread
+  filter or an inbox, where the count isn't the topic's.
+
+**How it trims.** `SwiftDataStore.trimRows` runs two passes of batch deletes by time,
+without loading rows: the boundary is the time of the oldest read message that stays,
+and everything read before it goes; if that wasn't enough, the same over every
+message. The cutoff is strict, so messages sharing the boundary's second all stay and a
+topic can sit a few over, never under. Deleted rows get tombstones like any prune, which
+is normally none: trimmed messages are older than the sync marker.
+
+**When it runs.**
+
+- `SyncEngine.apply`, after a batch or a streamed message stored anything new. The
+  removal goes to `didRemove`, so attachment files go too.
+- Every `prune`, after retention, for every topic, including one kept forever. That
+  catches what the extension stored while the app was closed, and stores from before
+  the cap. The extension doesn't trim: its memory is tight, and the relay's push limits
+  bound what it adds between prunes.
+
+**Search fetches in chunks** of 1,000 (`SwiftDataStore.searchChunkSize`), sorted by time
+then id so chunks can't overlap, and stops once it has its limit. All Topics isn't
+capped by the per-topic limit, and a search for a common word used to load every row.
+
+**Last read and paging.** The last-read marker keeps its time when its message is
+trimmed (#8), as with any prune. Paging (#23) refetches a longer prefix, so rows trimmed
+between pages leave no gap or duplicate.
+
 ## Tests
 
 - `RetentionTests` (unit), everything at `TestDate.reference`, with the clock moved by hand:
@@ -103,6 +149,9 @@ submenu. Its "Default (…)" entry names the current app-wide value.
   - Keep Unread on and off, the boundary, the clock moving forward;
   - a file going with its message, attachments pruned early while their messages stay;
   - attachments shed under a Never override, Delete All Read, message counts.
+- `MessageCapTests` (#52, named after F-018cce404b): read first, then unread, nothing
+  under the cap, ties at the boundary, prune under Never with files and per topic, the
+  last-read marker, search chunks, and sync trimming with the removal handed on.
 - `RetentionPrunerTests`: the hourly throttle and `rulesDidChange`, every removal
   handed to `didRemove`, no reload for an empty prune, and Delete All Read.
 - `RetentionDownloadTests`: **the second acceptance case end to end**:

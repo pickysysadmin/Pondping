@@ -257,15 +257,33 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         // In memory, after the fetch (#7). `title` is optional, and
         // `localizedStandardContains` through an optional in a `#Predicate`
         // is the kind of expression SwiftData has failed to translate at run
-        // time rather than at compile time. A topic's stored messages are
-        // bounded by retention (#11), and Pondscroll searches the same way.
-        let matches = try modelContext.fetch(descriptor).lazy.filter { message in
-            message.body.localizedStandardContains(search)
-                || (message.title?.localizedStandardContains(search) ?? false)
+        // time rather than at compile time. Pondscroll searches the same way.
+        //
+        // In chunks, stopping once there are `limit` matches (#52). A topic
+        // is capped at `RetentionRules.defaultMessagesPerTopic`, but All
+        // Topics isn't, and one fetch of everything put every row in scope
+        // in memory before the filter ran. The id breaks ties in time, so
+        // the chunks of one search can't overlap or skip.
+        descriptor.sortBy.append(SortDescriptor(\.ntfyID))
+        descriptor.fetchLimit = Self.searchChunkSize
+        var matches: [MessageSnapshot] = []
+        var offset = 0
+        while true {
+            descriptor.fetchOffset = offset
+            let chunk = try modelContext.fetch(descriptor)
+            for message in chunk
+            where message.body.localizedStandardContains(search)
+                || (message.title?.localizedStandardContains(search) ?? false) {
+                matches.append(message.snapshot)
+                if let limit = query.limit, matches.count >= limit { return matches }
+            }
+            guard chunk.count == Self.searchChunkSize else { return matches }
+            offset += chunk.count
         }
-        let limited = query.limit.map { Array(matches.prefix($0)) } ?? Array(matches)
-        return limited.map(\.snapshot)
     }
+
+    /// Rows a search fetches at a time (#52).
+    static let searchChunkSize = 1_000
 
     func message(id: MessageID) throws -> MessageSnapshot? {
         try fetchMessages(withNtfyIDs: [id.ntfyID], subscriptionID: id.subscriptionID)[id.ntfyID]?.snapshot
@@ -557,6 +575,11 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
             }
             result.merge(try deleteMessages(subscriptionID: subscription.id, olderThan: cutoff, readOnly: readOnly))
         }
+        // After retention, which may already have brought a topic under the
+        // cap, and for every topic, including one kept forever (#52).
+        for subscription in try fetchSubscriptions() {
+            result.merge(try trimRows(subscriptionID: subscription.id, keeping: rules.messagesPerTopic))
+        }
         try writeUnwrittenTombstones()
 
         // Files that age out before their message (#11). Run after the
@@ -574,6 +597,15 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
                 row.attachmentLocalPath = nil
             }
         }
+        try modelContext.save()
+        return result
+    }
+
+    @discardableResult
+    func trim(subscriptionID: UUID, keeping limit: Int) throws -> RemovalResult {
+        let result = try trimRows(subscriptionID: subscriptionID, keeping: limit)
+        guard result.messageCount > 0 else { return result }
+        try writeUnwrittenTombstones()
         try modelContext.save()
         return result
     }
@@ -601,6 +633,41 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     }
 
     // MARK: - Helpers
+
+    /// The cap (#52), as batch deletes by time, so a store far over it (one
+    /// from before the cap, or a flood the extension stored) is trimmed
+    /// without loading its rows: the extension has little memory to spare.
+    ///
+    /// Two passes. Read messages first: the boundary is the time of the
+    /// oldest read message that stays, and everything read before it goes. If
+    /// there weren't enough read messages, the second pass does the same over
+    /// every message, which takes the oldest unread ones. A strict `<` keeps
+    /// every message in the boundary's second, so the topic may sit a few
+    /// over the limit, never under it. The caller writes tombstones and saves.
+    private func trimRows(subscriptionID: UUID, keeping limit: Int) throws -> RemovalResult {
+        var result = RemovalResult()
+        for readOnly in [true, false] {
+            let count = try modelContext.fetchCount(FetchDescriptor<Message>(
+                predicate: #Predicate { $0.subscriptionID == subscriptionID }
+            ))
+            let excess = count - max(limit, 0)
+            guard excess > 0 else { break }
+            var oldestKept = FetchDescriptor<Message>(
+                predicate: #Predicate { message in
+                    message.subscriptionID == subscriptionID && (!readOnly || message.isRead)
+                },
+                sortBy: [SortDescriptor(\.time)]
+            )
+            oldestKept.fetchOffset = excess
+            oldestKept.fetchLimit = 1
+            oldestKept.propertiesToFetch = [\.time]
+            // No row at that offset: there are no more read messages than
+            // the excess, so every one of them goes.
+            let cutoff = try modelContext.fetch(oldestKept).first?.time ?? .distantFuture
+            result.merge(try deleteMessages(subscriptionID: subscriptionID, olderThan: cutoff, readOnly: readOnly))
+        }
+        return result
+    }
 
     /// Deletes a subscription's messages: all of them, only those older than
     /// `cutoff`, and with `readOnly`, only read ones. Collects the attachment
