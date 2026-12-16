@@ -119,6 +119,24 @@ struct NtfySubscriptionTests {
         #expect(requests[1].queryValue("since") == "1700000000")
     }
 
+    /// X-41f8b4cc49 (#46): an `open` time near `Int64.max` decodes to a
+    /// `Date` of 2^63, and building `since=` from it trapped at the reconnect.
+    @Test("X-41f8b4cc49: an open event's time near Int64.max reconnects instead of crashing (#46)")
+    func openTimeNearInt64MaxReconnects() async throws {
+        let open = Data(#"{"id":"o","time":9223372036854775807,"event":"open","topic":"alerts"}"#.utf8 + [0x0A])
+        StubURLProtocol.installSequence([
+            .stream([open]),
+            .stream([open, Self.messageLine("m1")]),
+        ])
+        defer { StubURLProtocol.reset() }
+
+        _ = await collect(makeSubscription(log: SleepLog()), messages: 1)
+
+        let requests = StubURLProtocol.requests
+        try #require(requests.count >= 2)
+        #expect(requests[1].queryValue("since") == "9223372036854775807")
+    }
+
     @Test("An explicit since marker is used on the first connection")
     func initialSince() async throws {
         StubURLProtocol.install { _ in .stream([Fixture.line("ntfy-event-open"), Self.messageLine("m9")]) }

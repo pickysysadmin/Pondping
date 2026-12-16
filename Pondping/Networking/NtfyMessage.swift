@@ -161,8 +161,8 @@ nonisolated struct NtfyMessage: Codable, Sendable, Hashable, Identifiable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id)
         try c.encodeIfPresent(sequenceID, forKey: .sequenceID)
-        try c.encode(Int64(time.timeIntervalSince1970), forKey: .time)
-        try c.encodeIfPresent(expires.map { Int64($0.timeIntervalSince1970) }, forKey: .expires)
+        try c.encode(time.wholeUnixSeconds, forKey: .time)
+        try c.encodeIfPresent(expires.map(\.wholeUnixSeconds), forKey: .expires)
         try c.encode(event, forKey: .event)
         try c.encode(topic, forKey: .topic)
         try c.encodeIfPresent(title, forKey: .title)
@@ -439,7 +439,7 @@ nonisolated struct NtfyAttachment: Codable, Sendable, Hashable {
         try c.encode(name, forKey: .name)
         try c.encodeIfPresent(type, forKey: .type)
         try c.encodeIfPresent(size, forKey: .size)
-        try c.encodeIfPresent(expires.map { Int64($0.timeIntervalSince1970) }, forKey: .expires)
+        try c.encodeIfPresent(expires.map(\.wholeUnixSeconds), forKey: .expires)
         try c.encode(url, forKey: .url)
     }
 }

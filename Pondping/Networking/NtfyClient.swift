@@ -26,8 +26,27 @@ nonisolated enum NtfySince: Sendable, Hashable {
         case .latest: "latest"
         case .none: "none"
         case .id(let id): id
-        case .time(let date): String(Int64(date.timeIntervalSince1970))
+        case .time(let date): String(date.wholeUnixSeconds)
         }
+    }
+}
+
+nonisolated extension Date {
+    /// Whole seconds since 1970, clamped to `Int64`'s range, for writing a
+    /// time back to a server (#46).
+    ///
+    /// Times come from the server as any `Int64` and become a `Double`-based
+    /// `Date`, which rounds `Int64.max` up to 2^63. `Int64(Double)` traps on
+    /// that, so an `open` event with such a time used to crash the app at the
+    /// stream's next reconnect, and again at every foreground. Clamping keeps
+    /// a nonsense time a nonsense `since=` for that server alone.
+    var wholeUnixSeconds: Int64 {
+        let seconds = timeIntervalSince1970.rounded(.down)
+        guard !seconds.isNaN else { return 0 }
+        // 2^63 as a Double: `Double(Int64.max)` rounds up to it.
+        if seconds >= 9_223_372_036_854_775_808.0 { return .max }
+        if seconds < -9_223_372_036_854_775_808.0 { return .min }
+        return Int64(seconds)
     }
 }
 

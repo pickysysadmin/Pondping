@@ -321,8 +321,8 @@ final class PushRegistrar {
                     return
                 }
                 var delay = Self.retryDelays[attempt]
-                if case .rateLimited(let retryAfter?) = error {
-                    delay = max(delay, .seconds(min(retryAfter, 300)))
+                if case .rateLimited(let retryAfter) = error {
+                    delay = Self.rateLimitDelay(retryAfter: retryAfter, atLeast: delay)
                 }
                 attempt += 1
                 do { try await sleep(delay) } catch { return }
@@ -342,6 +342,17 @@ final class PushRegistrar {
         }
         guard let last = storage?.double(forKey: Self.lastRegisteredKey) else { return false }
         return now().timeIntervalSince1970 - last < Self.relayExpiry
+    }
+
+    /// The wait after a `429`: `Retry-After` capped at five minutes, and never
+    /// shorter than the usual retry delay. `RelayClient.retryAfter` already
+    /// drops a NaN or negative header, but this is where the value becomes a
+    /// `Duration`, and `Duration.seconds` traps on NaN or on a value past its
+    /// range, so it's checked here too rather than trusted (#46). `min` alone
+    /// wasn't enough: `min(.nan, 300)` is NaN.
+    static func rateLimitDelay(retryAfter: TimeInterval?, atLeast delay: Duration) -> Duration {
+        guard let retryAfter, retryAfter.isFinite, retryAfter > 0 else { return delay }
+        return max(delay, .seconds(min(retryAfter, 300)))
     }
 
     /// `Retry-After` from now, capped at a day. Without one, the relay's next

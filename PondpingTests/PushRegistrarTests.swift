@@ -206,6 +206,44 @@ struct PushRegistrarTests {
         #expect(registrar.status == .registered(topicCount: 1))
     }
 
+    /// F-090cf8c398 and F-6e2248da43 (#46), one defect reported twice: a
+    /// `Retry-After` of NaN or a huge negative number reached
+    /// `Duration.seconds` and trapped, at every launch.
+    @Test("F-090cf8c398 / F-6e2248da43: a 429 with a nonsense Retry-After is retried, not a crash (#46)",
+          arguments: ["nan", "-nan", "inf", "-inf", "-1e30", "1e300", "-1", "soon"])
+    func nonsenseRetryAfterRetried(_ header: String) async {
+        StubURLProtocol.installSequence([
+            StubExchange(status: 429, headers: ["Retry-After": header]),
+            .status(204),
+        ])
+        let registrar = registrar()
+        await registrar.didRegister(deviceToken: Self.token)
+        #expect(StubURLProtocol.requests.count == 2)
+        #expect(registrar.status == .registered(topicCount: 1))
+    }
+
+    @Test("F-090cf8c398: Retry-After is kept only as a finite number of zero or more (#46)")
+    func retryAfterParsing() {
+        #expect(RelayClient.retryAfter("120") == 120)
+        #expect(RelayClient.retryAfter("0") == 0)
+        #expect(RelayClient.retryAfter(nil) == nil)
+        for header in ["nan", "inf", "-inf", "-1e30", "-1", "Wed, 21 Oct 2026 07:28:00 GMT"] {
+            #expect(RelayClient.retryAfter(header) == nil, "\(header)")
+        }
+    }
+
+    @Test("F-6e2248da43: the 429 wait is the retry delay at least, five minutes at most, and never traps (#46)")
+    func rateLimitDelayClamps() {
+        let floor = Duration.seconds(5)
+        #expect(PushRegistrar.rateLimitDelay(retryAfter: 60, atLeast: floor) == .seconds(60))
+        #expect(PushRegistrar.rateLimitDelay(retryAfter: 1, atLeast: floor) == floor)
+        #expect(PushRegistrar.rateLimitDelay(retryAfter: 1e300, atLeast: floor) == .seconds(300))
+        #expect(PushRegistrar.rateLimitDelay(retryAfter: nil, atLeast: floor) == floor)
+        for value in [TimeInterval.nan, .infinity, -.infinity, -1e30] {
+            #expect(PushRegistrar.rateLimitDelay(retryAfter: value, atLeast: floor) == floor)
+        }
+    }
+
     /// The relay's `503 over_capacity`: the day's registration budget is
     /// spent, and `Retry-After` points at 00:00 UTC (#37).
     nonisolated static func overCapacity(retryAfter: Int = 3600) -> StubExchange {

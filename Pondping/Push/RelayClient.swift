@@ -147,6 +147,17 @@ nonisolated struct RelayClient: Sendable {
         try await send("DELETE", body: Body(token: token))
     }
 
+    /// `Retry-After` in seconds, or nil when it isn't a finite number of zero
+    /// or more (#46). `TimeInterval.init` reads `nan`, `inf` and `-1e30` too,
+    /// and the relay, or anyone in front of it, controls the header: a NaN
+    /// or a huge negative value used to reach `Duration.seconds`, which traps,
+    /// and crashed the app at every launch. An HTTP date isn't read either;
+    /// the relay sends seconds.
+    static func retryAfter(_ header: String?) -> TimeInterval? {
+        guard let value = header.flatMap(TimeInterval.init), value.isFinite, value >= 0 else { return nil }
+        return value
+    }
+
     /// Checks that a relay URL is something the user can be allowed to save:
     /// `https`, or `http` for a relay on the developer's own machine, with a
     /// host and no query.
@@ -182,7 +193,7 @@ nonisolated struct RelayClient: Sendable {
             throw .transport(error.localizedDescription)
         }
         guard let http = response as? HTTPURLResponse else { throw .transport("Not an HTTP response") }
-        let retryAfter = http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
+        let retryAfter = Self.retryAfter(http.value(forHTTPHeaderField: "Retry-After"))
         let code = try? JSONDecoder().decode(RelayErrorBody.self, from: data).error
         switch http.statusCode {
         case 200..<300:

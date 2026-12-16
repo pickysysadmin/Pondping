@@ -43,6 +43,11 @@ struct NtfyClientTests {
             (.none, "none"),
             (.id("abc"), "abc"),
             (.time(Date(timeIntervalSince1970: 1_700_000_000.9)), "1700000000"),
+            // X-41f8b4cc49 (#46): out of Int64's range clamps instead of trapping.
+            (.time(Date(timeIntervalSince1970: TimeInterval(Int64.max))), "9223372036854775807"),
+            (.time(Date(timeIntervalSince1970: 1e300)), "9223372036854775807"),
+            (.time(Date(timeIntervalSince1970: -1e300)), "-9223372036854775808"),
+            (.time(Date(timeIntervalSince1970: .nan)), "0"),
         ]
     )
     func sinceValues(since: NtfySince, expected: String) {
