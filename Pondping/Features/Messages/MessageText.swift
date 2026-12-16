@@ -23,6 +23,7 @@ nonisolated enum EmojiTags {
     /// Loaded once, on first use. About 1,900 entries and 41 KB.
     static let table: [String: String] = {
         guard let url = Bundle.main.url(forResource: "EmojiAliases", withExtension: "json"),
+              // network-rule: a file in the app bundle, not a network URL.
               let data = try? Data(contentsOf: url),
               let table = try? JSONDecoder().decode([String: String].self, from: data)
         else { return [:] }

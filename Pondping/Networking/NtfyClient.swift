@@ -39,14 +39,10 @@ nonisolated extension Date {
     /// `Date`, which rounds `Int64.max` up to 2^63. `Int64(Double)` traps on
     /// that, so an `open` event with such a time used to crash the app at the
     /// stream's next reconnect, and again at every foreground. Clamping keeps
-    /// a nonsense time a nonsense `since=` for that server alone.
+    /// a nonsense time a nonsense `since=` for that server alone. The
+    /// clamping is the general `init(clampingFloor:)` since #54.
     var wholeUnixSeconds: Int64 {
-        let seconds = timeIntervalSince1970.rounded(.down)
-        guard !seconds.isNaN else { return 0 }
-        // 2^63 as a Double: `Double(Int64.max)` rounds up to it.
-        if seconds >= 9_223_372_036_854_775_808.0 { return .max }
-        if seconds < -9_223_372_036_854_775_808.0 { return .min }
-        return Int64(seconds)
+        Int64(clampingFloor: timeIntervalSince1970)
     }
 }
 
@@ -230,6 +226,7 @@ nonisolated struct NtfyClient: Sendable {
                     var query: [(String, String)] = []
                     if since != .none { query.append(("since", since.queryValue)) }
                     let request = makeRequest(url, query: query, timeout: Self.streamIdleTimeout)
+                    // network-rule: a stream keeps no body; each line is capped at 1 MiB below.
                     let (bytes, response) = try await session.bytes(for: request)
                     try Self.check(response)
 

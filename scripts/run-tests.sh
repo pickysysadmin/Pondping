@@ -283,6 +283,12 @@ case "$TARGETS" in
   *) print -u2 "unknown target '$TARGETS' (want: ui, unit, all)"; exit 2 ;;
 esac
 
+# The hostile-server rule (#54) is a grep, so it runs before anything boots:
+# a break fails in a second instead of after a simulator run.
+if [[ "$TARGETS" != "ui" ]]; then
+  scripts/check-network-rules.sh || exit 1
+fi
+
 # Devices outermost, so a sweep boots each simulator once rather than once per
 # repeat. A failure on one device does not stop the next.
 overall=0

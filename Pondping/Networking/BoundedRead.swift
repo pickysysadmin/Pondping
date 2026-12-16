@@ -60,6 +60,7 @@ nonisolated extension URLSession {
         let reader = BoundedBodyReader(
             limit: limit, overflow: overflow, followsRedirect: followsRedirect, checkResponse: checkResponse
         )
+        // network-rule: this is the bounded read; the reader stops at `limit`.
         let task = dataTask(with: request)
         task.delegate = reader
         return try await withTaskCancellationHandler {

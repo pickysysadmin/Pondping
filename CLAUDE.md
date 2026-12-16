@@ -148,6 +148,21 @@ it stays current across Xcode updates. Don't export or copy skills by hand, and 
 - Follow Pondscroll's idioms. Views read from protocols and stores, not straight from a
   `ModelContext`. Use `#if os(macOS)` only where the platforms really differ.
 - Logic borrowed from ntfy-ios (MIT) needs attribution in Acknowledgements.
+- **The server may be hostile** (#54, `docs/notes/33-hostile-servers.md`). Every value
+  from the network (a server, the relay, a publisher's message, a header) goes through:
+  - **a bounded read**: `URLSession.boundedData`, never a bare `data(for:)`/`bytes(for:)`
+    collected without a limit, or `Data(contentsOf:)` on a remote URL;
+  - **a checked number conversion**: `Int64(clampingFloor:)`, `finiteClamped(to:)` or
+    `wholeUnixSeconds` (`NetworkNumbers.swift`), never a bare `Int(x)`, `Int64(x)` or
+    `Duration.seconds(x)` on a network value. Check integer arithmetic for overflow too;
+  - **`SameOriginRedirect`** for a request that carries credentials or that the reader
+    confirmed;
+  - **the added origin** for anything that decides where credentials go, never a
+    reported `base_url` except through `NtfyServer.acceptedBaseURL`.
+
+  `scripts/check-network-rules.sh` (run by `run-tests.sh unit`) fails on a URLSession
+  read, `contentsOf:` or non-literal `Duration` without `// network-rule: <reason>` on or
+  above the line.
 
 ## Session workflow
 

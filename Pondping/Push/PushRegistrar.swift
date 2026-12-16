@@ -351,8 +351,9 @@ final class PushRegistrar {
     /// range, so it's checked here too rather than trusted (#46). `min` alone
     /// wasn't enough: `min(.nan, 300)` is NaN.
     static func rateLimitDelay(retryAfter: TimeInterval?, atLeast delay: Duration) -> Duration {
-        guard let retryAfter, retryAfter.isFinite, retryAfter > 0 else { return delay }
-        return max(delay, .seconds(min(retryAfter, 300)))
+        guard let seconds = retryAfter?.finiteClamped(to: 0...300), seconds > 0 else { return delay }
+        // network-rule: `finiteClamped` above leaves a finite value in 0...300.
+        return max(delay, .seconds(seconds))
     }
 
     /// `Retry-After` from now, capped at a day. Without one, the relay's next

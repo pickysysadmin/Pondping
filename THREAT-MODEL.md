@@ -64,7 +64,8 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
 - W5 A push payload or server response makes the NSE fetch from a host other than the stored server, or files a
   message under another subscription or server. Where: S2, S1. Why: A5 (assumed).
 - W6 Hostile server or publisher input escapes its bounds: path traversal in attachment paths, unbounded memory
-  in stream, poll or NSE parsing, a crash that stops a topic syncing. Where: S1, S2, S3. Why: A2, A7 (assumed).
+  in stream, poll or NSE parsing, a crash that stops a topic syncing. Where: S1, S2, S3. Why: A2, A7 (assumed);
+  the standing rule against it is G4 (#54, docs/notes/33-hostile-servers.md).
 - W7 Opening a link or pasting text subscribes, adds a server or contacts a server without the reader's
   confirmation. Where: S5. Why: stated in docs/notes/15-links.md.
 
@@ -233,3 +234,12 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
   stops at its limit (#52). Enforced: `Pondping/Persistence/SwiftDataStore.swift` `trim`, `trimRows`, `prune`,
   `messages(matching:)`; `Pondping/Sync/SyncEngine.swift` `apply`; `Pondping/Persistence/Retention.swift`
   `RetentionRules.defaultMessagesPerTopic`.
+- G4 Every value from the network is treated as hostile (#54): a body kept in memory is read through
+  `URLSession.boundedData` and only the stream and attachment downloads read unbuffered, each with its own cap;
+  a network number becomes an integer or a `Duration` only through a checked conversion that clamps or drops
+  NaN, infinity and out-of-range values; a request carrying credentials or confirmed by the reader follows
+  redirects only on its own origin; and a server-reported address decides nothing unless it matches the added
+  origin. Enforced: `Pondping/Networking/BoundedRead.swift`, `Pondping/Networking/NetworkNumbers.swift`,
+  `Pondping/Networking/SameOriginRedirect.swift`, `Pondping/Networking/NtfyServer.swift` `acceptedBaseURL`;
+  `scripts/check-network-rules.sh` (run by `scripts/run-tests.sh` before every unit run) fails on any other
+  URLSession read, `Data(contentsOf:)` or non-literal `Duration` without a `// network-rule:` reason.

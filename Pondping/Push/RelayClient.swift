@@ -58,6 +58,7 @@ nonisolated struct RelayRegistration: Sendable, Equatable, Encodable {
             let url = bundle.bundleURL.appending(path: "embedded.mobileprovision")
             let key = "aps-environment"
             #endif
+            // network-rule: the embedded provisioning profile, a file in the app bundle.
             guard let data = try? Data(contentsOf: url) else { return nil }
             return environment(inProfile: data, key: key)
         }

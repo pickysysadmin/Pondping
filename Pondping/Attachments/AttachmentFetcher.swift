@@ -100,6 +100,7 @@ nonisolated struct AttachmentFetcher: AttachmentFetching {
         let bytes: URLSession.AsyncBytes
         let response: URLResponse
         do {
+            // network-rule: streams to disk, stopped at `maxBytes` (#48), redirects per #50.
             (bytes, response) = try await session.bytes(for: request, delegate: redirects)
         } catch let error as URLError {
             throw Self.translate(error)
