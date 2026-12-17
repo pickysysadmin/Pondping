@@ -3,6 +3,7 @@
 //  PondpingTests
 //
 
+import Foundation
 import Testing
 @testable import Pondping
 
@@ -158,5 +159,24 @@ struct AppSettingsTests {
         #expect(AppVersion.describeShort(info: ["CFBundleShortVersionString": "1.0"]) == "1.0")
         #expect(AppVersion.describeBuild(info: ["CFBundleVersion": "  "]) == "—")
         #expect(AppVersion.describeShort(info: nil) == "—")
+    }
+
+    @Test("The build date reads as an ISO date and 24-hour time in the reader's zone")
+    func builtStamp() throws {
+        let key = AppVersion.buildDateKey
+        // A fixed offset, not a named zone, so a tz database change can't move it.
+        let pacific = try #require(TimeZone(secondsFromGMT: -8 * 3600))
+        let utc = try #require(TimeZone(identifier: "UTC"))
+        let stamp = [key: "2026-12-17T03:02:09Z"]
+        #expect(AppVersion.describeBuilt(info: stamp, timeZone: utc) == "2026-12-17 03:02")
+        #expect(AppVersion.describeBuilt(info: stamp, timeZone: pacific) == "2026-12-16 19:02")
+        #expect(AppVersion.describeBuilt(info: [key: "2026-12-16T13:05:00Z"], timeZone: utc) == "2026-12-16 13:05")
+    }
+
+    @Test("The build date degrades to a dash", arguments: [
+        nil, [:], ["PondpingBuildDate": "  "], ["PondpingBuildDate": "yesterday"], ["PondpingBuildDate": 42],
+    ] as [[String: any Sendable]?])
+    func builtStampMissing(info: [String: any Sendable]?) {
+        #expect(AppVersion.describeBuilt(info: info) == "—")
     }
 }

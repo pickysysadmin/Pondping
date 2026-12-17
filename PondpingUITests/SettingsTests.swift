@@ -34,6 +34,7 @@ nonisolated final class SettingsTests: XCTestCase {
             "settings.storage.attachmentPolicy",
             "settings.storage.sizeLimit",
             "settings.about.version",
+            "settings.about.built",
             "settings.about.acknowledgements",
         ] {
             XCTAssertTrue(UITest.scrollTo(identifier, in: app), "\(identifier) should be in Settings")
@@ -41,6 +42,11 @@ nonisolated final class SettingsTests: XCTestCase {
                 XCTAssertTrue(UITest.isOn(identifier, in: app), "read sync is on by default (#28)")
             }
         }
+
+        // A dash would mean the "Stamp Build Date" phase didn't run (#61).
+        let built = UITest.element("settings.about.built", in: app).label
+        XCTAssertNotNil(built.firstMatch(of: /\d{4}-\d{2}-\d{2} \d{2}:\d{2}/),
+                        "Built should show the build's date and time, not \(built)")
 
         UITest.element("settings.about.acknowledgements", in: app).tapOrClick()
         XCTAssertTrue(UITest.element("acknowledgements.ntfy-ios", in: app).waitForExistence(timeout: 10),

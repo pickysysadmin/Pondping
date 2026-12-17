@@ -574,6 +574,12 @@ struct SettingsView: View {
                     .foregroundStyle(Palette.secondaryText)
                     .accessibilityIdentifier("settings.about.build")
             }
+            LabeledContent("Built") {
+                Text(AppVersion.built)
+                    .monospacedDigit()
+                    .foregroundStyle(Palette.secondaryText)
+                    .accessibilityIdentifier("settings.about.built")
+            }
             // So a release build's extension can be checked without a
             // debugger (#24). Only sizes; shown once a push has come in.
             if let extensionMemory {
