@@ -210,7 +210,7 @@ struct PushRegistrarTests {
     /// `Retry-After` of NaN or a huge negative number reached
     /// `Duration.seconds` and trapped, at every launch.
     @Test("F-090cf8c398 / F-6e2248da43: a 429 with a nonsense Retry-After is retried, not a crash (#46)",
-          arguments: ["nan", "-nan", "inf", "-inf", "-1e30", "1e300", "-1", "soon"])
+          arguments: ["nan", "-nan", "inf", "-inf", "-1e30", "1e30", "1e300", "-1", "", " ", "soon"])
     func nonsenseRetryAfterRetried(_ header: String) async {
         StubURLProtocol.installSequence([
             StubExchange(status: 429, headers: ["Retry-After": header]),

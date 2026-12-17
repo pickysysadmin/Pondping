@@ -26,6 +26,7 @@ the 3xx back to the caller. It's shared by the app and the extension.
 | Tapped download with credentials (own server) | Refused, so `Authorization` can't follow |
 | Tapped download without credentials (usually an external link) | Followed: the reader chose the file and nothing of theirs goes with it, as a browser would |
 | Confirmed `http` action | Refused |
+| `NtfyClient` request or stream with credentials (#55) | Refused; without credentials, followed |
 
 **Where it's applied.**
 
@@ -39,7 +40,7 @@ the 3xx back to the caller. It's shared by the app and the extension.
 - `URLSession.boundedData` gained `followsRedirect`. Its `BoundedBodyReader` is the task's
   delegate, so the rule has to live there: a session-level delegate on `actionSession` would
   be shadowed, and `boundedData` would need a session-wide rule for `NtfyClient` and
-  `RelayClient`, which keep the default (follow). The action passes
+  `RelayClient`, which keep the default (follow; #55 later gave `NtfyClient` the rule when it carries credentials). The action passes
   `MessageDetailView.followsActionRedirect`.
 - A refused action redirect shows "<label>: the server redirected to <host>, which Pondping
   didn't follow." (`MessageDetailView.actionStatus`), so the reader learns where it pointed

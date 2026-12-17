@@ -342,21 +342,30 @@ struct MessageDetailView: View {
     }
 
     private func send(_ action: NtfyAction) async {
-        guard let request = action.httpRequest(), let url = request.url else { return }
+        guard action.httpRequest() != nil else { return }
         actionStatus = "Sending…"
+        actionStatus = await Self.sendHTTPAction(action)
+    }
+
+    /// Sends a confirmed `http` action and returns what the reader sees, or
+    /// nil for an action with no request. Out of the view and with the
+    /// session injectable, so the hostile-server tests drive the real path
+    /// through the stub (#55).
+    nonisolated static func sendHTTPAction(_ action: NtfyAction, session: URLSession = actionSession) async -> String? {
+        guard let request = action.httpRequest(), let url = request.url else { return nil }
         do {
             // Only the status is shown. The body is the publisher's to
             // choose, so a little is read and the rest dropped unread (#48).
             // The reader confirmed one host, so a redirect stays on it (#50).
-            let (_, response, _) = try await Self.actionSession.boundedData(
+            let (_, response, _) = try await session.boundedData(
                 for: request,
-                limit: Self.actionBodyLimit,
+                limit: actionBodyLimit,
                 overflow: .truncate,
-                followsRedirect: { Self.followsActionRedirect($0, confirmed: url) }
+                followsRedirect: { followsActionRedirect($0, confirmed: url) }
             )
-            actionStatus = Self.actionStatus(label: action.label, response: response)
+            return actionStatus(label: action.label, response: response)
         } catch {
-            actionStatus = "\(action.label): \(error.localizedDescription)"
+            return "\(action.label): \(error.localizedDescription)"
         }
     }
 

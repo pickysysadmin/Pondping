@@ -91,8 +91,52 @@ and needs nothing new.
 
 **What it can't see.** A bare `Int(x)` on a network `Double` looks like every other
 `Int(x)`, so integer conversions are held to the rule by review and by the hostile-server
-tests in #55, not by the grep. Neither can it tell a local `URL` from a remote one, which
+suite (#55, below), not by the grep. Neither can it tell a local `URL` from a remote one, which
 is why the bundle reads need a marker.
+
+## The hostile-server suite (#55)
+
+`PondpingTests/HostileServerTests.swift` plays a server, relay or publisher that sends
+something abusive and checks that Pondping doesn't crash, hang, run out of memory or send
+credentials somewhere it shouldn't. Many cases were already pinned next to the fix that
+made them, by the session that made it, so the suite holds only what had no test and what
+only makes sense end to end, and its `MARK` comments point at the rest. It runs in under
+0.1 s: bodies arrive in chunks from the stub, and a limit that can be lowered is tested low.
+
+| Case | Pinned by |
+|---|---|
+| Poll past 16 MiB (cut at its last line), single message, `/v1/config`, publish (1 MiB, throw), clear, delete, `/v1/account` (64 KiB, succeed) | `NtfyClientTests` `f_fece639150_*`, `x_539e099878_*` |
+| `http` action answering 4 MB: reads 64 KiB, shows the status | `HostileServerTests` `f_8d2fa7f753_actionHugeBody`; session limits in `MessageTextTests` |
+| Download size cap while reading, tap limit, 1 GB ceiling, 30-minute timeout | `AttachmentFetcherTests`, `AttachmentPolicyTests` `f_e6931625cc_*` |
+| Stream line past its cap | `HostileServerTests` `streamLineCap` |
+| `Retry-After` NaN, ±inf, ±1e30, 1e300, -1, empty, blank, garbage | `PushRegistrarTests` (`F-090cf8c398 / F-6e2248da43`) |
+| `open` time at `Int64.max` / `Int64.min`, then `since=` | `NtfySubscriptionTests` X-41f8b4cc49; `HostileServerTests` `x_41f8b4cc49_openTimeNearInt64Min` |
+| Message `time`, `expires`, `priority`, attachment `size`/`expires` at the ends of their types, through decode, store, marker, prune, cap, day groups, formatting, attachment decision, re-encoding | `HostileServerTests` `extremeMessageNumbers` |
+| Automatic download redirected off origin, with or without credentials; tap with credentials | `AttachmentFetcherTests` `f_a5c5535d99_*`, `credentialsRefuseOtherHost`; callers' flags in `AttachmentDownloaderTests`, `PushAttachmentLoaderTests` `f_3ddd8f45bc_*` |
+| Confirmed `http` action redirected to a LAN host | `HostileServerTests` `f_c4924de193_actionRedirectEndToEnd` (the real send path); the rule in `MessageTextTests`, `NtfyClientTests` |
+| `NtfyClient` with credentials redirected off the server (poll, message, config, stream) | `HostileServerTests` `credentialedRedirectRefused`, `credentialedStreamRedirectRefused`, `redirectsStillFollowed` |
+| `/v1/config` reporting another host, scheme or port | `HostileServerTests` `f_3cda03bf8d_reportedBaseURLEndToEnd`; `NtfyServerTests`, `SubscriptionManagerTests` `f_3cda03bf8d_*` |
+
+**What the suite changed.**
+
+- **`NtfyClient` refuses a redirect off the added origin when it carries credentials.**
+  #50 left it on URLSession's default (follow anywhere). Checked on macOS 27 against two
+  loopback ports, the system drops `Authorization` on a cross-origin redirect for 301, 302,
+  303, 307 and 308, so nothing leaked, but the other host's answer was still read as the
+  server's messages, and the safety rested on system behaviour nothing pinned. Now the house
+  rule applies: `boundedData(followsRedirect:)` for every read and `SameOriginRedirectPolicy`
+  for the stream. A refusal is `httpFailure(3xx)`, which isn't retried. Without credentials
+  redirects are still followed, so an `http` address a server upgrades to `https` works.
+  The stub copies every header onto a redirected request, so a test can't show what the
+  system strips; the tests check that the redirect isn't followed at all.
+- **`MessageDetailView.sendHTTPAction(_:session:)`** holds the `http` action's send, out of
+  the view with the session injectable, so the tests drive the real path.
+- **`NtfyClient.lineLimit`** is the stream's line cap, `maxLineBytes` (1 MiB) by default.
+  The stream reads a byte at a time, about 12 µs a byte in Debug, so the test proves the cap
+  at 4 KiB rather than spend over ten seconds on 1 MiB.
+- **A malformed attachment keeps its message.** An attachment `size` of `1e300` drops the
+  attachment (it decodes with `try?`) and keeps the message; a `time` no `Int64` holds drops
+  that one line. Both are pinned in `extremeMessageNumbers`.
 
 ## Tests
 

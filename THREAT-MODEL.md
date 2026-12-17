@@ -173,7 +173,7 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
   - I19 An `http` action is sent only after the reader confirms it, only to an `http`/`https` URL, on an
     ephemeral session without the reader's credentials, and a redirect is followed only on the confirmed scheme,
     host and port (#50). Enforced: `Pondping/Features/Messages/MessageDetailView.swift`
-    `perform` (`pendingHTTPAction`), `send`, `actionSession`, `followsActionRedirect`;
+    `perform` (`pendingHTTPAction`), `sendHTTPAction`, `actionSession`, `followsActionRedirect`;
     `Pondping/Networking/BoundedRead.swift` `boundedData`; `Pondping/Features/Messages/MessageText.swift`
     `NtfyAction.httpRequest`, `URL.isWebURL`.
   - I20 `view` and `click` URLs (any scheme) open through the system only on a reader's tap, and a notification's
@@ -240,6 +240,8 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
   NaN, infinity and out-of-range values; a request carrying credentials or confirmed by the reader follows
   redirects only on its own origin; and a server-reported address decides nothing unless it matches the added
   origin. Enforced: `Pondping/Networking/BoundedRead.swift`, `Pondping/Networking/NetworkNumbers.swift`,
-  `Pondping/Networking/SameOriginRedirect.swift`, `Pondping/Networking/NtfyServer.swift` `acceptedBaseURL`;
+  `Pondping/Networking/SameOriginRedirect.swift`, `Pondping/Networking/NtfyServer.swift` `acceptedBaseURL`,
+  `Pondping/Networking/NtfyClient.swift` `followsRedirect` (#55);
   `scripts/check-network-rules.sh` (run by `scripts/run-tests.sh` before every unit run) fails on any other
-  URLSession read, `Data(contentsOf:)` or non-literal `Duration` without a `// network-rule:` reason.
+  URLSession read, `Data(contentsOf:)` or non-literal `Duration` without a `// network-rule:` reason;
+  `PondpingTests/HostileServerTests.swift` and the tests it points to pin each case (#55).

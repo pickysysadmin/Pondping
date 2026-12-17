@@ -62,6 +62,12 @@ nonisolated struct NtfyClient: Sendable {
     let credentials: NtfyCredentials?
     let session: URLSession
 
+    /// The stream's line cap, `maxLineBytes` everywhere but the
+    /// hostile-server tests (#55). The stream reads a byte at a time, about
+    /// 12 µs a byte in a Debug build (see `boundedData`), so proving the cap
+    /// at 1 MiB took over ten seconds; the tests prove it at 4 KiB instead.
+    var lineLimit = NtfyClient.maxLineBytes
+
     /// A poll answers in one response. Thirty seconds is ntfy-ios's figure.
     static let pollTimeout: TimeInterval = 30
 
@@ -226,8 +232,9 @@ nonisolated struct NtfyClient: Sendable {
                     var query: [(String, String)] = []
                     if since != .none { query.append(("since", since.queryValue)) }
                     let request = makeRequest(url, query: query, timeout: Self.streamIdleTimeout)
+                    let redirects = SameOriginRedirectPolicy(origin: server.url, isEnforced: credentials != nil)
                     // network-rule: a stream keeps no body; each line is capped at 1 MiB below.
-                    let (bytes, response) = try await session.bytes(for: request)
+                    let (bytes, response) = try await session.bytes(for: request, delegate: redirects)
                     try Self.check(response)
 
                     var line: [UInt8] = []
@@ -239,8 +246,8 @@ nonisolated struct NtfyClient: Sendable {
                             line.removeAll(keepingCapacity: true)
                         } else {
                             line.append(byte)
-                            guard line.count <= Self.maxLineBytes else {
-                                throw NtfyError.malformedResponse("a stream line exceeded \(Self.maxLineBytes) bytes")
+                            guard line.count <= lineLimit else {
+                                throw NtfyError.malformedResponse("a stream line exceeded \(lineLimit) bytes")
                             }
                         }
                     }
@@ -270,12 +277,30 @@ nonisolated struct NtfyClient: Sendable {
     private func read(_ request: URLRequest, limit: Int, overflow: BodyOverflow) async throws -> (data: Data, isTruncated: Bool) {
         do {
             let result = try await session.boundedData(
-                for: request, limit: limit, overflow: overflow, checkResponse: Self.check
+                for: request, limit: limit, overflow: overflow, followsRedirect: followsRedirect, checkResponse: Self.check
             )
             return (result.data, result.isTruncated)
         } catch let error as URLError where error.code == .dataLengthExceedsMaximum {
             throw NtfyError.malformedResponse("the response exceeded \(limit) bytes")
         }
+    }
+
+    /// With credentials, a redirect is followed only on the added address's
+    /// origin, the house rule for a request that carries them (#55, #54).
+    ///
+    /// #50 left `NtfyClient` on URLSession's default, which follows anywhere.
+    /// Checked on macOS 27 against two loopback ports: the system drops
+    /// `Authorization` on a cross-origin redirect for 301, 302, 303, 307 and
+    /// 308, so nothing leaked. But the answer from the other host was still
+    /// read as the server's messages, and the safety rested on a system
+    /// behaviour nothing here pinned. A refusal hands back the 3xx, which
+    /// `check` makes a non-retryable `httpFailure`. Without credentials
+    /// redirects are still followed, so an `http` address that a server
+    /// upgrades to `https` keeps working.
+    private var followsRedirect: @Sendable (URLRequest) -> Bool {
+        guard credentials != nil else { return { _ in true } }
+        let origin = server.url
+        return { SameOriginRedirect.allows($0.url, from: origin) }
     }
 
     /// A truncated body up to its last newline. The line cut off by the

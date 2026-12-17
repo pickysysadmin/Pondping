@@ -1,0 +1,268 @@
+//
+//  HostileServerTests.swift
+//  PondpingTests
+//
+
+import Foundation
+import Testing
+@testable import Pondping
+
+/// A server, relay or publisher that sends something abusive: Pondping must
+/// not crash, hang, run out of memory, or send credentials somewhere it
+/// shouldn't (#55). This pins the fixes from #46, #48, #49 and #50, and the
+/// house rule from #54 (`docs/notes/33-hostile-servers.md`), so a later change
+/// can't undo one unnoticed.
+///
+/// Many cases were already pinned next to the code they fixed, and stay there
+/// rather than being copied. This suite holds the cases that had no test, and
+/// the ones that only make sense end to end (decode → store → `since=`). The
+/// note lists where every case lives. Tests are named after the audit finding
+/// they pin where there is one.
+///
+/// Serialized, because `StubURLProtocol`'s state is static. Bodies are served
+/// in chunks, as a network delivers them, and kept small where a limit can be
+/// lowered, so the whole suite runs in about a second.
+@Suite("Hostile servers", .serialized)
+struct HostileServerTests {
+
+    private let server = try! NtfyServerURL("https://ntfy.example.com")
+
+    init() { StubURLProtocol.reset() }
+
+    private func makeClient(_ credentials: NtfyCredentials? = nil) -> NtfyClient {
+        NtfyClient(server: server, credentials: credentials, session: StubURLProtocol.makeSession())
+    }
+
+    /// `count` bytes of `byte` in `size`-byte chunks.
+    nonisolated private static func flood(_ count: Int, of byte: UInt8 = 0x78, size: Int = 16 << 10) -> [Data] {
+        stride(from: 0, to: count, by: size).map { Data(repeating: byte, count: min(size, count - $0)) }
+    }
+
+    nonisolated private static func line(_ json: String) -> Data {
+        Data(json.utf8 + [0x0A])
+    }
+
+    // MARK: - Huge bodies (#48)
+    //
+    // Poll, single message, /v1/config, clear, delete, the account check and
+    // publish: `NtfyClientTests` (`f_fece639150_*`, `x_539e099878_*`).
+    // Downloads: `AttachmentFetcherTests` (the size cap while reading) and
+    // `AttachmentPolicyTests` (`f_e6931625cc_*`: the tap limit, the 1 GB
+    // ceiling and the 30-minute timeout).
+
+    @Test("F-8d2fa7f753: a confirmed http action whose host answers 4 MB reads 64 KB and reports the status")
+    func f_8d2fa7f753_actionHugeBody() async throws {
+        let chunks = Self.flood(4 << 20)
+        StubURLProtocol.install { _ in StubExchange(chunks: chunks) }
+        let action = try JSONDecoder().decode(
+            NtfyAction.self, from: Data(#"{"action":"http","label":"Open door","url":"https://hooks.example/run"}"#.utf8)
+        )
+
+        let status = await MessageDetailView.sendHTTPAction(action, session: StubURLProtocol.makeSession())
+
+        #expect(status == "Open door: done.")
+        #expect(StubURLProtocol.requests.map(\.method) == ["POST"])
+    }
+
+    @Test("A stream line past the cap ends the stream with an error, after delivering what came before it")
+    func streamLineCap() async throws {
+        let open = Fixture.line("ntfy-event-open")
+        let chunks = [open] + Self.flood(64 << 10, size: 1_024)
+        StubURLProtocol.install { _ in .stream(chunks) }
+        var client = makeClient()
+        client.lineLimit = 4_096
+
+        var received: [NtfyMessage] = []
+        var failure: (any Error)?
+        do {
+            for try await message in client.stream(topics: ["alerts"]) { received.append(message) }
+        } catch {
+            failure = error
+        }
+        #expect(failure as? NtfyError == .malformedResponse("a stream line exceeded 4096 bytes"))
+        #expect(received.map(\.event) == [.open])
+        #expect(makeClient().lineLimit == NtfyClient.maxLineBytes)
+        #expect(NtfyClient.maxLineBytes == 1 << 20)
+    }
+
+    // MARK: - Bad numbers (#46)
+    //
+    // `Retry-After` as NaN, ±infinity, ±1e30, empty and garbage: through
+    // `PushRegistrarTests` (`F-090cf8c398 / F-6e2248da43`). `open` time near
+    // `Int64.max`: `NtfySubscriptionTests` (X-41f8b4cc49). The helpers
+    // themselves: `NetworkNumbersTests`.
+
+    @Test("X-41f8b4cc49: an open event's time near Int64.min reconnects with a clamped since=, not a crash")
+    func x_41f8b4cc49_openTimeNearInt64Min() async throws {
+        let open = Self.line(#"{"id":"o","time":-9223372036854775808,"event":"open","topic":"alerts"}"#)
+        let message = Self.line(#"{"id":"m1","time":1700000100,"event":"message","topic":"alerts","message":"m1"}"#)
+        StubURLProtocol.installSequence([.stream([open]), .stream([open, message])])
+
+        var subscription = NtfySubscription(client: makeClient(), topics: ["alerts"], since: .none)
+        subscription.sleep = { _ in }
+        for await event in subscription.events() {
+            if case .message = event { break }
+        }
+
+        let requests = StubURLProtocol.requests
+        try #require(requests.count >= 2)
+        #expect(requests[1].queryValue("since") == "-9223372036854775808")
+    }
+
+    /// Every number a message carries, at the edges of its type, read by a
+    /// poll and taken all the way through: the store, its `since=` marker,
+    /// pruning and the per-topic cap, the list's day groups and time, the
+    /// attachment decision, and encoding back to the wire format (which the
+    /// extension does). A `time` no `Int64` holds (`1e30`, a string) drops
+    /// that one message, since decoding skips a line that fails. An
+    /// attachment that fails costs only the attachment, not the message.
+    @Test("Extreme times, expiries, priorities and sizes decode, store and display without a trap")
+    func extremeMessageNumbers() async throws {
+        let lines = [
+            #"{"id":"late","time":9223372036854775807,"expires":9223372036854775807,"event":"message","topic":"alerts","message":"x","priority":9223372036854775807,"attachment":{"name":"a","size":9223372036854775807,"expires":9223372036854775807,"url":"https://ntfy.example.com/file/a"}}"#,
+            #"{"id":"early","time":-9223372036854775808,"expires":-9223372036854775808,"event":"message","topic":"alerts","message":"x","priority":-9223372036854775808,"attachment":{"name":"b","size":-9223372036854775808,"expires":-9223372036854775808,"url":"https://ntfy.example.com/file/b"}}"#,
+            #"{"id":"float","time":1e30,"event":"message","topic":"alerts","message":"x"}"#,
+            #"{"id":"bigsize","time":1700000000,"event":"message","topic":"alerts","message":"x","attachment":{"name":"c","size":1e300,"url":"https://ntfy.example.com/file/c"}}"#,
+            #"{"id":"text","time":"nan","event":"message","topic":"alerts","message":"x"}"#,
+            #"{"id":"plain","time":1700000000,"event":"message","topic":"alerts","message":"x"}"#,
+        ]
+        let body = Data(lines.joined(separator: "\n").utf8)
+        StubURLProtocol.install { _ in .ok(body) }
+
+        let polled = try await makeClient().poll(topics: ["alerts"])
+        #expect(polled.map(\.id) == ["late", "early", "bigsize", "plain"])
+        #expect(polled.first { $0.id == "bigsize" }?.attachment == nil)
+        for message in polled { _ = try JSONEncoder().encode(message) }
+
+        let (store, subscription) = try await makeStoreWithSubscription()
+        try await store.upsert(polled, subscriptionID: subscription.id, advancesSyncMarker: true)
+        #expect(try await store.lastMessageID(for: subscription.id) == "late")
+
+        let stored = try await store.messages(matching: MessageQuery(scope: .subscription(subscription.id)))
+        #expect(Set(stored.map(\.ntfyID)) == ["late", "early", "bigsize", "plain"])
+        #expect(stored.allSatisfy { (1...5).contains($0.priority) })
+
+        // The list: day groups and the row's time.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let groups = MessageGrouping.groups(for: stored.map { MessageRow($0) }, now: TestDate.reference, calendar: calendar)
+        #expect(groups.flatMap(\.rows).count == 4)
+        for message in stored { _ = message.time.formatted(date: .omitted, time: .shortened) }
+
+        // The attachment decision, automatic and tapped.
+        for message in stored {
+            guard let attachment = message.attachment else { continue }
+            _ = attachment.size?.formatted(.byteCount(style: .file))
+            for tapped in [false, true] {
+                _ = AttachmentPolicy.decide(
+                    attachment, hasLocalCopy: false, origin: .server, preferences: AttachmentPreferences(),
+                    now: TestDate.reference, isUserInitiated: tapped
+                )
+            }
+        }
+        #expect(AttachmentPolicy.tapLimit(declaredSize: .max) == AttachmentPolicy.hardCeiling)
+        #expect(AttachmentPolicy.tapLimit(declaredSize: .min) == AttachmentPolicy.hardCeiling)
+
+        // Pruning and the cap compare times, and must survive both ends.
+        _ = try await store.prune(RetentionRules(messages: .oneWeek, keepsUnread: false, messagesPerTopic: 1), now: TestDate.reference)
+        let kept = try await store.messages(matching: MessageQuery(scope: .subscription(subscription.id)))
+        #expect(kept.map(\.ntfyID) == ["late"], "the far-future one is newest; the cap keeps it alone")
+    }
+
+    // MARK: - Cross-host redirects (#50)
+    //
+    // Automatic downloads with and without credentials, and a tap with them:
+    // `AttachmentFetcherTests` (`f_a5c5535d99_*`, `credentialsRefuseOtherHost`)
+    // and the flag each caller passes, `AttachmentDownloaderTests` and
+    // `PushAttachmentLoaderTests` (`f_3ddd8f45bc_*`). The action's rule on its
+    // own: `MessageTextTests` and `NtfyClientTests` (`f_c4924de193_*`).
+
+    @Test("F-c4924de193: a confirmed http action redirected to a LAN host isn't followed, and says where it pointed")
+    func f_c4924de193_actionRedirectEndToEnd() async throws {
+        StubURLProtocol.installSequence([.redirect(to: URL(string: "http://192.168.1.1/apply.cgi")!, status: 307), .ok("ran")])
+        let action = try JSONDecoder().decode(
+            NtfyAction.self,
+            from: Data(#"{"action":"http","label":"Open door","url":"https://hooks.example/run","body":"open=1"}"#.utf8)
+        )
+
+        let status = await MessageDetailView.sendHTTPAction(action, session: StubURLProtocol.makeSession())
+
+        #expect(status == "Open door: the server redirected to 192.168.1.1, which Pondping didn't follow.")
+        #expect(StubURLProtocol.requests.map(\.url.host) == ["hooks.example"])
+    }
+
+    /// #50 left `NtfyClient` on URLSession's default. The system drops
+    /// `Authorization` across origins (checked on macOS 27), but the other
+    /// host's answer was read as the server's, so #55 applied the house rule.
+    /// The stub copies every header onto the redirected request, so it can't
+    /// show what the system strips. These pin that the redirect isn't followed.
+    @Test("A request with credentials isn't redirected off the server: poll, single message and config")
+    func credentialedRedirectRefused() async throws {
+        let client = makeClient(.token("tk_secret"))
+        for target in ["https://evil.example/alerts/json", "http://ntfy.example.com/alerts/json", "https://ntfy.example.com:8443/alerts/json"] {
+            let redirect = StubExchange.redirect(to: URL(string: target)!)
+            StubURLProtocol.install { request in
+                request.url.absoluteString.hasPrefix("https://ntfy.example.com/") ? redirect : .ok(Fixture.line("ntfy-message-full"))
+            }
+            await #expect(throws: NtfyError.httpFailure(status: 302), "\(target)") {
+                try await client.poll(topics: ["alerts"])
+            }
+            await #expect(throws: NtfyError.httpFailure(status: 302), "\(target)") {
+                try await client.message(id: "sPs71M8A2T", topic: "backups")
+            }
+            await #expect(throws: NtfyError.httpFailure(status: 302), "\(target)") {
+                try await client.config()
+            }
+            #expect(StubURLProtocol.requests.count == 3, "one request each, none to \(target)")
+            #expect(!NtfyError.httpFailure(status: 302).isRetryable)
+        }
+    }
+
+    @Test("A stream with credentials isn't redirected off the server")
+    func credentialedStreamRedirectRefused() async throws {
+        StubURLProtocol.installSequence([.redirect(to: URL(string: "https://evil.example/alerts/json")!), .stream([Fixture.line("ntfy-event-open")])])
+        await #expect(throws: NtfyError.httpFailure(status: 302)) {
+            for try await _ in makeClient(.basic(username: "u", password: "p")).stream(topics: ["alerts"]) {}
+        }
+        #expect(StubURLProtocol.requests.map(\.url.host) == ["ntfy.example.com"])
+    }
+
+    @Test("Redirects on the server's own origin are followed with credentials, and anywhere without them")
+    func redirectsStillFollowed() async throws {
+        StubURLProtocol.installSequence([.redirect(to: URL(string: "https://NTFY.example.com:443/moved/json")!), .ok(Fixture.line("ntfy-message-full"))])
+        #expect(try await makeClient(.token("tk_secret")).poll(topics: ["alerts"]).count == 1)
+        #expect(StubURLProtocol.requests.map(\.url.path) == ["/alerts/json", "/moved/json"])
+
+        // An `http` address a server upgrades to `https`, or moves: nothing of
+        // the reader's goes with it.
+        StubURLProtocol.installSequence([.redirect(to: URL(string: "https://elsewhere.example/alerts/json")!), .ok(Fixture.line("ntfy-message-full"))])
+        #expect(try await makeClient().poll(topics: ["alerts"]).count == 1)
+        #expect(StubURLProtocol.requests.map(\.url.host) == ["ntfy.example.com", "elsewhere.example"])
+    }
+
+    // MARK: - Reported base_url (#49)
+    //
+    // Acceptance on its own: `NtfyServerTests` (`acceptedBaseURL`,
+    // `hashIgnoresOtherOrigin`); not stored when adding a server:
+    // `SubscriptionManagerTests` (`f_3cda03bf8d_*`).
+
+    @Test("F-3cda03bf8d: a config naming another origin changes neither where credentials go nor the topic hash")
+    func f_3cda03bf8d_reportedBaseURLEndToEnd() async throws {
+        let client = makeClient(.token("tk_secret"))
+        for reported in ["https://evil.example", "http://ntfy.example.com", "https://ntfy.example.com:8443"] {
+            StubURLProtocol.install { request in
+                request.path == "/v1/config" ? .ok(#"{"base_url":"\#(reported)"}"#) : .ok(Fixture.line("ntfy-message-full"))
+            }
+            let config = try await client.config()
+            #expect(config?.baseURL == reported)
+            #expect(NtfyServer.acceptedBaseURL(config?.baseURL, addedAs: server) == nil, "\(reported)")
+            #expect(NtfyServer(baseURL: server, config: config).hashBaseURL == "https://ntfy.example.com", "\(reported)")
+
+            _ = try await client.poll(topics: ["alerts"])
+            for request in StubURLProtocol.requests {
+                #expect(request.url.host == "ntfy.example.com" && request.url.scheme == "https" && request.url.port == nil)
+                #expect(request.authorization == "Bearer tk_secret")
+            }
+        }
+    }
+}
