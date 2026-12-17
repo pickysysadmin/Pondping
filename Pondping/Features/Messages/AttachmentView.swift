@@ -25,13 +25,14 @@ struct AttachmentSection: View {
 
     @State private var previewURL: URL?
 
-    private var state: AttachmentState {
-        let server = environment.sidebar.server(forSubscription: message.subscriptionID)
-        return environment.attachments.state(for: message, server: server)
+    private var server: ServerSnapshot? {
+        environment.sidebar.server(forSubscription: message.subscriptionID)
     }
 
     var body: some View {
-        let state = state
+        let server = server
+        let state = environment.attachments.state(for: message, server: server)
+        let origin = Self.origin(of: attachment, server: server)
         VStack(alignment: .leading, spacing: Spacing.medium) {
             if case .local(let url) = state, AttachmentKind.isImage(attachment, file: url) {
                 Button {
@@ -62,7 +63,7 @@ struct AttachmentSection: View {
                             .font(typography.messageTag)
                             .foregroundStyle(Palette.secondaryText)
                     }
-                    status(state)
+                    status(state, origin: origin)
                 }
                 Spacer(minLength: 0)
                 if case .local(let url) = state {
@@ -86,12 +87,12 @@ struct AttachmentSection: View {
     }
 
     @ViewBuilder
-    private func status(_ state: AttachmentState) -> some View {
+    private func status(_ state: AttachmentState, origin: AttachmentOrigin?) -> some View {
         HStack(spacing: Spacing.small) {
             if state == .downloading {
                 ProgressView().controlSize(.small)
             }
-            Text(Self.statusText(for: state, attachment: attachment, now: .now))
+            Text(Self.statusText(for: state, attachment: attachment, origin: origin, now: .now))
                 .font(typography.messageTag)
                 .foregroundStyle(state == .expired ? Palette.primaryText : Palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -119,7 +120,38 @@ struct AttachmentSection: View {
 
     // MARK: - Wording
 
-    nonisolated static func statusText(for state: AttachmentState, attachment: AttachmentSnapshot, now: Date) -> String {
+    /// Where the file lives, decided as the downloader decides it, against
+    /// the subscription's server. Nil when the server or the URL is unknown,
+    /// which reads as an own-server file: nothing is named that we can't
+    /// place.
+    nonisolated static func origin(of attachment: AttachmentSnapshot, server: ServerSnapshot?) -> AttachmentOrigin? {
+        guard let server, let url = URL(string: attachment.url) else { return nil }
+        return AttachmentOrigin.of(url, serverAddresses: server.serverAddresses)
+    }
+
+    /// An external file keeps naming its host after the tap (#57), so it's
+    /// still clear later that it came from outside the reader's server.
+    ///
+    /// The host is the link's, not where a redirect ended. Since #50 a tapped
+    /// download without credentials follows redirects anywhere, as a browser
+    /// does, and this line describes the link the reader chose, which is
+    /// what they were asked about before the tap.
+    nonisolated static func statusText(
+        for state: AttachmentState,
+        attachment: AttachmentSnapshot,
+        origin: AttachmentOrigin?,
+        now: Date
+    ) -> String {
+        let text = baseStatusText(for: state, attachment: attachment, now: now)
+        guard case .external(let host) = origin else { return text }
+        switch state {
+        case .local: return "\(text) Downloaded from \(host)."
+        case .waitingForWiFi, .failed: return "\(text) Hosted on \(host)."
+        default: return text
+        }
+    }
+
+    private nonisolated static func baseStatusText(for state: AttachmentState, attachment: AttachmentSnapshot, now: Date) -> String {
         switch state {
         case .local:
             AttachmentPolicy.isExpired(attachment, now: now)

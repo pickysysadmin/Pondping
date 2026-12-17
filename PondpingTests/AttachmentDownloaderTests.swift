@@ -150,7 +150,7 @@ struct AttachmentDownloaderTests {
         let later = try await snapshot(id)
         #expect(later.attachment?.localPath == path)
         #expect(downloader.state(for: later, server: server) == .local(file))
-        #expect(AttachmentSection.statusText(for: .local(file), attachment: try #require(later.attachment), now: clock.now)
+        #expect(AttachmentSection.statusText(for: .local(file), attachment: try #require(later.attachment), origin: .server, now: clock.now)
                 == "Kept on this device. The server's copy has expired.")
         #expect(try await store.messagesAwaitingAttachment(now: clock.now).isEmpty)
     }

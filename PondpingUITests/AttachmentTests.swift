@@ -52,7 +52,8 @@ nonisolated final class AttachmentTests: XCTestCase {
     }
 
     /// An external link names its host and waits for a tap. The tap runs the
-    /// real path, which an offline run fails, so it ends on Try Again.
+    /// real path, which an offline run fails, so it ends on Try Again, still
+    /// naming the host (#57).
     @MainActor
     func testExternalLinkWaitsForATap() {
         let app = open("fx1m3")
@@ -67,5 +68,6 @@ nonisolated final class AttachmentTests: XCTestCase {
         let predicate = NSPredicate(format: "label == %@", "Try Again")
         let became = XCTNSPredicateExpectation(predicate: predicate, object: retry)
         XCTAssertEqual(XCTWaiter().wait(for: [became], timeout: 10), .completed, "an offline fetch should fail and offer Try Again")
+        XCTAssertTrue(status(in: app).contains("files.elsewhere.example"), "the host should still be named after the tap (#57)")
     }
 }

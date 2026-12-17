@@ -30,7 +30,7 @@ the reader's device to a host the publisher chose, for every message, which reve
 reader's IP address and when they're online. So only files on the subscription's own
 server download by themselves. An external attachment shows "Hosted on <host>. Downloading
 it sends a request to that host." with a Download button. Once tapped, it's kept like any
-other attachment.
+other attachment, and the status keeps naming the host (#57, below).
 
 **"Own server" means scheme, host and port** match the address the server was added under
 or its reported `base-url`, with default ports filled in. The match is exact, not a
@@ -133,6 +133,14 @@ hand.
 | Waiting for Wi-Fi | That, and Download, which goes over cellular |
 | Not downloaded | The reason (external host, Never, over the limit) and Download |
 
+**An external file keeps naming its host (#57).** Once it's local, waiting for Wi-Fi or
+failed, the line adds "Downloaded from <host>." (local) or "Hosted on <host>." (the other
+two), after the expired-copy sentence where that applies. Own-server files read as above.
+"External" is `AttachmentOrigin.of` against the subscription's server, as the downloader
+decides it, so nothing is stored. The host is the link's, not where a redirect ended:
+since #50 a tapped download without credentials follows redirects anywhere, and the line
+describes the link the reader chose.
+
 **List rows show a 56-point thumbnail** for a downloaded image, from the local copy only.
 A row never fetches anything. Decoded thumbnails are kept in an `NSCache`. The row's
 VoiceOver label adds "attachment, <name>".
@@ -168,6 +176,8 @@ swept, so a pushed text file still expired overnight. See `20-background-attachm
   (replace, backup exclusion, protection on a device), remove and the orphan sweep.
 - `AttachmentFetcherTests`: the body, credentials, the network flags, the cap by header
   and by bytes, and status mapping.
+- `AttachmentStatusTextTests`: an external file's host once downloaded (with and without
+  the expired-copy sentence), waiting for Wi-Fi and failed; own-server files unchanged.
 - `AttachmentDownloaderTests`: **the acceptance case** (downloaded with a 60-second
   expiry, delivered again an hour later, still `.local` and no longer queued), Expired
   without a copy, credentials only to the server, external links on a tap, policy skips,
@@ -175,7 +185,7 @@ swept, so a pushed text file still expired overnight. See `20-background-attachm
   removal plus orphans.
 - `SyncEngineTests` and `SubscriptionManagerTests`: deletes pass their files on.
 - `AttachmentTests` (UI): the downloaded image after expiry, Expired, and an external
-  link through Download to Try Again.
+  link through Download to Try Again, still naming its host.
 
 ## For later issues
 
