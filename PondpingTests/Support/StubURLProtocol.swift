@@ -62,6 +62,18 @@ nonisolated struct RecordedRequest: Sendable {
 /// The state is static because `URLSession` creates `URLProtocol` instances,
 /// leaving no way to inject anything. That's why `PondpingTests` is serial in
 /// the test plan, and suites using the stub are `.serialized` as well.
+///
+/// Static state also outlives a test. A subscription a test cancelled can
+/// still send one more request after the test ends, because the tests replace
+/// the reconnect wait with one that takes no time (#6, #59). Without a guard
+/// that request reaches whichever handler the next test installed, and lands
+/// in its `requests`. So each session is stamped with the generation current
+/// when it was made, `reset()` starts a new one, and a request from an older
+/// session gets a 502 that is neither recorded nor handed to the handler
+/// (#60). Every suite that uses the stub calls `reset()` in its `init` and
+/// makes its sessions after that, so each test starts a generation of its own.
+/// The counter moves in `reset()`, not `install`, so a session a test made
+/// before installing a handler is still served.
 nonisolated final class StubURLProtocol: URLProtocol, @unchecked Sendable {
 
     typealias Handler = @Sendable (RecordedRequest) -> StubExchange
@@ -69,11 +81,20 @@ nonisolated final class StubURLProtocol: URLProtocol, @unchecked Sendable {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var handler: Handler?
     nonisolated(unsafe) private static var recorded: [RecordedRequest] = []
+    nonisolated(unsafe) private static var generation = 0
 
-    /// A session that routes everything through this stub.
+    /// Carries a session's generation to `startLoading`. A `URLProtocol` can't
+    /// see which session a request came from, but it does get the
+    /// configuration's additional headers. Left out of `RecordedRequest`, so
+    /// tests that check headers never see it.
+    static let generationHeader = "X-Stub-Generation"
+
+    /// A session that routes everything through this stub, stamped with the
+    /// current generation.
     static func makeSession() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [StubURLProtocol.self]
+        configuration.httpAdditionalHeaders = [generationHeader: String(lock.withLock { generation })]
         return URLSession(configuration: configuration)
     }
 
@@ -90,8 +111,11 @@ nonisolated final class StubURLProtocol: URLProtocol, @unchecked Sendable {
         install { _ in exchanges[min(counter.next(), exchanges.count - 1)] }
     }
 
+    /// Clears the handler and the recorded requests, and retires every
+    /// session made so far.
     static func reset() {
         lock.withLock {
+            generation += 1
             handler = nil
             recorded = []
         }
@@ -107,16 +131,21 @@ nonisolated final class StubURLProtocol: URLProtocol, @unchecked Sendable {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
+        var headers = request.allHTTPHeaderFields ?? [:]
+        let sessionGeneration = headers.removeValue(forKey: Self.generationHeader).flatMap(Int.init)
         let recordedRequest = RecordedRequest(
             url: request.url!,
             method: request.httpMethod ?? "GET",
-            headers: request.allHTTPHeaderFields ?? [:],
+            headers: headers,
             allowsExpensiveNetworkAccess: request.allowsExpensiveNetworkAccess,
             allowsConstrainedNetworkAccess: request.allowsConstrainedNetworkAccess,
             body: request.httpBody ?? request.httpBodyStream.map(Self.read)
         )
 
         let exchange = Self.lock.withLock { () -> StubExchange in
+            if let sessionGeneration, sessionGeneration != Self.generation {
+                return .status(502, "session from an earlier test")
+            }
             Self.recorded.append(recordedRequest)
             return Self.handler?(recordedRequest) ?? .status(500, "no handler installed")
         }

@@ -421,6 +421,7 @@ struct SyncEngineHTTPTests {
     let server: ServerSnapshot
 
     init() async throws {
+        StubURLProtocol.reset()
         store = try makeTestStore()
         server = try await store.addServer(try NtfyServerURL("https://ntfy.example.com"), authKind: .none, usesRelay: true)
         alerts = try await store.addSubscription(topic: "alerts", serverID: server.id)

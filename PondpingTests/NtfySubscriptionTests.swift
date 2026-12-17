@@ -15,6 +15,9 @@ struct NtfySubscriptionTests {
 
     private let server = try! NtfyServerURL("https://ntfy.example.com")
 
+    /// Starts a stub generation of this test's own (#60).
+    init() { StubURLProtocol.reset() }
+
     /// Records each backoff delay instead of sleeping through it.
     nonisolated private final class SleepLog: @unchecked Sendable {
         private let lock = NSLock()

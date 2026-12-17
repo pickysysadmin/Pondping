@@ -186,9 +186,19 @@ subscribes on a topic of its own (`<name>-only`), serves only that topic (`serve
 which also keeps a leftover from advancing an `installSequence`), and reads requests
 through `requests(on:)`. Follow this for any new test there. It is a test artifact,
 not an app bug: in the app the sleep is a real backoff, cancellation throws out of it,
-and the loop exits without reconnecting. Other suites that use `StubURLProtocol` don't
-filter. A leftover from the last subscription test could reach whichever suite runs
-next, but no failure from one has been seen yet.
+and the loop exits without reconnecting.
+
+Since #60 the stub itself guards every suite. `makeSession()` stamps each session with
+a generation (an `X-Stub-Generation` header in `httpAdditionalHeaders`, which a
+`URLProtocol` does receive), `reset()` starts a new generation, and a request from an
+older session gets a 502 that isn't recorded or passed to the handler. The header is
+left out of `RecordedRequest.headers`. For this to cover a test, its suite must call
+`StubURLProtocol.reset()` in `init` and make its sessions after that, never in a
+stored property's initializer, which runs before `init` (`AttachmentFetcherTests`
+makes its fetcher in `init` for this reason). Every suite that uses the stub does
+this, and any new one must too. The counter moves in `reset()`, not `install`, so a
+session made before a handler is installed is still served. The per-topic filtering
+in `NtfySubscriptionTests` stays as a second guard.
 
 **Live check against a real server.** `LiveServerTests` (UI) is skipped unless the
 environment names a server.

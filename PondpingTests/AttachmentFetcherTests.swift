@@ -12,10 +12,15 @@ import Testing
 @Suite("Attachment fetcher", .serialized)
 struct AttachmentFetcherTests {
 
-    let fetcher = AttachmentFetcher(session: StubURLProtocol.makeSession())
+    let fetcher: AttachmentFetcher
     let url = URL(string: "https://ntfy.example.com/file/abc.png")!
 
-    init() { StubURLProtocol.reset() }
+    /// The session is made after `reset()`, not in the property's initializer,
+    /// which runs first and would stamp it with the retired generation (#60).
+    init() {
+        StubURLProtocol.reset()
+        fetcher = AttachmentFetcher(session: StubURLProtocol.makeSession())
+    }
 
     @Test("The body lands in a temporary file, with the credentials and the network rule on the request")
     func downloads() async throws {

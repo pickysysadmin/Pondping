@@ -14,6 +14,9 @@ struct NtfyClientTests {
 
     private let server = try! NtfyServerURL("https://ntfy.example.com")
 
+    /// Starts a stub generation of this test's own (#60).
+    init() { StubURLProtocol.reset() }
+
     private func makeClient(_ credentials: NtfyCredentials? = nil) -> NtfyClient {
         NtfyClient(server: server, credentials: credentials, session: StubURLProtocol.makeSession())
     }
