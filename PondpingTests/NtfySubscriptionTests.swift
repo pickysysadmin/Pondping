@@ -23,7 +23,39 @@ struct NtfySubscriptionTests {
         var delays: [Duration] { lock.withLock { values } }
     }
 
-    private func makeSubscription(since: NtfySince = .none, topic: String = "alerts", log: SleepLog) -> NtfySubscription {
+    /// Installs `handler` for requests on `topic` only, and answers any other
+    /// request with a 502 it never sees.
+    ///
+    /// A subscription an earlier test cancelled can still send one more
+    /// request after that test has ended. The tests' sleep is zero-length, so
+    /// the loop can be starting its next connection when the cancel lands,
+    /// and that request reaches whichever handler is installed by then. It
+    /// used up one of `backsOffWhileDown`'s five failures in #6, and was the
+    /// first request `initialSince` read in #59. So each test subscribes on
+    /// a topic of its own, and serves and counts only that topic. In the app
+    /// the sleep is a real backoff of at least a second, cancellation throws
+    /// out of it, and the loop exits without reconnecting, so the leak is the
+    /// tests' zero-length sleep, not an app bug.
+    nonisolated private static func serve(_ topic: String, _ handler: @escaping StubURLProtocol.Handler) {
+        StubURLProtocol.install { request in
+            request.path.hasPrefix("/\(topic)/") ? handler(request) : .status(502)
+        }
+    }
+
+    /// `StubURLProtocol.installSequence`, advanced only by requests on
+    /// `topic`, so a leftover request can't use up an exchange (#59).
+    nonisolated private static func serve(_ topic: String, sequence exchanges: [StubExchange]) {
+        let counter = LockedCounter()
+        serve(topic) { _ in exchanges[min(counter.next(), exchanges.count - 1)] }
+    }
+
+    /// The requests made on `topic`, leaving out any leftover from an
+    /// earlier test (#6, #59).
+    nonisolated private static func requests(on topic: String) -> [RecordedRequest] {
+        StubURLProtocol.requests.filter { $0.path.hasPrefix("/\(topic)/") }
+    }
+
+    private func makeSubscription(since: NtfySince = .none, topic: String, log: SleepLog) -> NtfySubscription {
         let client = NtfyClient(server: server, session: StubURLProtocol.makeSession())
         var subscription = NtfySubscription(client: client, topics: [topic], since: since)
         subscription.sleep = { log.record($0) }
@@ -52,7 +84,8 @@ struct NtfySubscriptionTests {
 
     @Test("Keepalives keep the stream going and never surface as messages")
     func survivesKeepalives() async throws {
-        StubURLProtocol.install { _ in
+        let topic = "keepalives-only"
+        Self.serve(topic) { _ in
             .stream([
                 Fixture.line("ntfy-event-open"),
                 Fixture.line("ntfy-event-keepalive"),
@@ -65,13 +98,13 @@ struct NtfySubscriptionTests {
         defer { StubURLProtocol.reset() }
 
         let log = SleepLog()
-        let events = await collect(makeSubscription(log: log), messages: 2)
+        let events = await collect(makeSubscription(topic: topic, log: log), messages: 2)
 
         let ids = events.compactMap { event -> String? in
             if case .message(let message) = event { message.id } else { nil }
         }
         #expect(ids == ["m1", "m2"])
-        #expect(StubURLProtocol.requests.count == 1, "keepalives must not cause a reconnect")
+        #expect(Self.requests(on: topic).count == 1, "keepalives must not cause a reconnect")
         if case .connected = events.first {} else {
             Issue.record("the first event should be .connected, got \(String(describing: events.first))")
         }
@@ -79,21 +112,22 @@ struct NtfySubscriptionTests {
 
     @Test("A dropped connection reconnects with since=<last ID>, so nothing is missed")
     func reconnectsAfterDrop() async throws {
-        StubURLProtocol.installSequence([
+        let topic = "drop-only"
+        Self.serve(topic, sequence: [
             .stream([Fixture.line("ntfy-event-open"), Self.messageLine("m1")], then: .networkConnectionLost),
             .stream([Fixture.line("ntfy-event-open"), Self.messageLine("m2")], then: .networkConnectionLost),
         ])
         defer { StubURLProtocol.reset() }
 
         let log = SleepLog()
-        let events = await collect(makeSubscription(log: log), messages: 2)
+        let events = await collect(makeSubscription(topic: topic, log: log), messages: 2)
 
         let ids = events.compactMap { event -> String? in
             if case .message(let message) = event { message.id } else { nil }
         }
         #expect(ids == ["m1", "m2"])
 
-        let requests = StubURLProtocol.requests
+        let requests = Self.requests(on: topic)
         try #require(requests.count >= 2)
         #expect(requests[0].queryValue("since") == nil)
         #expect(requests[1].queryValue("since") == "m1")
@@ -105,15 +139,16 @@ struct NtfySubscriptionTests {
 
     @Test("A drop before any message resumes from the open event's server time")
     func reconnectsFromOpenTime() async throws {
-        StubURLProtocol.installSequence([
+        let topic = "open-time-only"
+        Self.serve(topic, sequence: [
             .stream([Fixture.line("ntfy-event-open")], then: .networkConnectionLost),
             .stream([Fixture.line("ntfy-event-open"), Self.messageLine("m1")], then: .networkConnectionLost),
         ])
         defer { StubURLProtocol.reset() }
 
-        _ = await collect(makeSubscription(log: SleepLog()), messages: 1)
+        _ = await collect(makeSubscription(topic: topic, log: SleepLog()), messages: 1)
 
-        let requests = StubURLProtocol.requests
+        let requests = Self.requests(on: topic)
         try #require(requests.count >= 2)
         // ntfy-event-open.json has time 1700000000.
         #expect(requests[1].queryValue("since") == "1700000000")
@@ -124,46 +159,48 @@ struct NtfySubscriptionTests {
     @Test("X-41f8b4cc49: an open event's time near Int64.max reconnects instead of crashing (#46)")
     func openTimeNearInt64MaxReconnects() async throws {
         let open = Data(#"{"id":"o","time":9223372036854775807,"event":"open","topic":"alerts"}"#.utf8 + [0x0A])
-        StubURLProtocol.installSequence([
+        let topic = "open-time-max-only"
+        Self.serve(topic, sequence: [
             .stream([open]),
             .stream([open, Self.messageLine("m1")]),
         ])
         defer { StubURLProtocol.reset() }
 
-        _ = await collect(makeSubscription(log: SleepLog()), messages: 1)
+        _ = await collect(makeSubscription(topic: topic, log: SleepLog()), messages: 1)
 
-        let requests = StubURLProtocol.requests
+        let requests = Self.requests(on: topic)
         try #require(requests.count >= 2)
         #expect(requests[1].queryValue("since") == "9223372036854775807")
     }
 
     @Test("An explicit since marker is used on the first connection")
     func initialSince() async throws {
-        StubURLProtocol.install { _ in .stream([Fixture.line("ntfy-event-open"), Self.messageLine("m9")]) }
+        // Read on this test's own topic: a leftover reconnect from an earlier
+        // test, carrying that test's since=m1, was once the first request
+        // here (#59, see `serve`).
+        let topic = "since-only"
+        Self.serve(topic) { _ in .stream([Fixture.line("ntfy-event-open"), Self.messageLine("m9")]) }
         defer { StubURLProtocol.reset() }
 
-        _ = await collect(makeSubscription(since: .id("m8"), log: SleepLog()), messages: 1)
-        #expect(StubURLProtocol.requests.first?.queryValue("since") == "m8")
+        _ = await collect(makeSubscription(since: .id("m8"), topic: topic, log: SleepLog()), messages: 1)
+        #expect(Self.requests(on: topic).first?.queryValue("since") == "m8")
     }
 
     @Test("Failures that never get as far as open back off exponentially")
     func backsOffWhileDown() async throws {
         let counter = LockedCounter()
-        StubURLProtocol.install { request in
-            // Counted on this test's own topic only. A subscription from an
-            // earlier test, cancelled while its zero-length sleep was ending,
-            // can still send one reconnect into this handler, and counting it
-            // used up one of the five failures (seen flaking in #6).
-            guard request.path.hasPrefix("/backoff-only/") else { return .status(502) }
+        // Counted on this test's own topic only (#6, see `serve`).
+        let topic = "backoff-only"
+        Self.serve(topic) { _ in
             // Five failures, then a server that answers.
-            return counter.next() < 5
+            counter.next() < 5
                 ? .status(502)
                 : .stream([Fixture.line("ntfy-event-open"), Self.messageLine("m1")])
         }
         defer { StubURLProtocol.reset() }
 
         let log = SleepLog()
-        _ = await collect(makeSubscription(topic: "backoff-only", log: log), messages: 1)
+        _ = await collect(makeSubscription(topic: topic, log: log), messages: 1)
         // The first five only. The stub's stream ends after `m1`, and the
         // subscription can log its next reconnect (1 s again, since `open`
         // reset the backoff) before `collect` cancels it.
@@ -182,11 +219,12 @@ struct NtfySubscriptionTests {
 
     @Test("Refused credentials end the subscription instead of retrying forever")
     func stopsOnUnauthorized() async throws {
-        StubURLProtocol.install { _ in .status(401) }
+        let topic = "unauthorized-only"
+        Self.serve(topic) { _ in .status(401) }
         defer { StubURLProtocol.reset() }
 
         let log = SleepLog()
-        let events = await collect(makeSubscription(log: log), messages: 1)
+        let events = await collect(makeSubscription(topic: topic, log: log), messages: 1)
 
         #expect(events.count == 1)
         if case .failed(let error) = events.first {
@@ -194,17 +232,18 @@ struct NtfySubscriptionTests {
         } else {
             Issue.record("expected .failed, got \(events)")
         }
-        #expect(StubURLProtocol.requests.count == 1)
+        #expect(Self.requests(on: topic).count == 1)
         #expect(log.delays.isEmpty)
     }
 
     @Test("Cancelling the consumer closes the connection and ends the stream")
     func cancellation() async throws {
-        StubURLProtocol.install { _ in .stream([Fixture.line("ntfy-event-open")], then: .networkConnectionLost) }
+        let topic = "cancel-only"
+        Self.serve(topic) { _ in .stream([Fixture.line("ntfy-event-open")], then: .networkConnectionLost) }
         defer { StubURLProtocol.reset() }
 
         let client = NtfyClient(server: server, session: StubURLProtocol.makeSession())
-        var subscription = NtfySubscription(client: client, topics: ["alerts"])
+        var subscription = NtfySubscription(client: client, topics: [topic])
         // A sleep that only ends by cancellation, like the real one.
         subscription.sleep = { _ in try await Task.sleep(for: .seconds(3600)) }
 

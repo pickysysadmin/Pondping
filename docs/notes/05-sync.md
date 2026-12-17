@@ -180,6 +180,16 @@ sent one more reconnect into the next test's handler and used up one of that tes
 five scripted failures. The test now counts only requests for its own topic, and
 asserts only the first five delays.
 
+The same leak broke `initialSince` in #59: the first recorded request was a leftover
+carrying an earlier test's `since=m1`. Now **every** test in `NtfySubscriptionTests`
+subscribes on a topic of its own (`<name>-only`), serves only that topic (`serve`,
+which also keeps a leftover from advancing an `installSequence`), and reads requests
+through `requests(on:)`. Follow this for any new test there. It is a test artifact,
+not an app bug: in the app the sleep is a real backoff, cancellation throws out of it,
+and the loop exits without reconnecting. Other suites that use `StubURLProtocol` don't
+filter. A leftover from the last subscription test could reach whichever suite runs
+next, but no failure from one has been seen yet.
+
 **Live check against a real server.** `LiveServerTests` (UI) is skipped unless the
 environment names a server.
 - It launches the app with `-PondpingLiveNetwork`. That's a real `NtfyClient`, with
