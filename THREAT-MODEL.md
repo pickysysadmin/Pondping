@@ -108,6 +108,15 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
   `PondpingTests/Support/StubURLProtocol.swift`, sample NDJSON in `PondpingTests/Fixtures/ntfy-poll.ndjson`;
   existing tests such as `AttachmentFilesTests`, `PushHandlerTests`, `CriticalAlertsTests`, `NtfyLinkTests`).
   Never run two test runs at once (CLAUDE.md).
+- V5 Pondping has one user, so its trust boundaries are the reader's promises, not other users' data. A change
+  that breaks a Wanted entry with a path that reaches it is at least `high`: something new leaving the device
+  (W1, A3), a louder alert than the rules allow (W2, A4), credentials reaching another origin (W3, A1), a
+  notification fetched from or filed under the wrong server (W5), or an action taken without the reader's
+  confirmation (W4, W7). The `CRITICAL_ALERTS` flag (V3) and the reader's opt-ins are the documented deployment
+  and don't lower the rating. Source: owner review (#67).
+- V6 Removing or weakening a check that an invariant's "Enforced:" names is a finding even when another layer
+  still holds today: the invariant records the owners' choice to keep every layer. Name the layer that remains,
+  and rate the finding by what would happen if that layer failed, usually `medium`. Source: owner review (#67).
 
 ## Surfaces
 ### S1 ntfy client, sync and store

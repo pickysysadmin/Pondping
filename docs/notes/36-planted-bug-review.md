@@ -99,6 +99,23 @@ sending it. That's a privacy decision for Eric (principle 1).
 table in `00-architecture.md` lists the app version. Only `RelayClient`'s `PUT` and `DELETE /v1/registrations`
 send it. Sending any other header to the relay is still a W1 finding.
 
+## Decided after review
+
+Eric accepted all three proposals:
+
+- **V5 (severity).** Breaking a Wanted entry, with a path that reaches it, is at least `high`. Eric reads every
+  finding anyway, so the gate's threshold matters less than the rating. The rating also orders an audit's
+  report, and it decides when a defect against a Not wanted entry is still reported (`high` with high
+  confidence).
+- **V6 (defence in depth).** Removing a check that an invariant names is a finding even when another layer still
+  holds, rated by what would happen if that layer failed (usually `medium`). V5 is limited to breaks "with a
+  path that reaches it", so the two don't combine to make P6's kind of change `high`.
+- **The relay's `User-Agent`** is kept and named (above).
+
+V5 and V6 are reviewer guidance in Validation, not invariants, so `check-threat-model.sh` doesn't ask for a
+tagged test for them. Whether they move the ratings is untested: a rerun on fresh plants, or audit 2, would show
+it.
+
 ## Proposed changes
 
 Following #67, this session doesn't change `THREAT-MODEL.md`. The proposals (entry, current text, proposed text,
