@@ -67,6 +67,18 @@ struct NtfyClientTests {
         #expect(messages.map(\.id) == ["m0000000001", "m0000000002", "m0000000003"])
     }
 
+    // THREAT-MODEL I4
+    @Test("A poll drops open and keepalive events, which only a stream should send")
+    func pollDropsControlEvents() async throws {
+        StubURLProtocol.install { _ in
+            .ok(Fixture.line("ntfy-event-open") + Fixture.line("ntfy-event-keepalive") + Fixture.line("ntfy-message-minimal"))
+        }
+        defer { StubURLProtocol.reset() }
+
+        let messages = try await makeClient().poll(topics: ["alerts"])
+        #expect(messages.map(\.id) == ["hwQ2YpKdmg"])
+    }
+
     @Test("An empty poll is an empty list, not an error")
     func emptyPoll() async throws {
         StubURLProtocol.install { _ in .ok("") }
@@ -95,6 +107,22 @@ struct NtfyClientTests {
         StubURLProtocol.install { _ in .ok("") }
         defer { StubURLProtocol.reset() }
         #expect(try await makeClient().message(id: "gone", topic: "backups") == nil)
+    }
+
+    // THREAT-MODEL I9
+    @Test("A single-message poll returns only the line with the requested ID, never a control event")
+    func singleMessageTakesOnlyItsID() async throws {
+        // A server that answers with more than it was asked for: an open
+        // event, someone else's delete, then the message.
+        StubURLProtocol.install { _ in
+            .ok(Fixture.line("ntfy-event-open") + Fixture.line("ntfy-event-message-delete") + Fixture.line("ntfy-message-minimal"))
+        }
+        defer { StubURLProtocol.reset() }
+
+        let client = makeClient()
+        #expect(try await client.message(id: "hwQ2YpKdmg", topic: "alerts")?.event == .message)
+        #expect(try await client.message(id: "2pgIAaGrQ8", topic: "alerts") == nil, "the open event's ID")
+        #expect(try await client.message(id: "absent0000", topic: "alerts") == nil)
     }
 
     // MARK: Auth

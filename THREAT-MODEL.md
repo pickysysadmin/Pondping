@@ -170,7 +170,9 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
     `redirectPolicy`; `Pondping/Networking/SameOriginRedirect.swift`.
   - I16 Only `http`/`https` attachment URLs are fetched, and the size cap is checked against `Content-Length` and
     again while streaming to disk in 256 KB chunks; the NSE's cap is never above its own `sizeLimit`. Enforced:
-    `Pondping/Attachments/AttachmentFetcher.swift` `fetch`; `Pondping/Push/PushAttachmentLoader.swift` `decide`.
+    `Pondping/Attachments/AttachmentDownloader.swift` `attempt` (the scheme, a tap included);
+    `Pondping/Push/PushAttachmentLoader.swift` `load` (the scheme), `decide`;
+    `Pondping/Attachments/AttachmentFetcher.swift` `fetch` (the cap).
   - I17 A file's path is built from the sanitised message ID and file name, and a stored relative path with an
     empty, `.` or `..` segment resolves to nothing. Files get `completeUntilFirstUserAuthentication` protection and
     are excluded from backup. Enforced: `Pondping/Attachments/AttachmentFiles.swift` `relativePath`,
@@ -248,7 +250,8 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
   `PondpingNotificationService/NotificationService.swift` `rewrite`; `Pondping/Push/NotificationRouter.swift`;
   `Pondping/Push/ExtensionMemory.swift`.
 - G2 The project has no package dependencies. Enforced: `Pondping.xcodeproj/project.xcproj` (no package
-  references).
+  references); `scripts/check-threat-model.sh` fails on any mention of a package there, or a Package.swift
+  or Package.resolved in the repository.
 - G3 A topic keeps about its newest 10,000 messages whatever its retention, oldest read ones going first, then
   oldest unread ones; sync trims after each write and every prune trims every topic. Search fetches in chunks and
   stops at its limit (#52). Enforced: `Pondping/Persistence/SwiftDataStore.swift` `trim`, `trimRows`, `prune`,

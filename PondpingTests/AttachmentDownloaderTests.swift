@@ -204,6 +204,21 @@ struct AttachmentDownloaderTests {
         #expect(try await snapshot(id).attachment?.localPath != nil)
     }
 
+    // THREAT-MODEL I16
+    @Test("An attachment URL that isn't http or https is never fetched, even on a tap")
+    func onlyWebURLs() async throws {
+        let downloader = makeDownloader()
+        let ids = [
+            try await receive("f1", attachment("hosts", url: "file:///etc/hosts")),
+            try await receive("f2", attachment("a.png", url: "ftp://ntfy.example.com/file/a.png")),
+            try await receive("f3", attachment("a.png", url: "data:image/png;base64,AAAA")),
+        ]
+
+        await downloader.downloadPending()
+        for id in ids { await downloader.download(id) }
+        #expect(fetcher.requests.isEmpty)
+    }
+
     // THREAT-MODEL I15, I24
     @Test("F-3ddd8f45bc: an automatic download from a server with no sign-in doesn't follow redirects off it")
     func f_3ddd8f45bc_automaticWithoutCredentialsStaysOnOrigin() async throws {

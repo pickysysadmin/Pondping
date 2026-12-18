@@ -104,20 +104,34 @@ while IFS=$'\t' read -r id file sym; do
   done
 done <<< "$pointers"
 
+# No package dependencies (CLAUDE.md, Stack). A package shows in the project
+# as a package reference or product dependency, and a resolved one leaves
+# Package.resolved behind; any of them fails here.
+# THREAT-MODEL G2
+if grep -qi 'package' Pondping.xcodeproj/project.xcproj; then
+  fail G2 "Pondping.xcodeproj/project.xcproj mentions a package."
+fi
+for f in ${(f)"$(find . -path ./.git -prune -o \( -name Package.swift -o -name Package.resolved \) -print 2>/dev/null)"}; do
+  [[ -n "$f" ]] && fail G2 "$f exists."
+done
+
 if (( failures > 0 )); then
-  print -u2 "\n$failures stale pointer(s) in $MODEL. Point each invariant at the code that"
-  print -u2 "enforces it now, or rewrite the invariant if the rule changed."
+  print -u2 "\n$failures problem(s) with $MODEL. Point each invariant at the code that enforces"
+  print -u2 "it now, rewrite the invariant if the rule changed, or fix what broke it (G2)."
   exit 1
 fi
 
 if (( UNTESTED )); then
   # Too common to say anything about which rule a test covers.
   stop=" handle fetch decide attempt perform install session stream message hashes target output Models "
-  # Every id a test tags, from `// THREAT-MODEL I8, I24` comments in the unit
-  # and UI tests (a UI test is the only place some rules, like I22, can be seen).
+  # Every id a test tags, from `// THREAT-MODEL I8, I24` comment lines in the
+  # unit and UI tests (a UI test is the only place some rules, like I22, can be
+  # seen), and `# THREAT-MODEL G2` in a script that checks the rule itself. A
+  # tag must be the whole comment line, so prose that mentions one doesn't count.
   typeset -A tagged
-  for line in ${(f)"$(grep -rhoE 'THREAT-MODEL( [IG][0-9]+[a-z]?,?)+' PondpingTests PondpingUITests)"}; do
-    for t in ${=${line#THREAT-MODEL }//,/}; do tagged[$t]=1; done
+  for line in ${(f)"$(grep -rhE '^[[:space:]]*(//|#) THREAT-MODEL( [IG][0-9]+[a-z]?,?)+[[:space:]]*$' PondpingTests PondpingUITests scripts)"}; do
+    line="${line#*THREAT-MODEL }"
+    for t in ${=line//,/}; do tagged[$t]=1; done
   done
   untested=()
   for id in ${(on)${(k)ids}}; do

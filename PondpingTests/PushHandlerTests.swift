@@ -98,6 +98,17 @@ struct PushHandlerTests {
         #expect(outcome == .generic(.messageGone))
     }
 
+    // THREAT-MODEL I9
+    @Test("A fetched event that isn't a message, under the requested ID, is neither stored nor shown")
+    func onlyMessageEvents() async throws {
+        let outcome = await handler { _, _, id, topic in
+            ntfyEvent(id, topic: topic, event: "message_delete", sequenceID: "s1")
+        }.handle(userInfo: payload)
+
+        #expect(outcome == .generic(.messageGone))
+        #expect(try await store.message(id: MessageID(subscriptionID: subscription.id, ntfyID: "abcDEF123456")) == nil)
+    }
+
     // THREAT-MODEL I8
     @Test("A hash with no subscription, like the relay's test push, isn't fetched")
     func noMatch() async {

@@ -88,6 +88,36 @@ struct SyncEngineTests {
         #expect(stored.first { $0.id.ntfyID == "a3" }?.isRead == false)
     }
 
+    // THREAT-MODEL I5
+    @Test("A delete or clear touches only its own topic, even when another topic uses the same sequence IDs")
+    func deleteAndClearStayInTheirTopic() async throws {
+        // Sequence IDs are the publisher's, so two topics can share them.
+        stub.pollHandler = { poll in
+            switch (poll.topics, poll.since == .all) {
+            case (["alerts"], true):
+                [ntfyEvent("a1", sequenceID: "s1"), ntfyEvent("a2", sequenceID: "s2")]
+            case (["alerts"], false):
+                [
+                    ntfyEvent("d1", event: "message_delete", sequenceID: "s1", time: 1_700_000_002),
+                    ntfyEvent("c2", event: "message_clear", sequenceID: "s2", time: 1_700_000_003),
+                ]
+            case (["backups"], true):
+                [ntfyEvent("b1", topic: "backups", sequenceID: "s1"), ntfyEvent("b2", topic: "backups", sequenceID: "s2")]
+            default:
+                []
+            }
+        }
+
+        let engine = makeEngine()
+        await engine.refresh()
+        await engine.refresh()
+
+        #expect(try await ids(alerts) == ["a2"])
+        #expect(try await ids(backups) == ["b1", "b2"], "the delete didn't reach the other topic")
+        let backupRows = try await store.messages(matching: MessageQuery(scope: .subscription(backups.id)))
+        #expect(backupRows.allSatisfy { !$0.isRead }, "nor did the clear")
+    }
+
     // MARK: Unread over a replayed clear (#34)
 
     /// ntfy's cache hands a clear back on every `since=` poll until a newer

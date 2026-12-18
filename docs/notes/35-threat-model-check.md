@@ -49,25 +49,26 @@ broke, not when it merely touches the code.
 
 ### What's still untested (2026-12-18)
 
-With the tags in, `--untested` lists three:
+`--untested` lists only **I17a**: Quick Look's remote loads can only be checked by hand
+(`32-quick-look-remote-loads.md`).
 
-- **I9:** nothing checks that `NtfyClient.message(id:topic:)` drops a line whose ID isn't the
-  one asked for, or a control event.
-- **I17a:** Quick Look's remote loads can only be checked by hand
-  (`32-quick-look-remote-loads.md`).
-- **G2:** no package references. It has no symbol to name; a grep of `project.xcproj` would
-  pin it.
+The gaps the first pass found are closed. Each new test was checked by breaking the code it
+guards, which made all five fail:
 
-Some tagged invariants are only partly pinned. Their tagged tests cover the main rule but not
-every clause:
+- **I4:** `pollDropsControlEvents`, a poll with `open` and `keepalive` lines.
+- **I5:** `deleteAndClearStayInTheirTopic`, two topics sharing sequence IDs.
+- **I9:** `singleMessageTakesOnlyItsID` (client) and `onlyMessageEvents` (the extension
+  stores and shows only a `message` event).
+- **I16:** `onlyWebURLs`, where `file:`, `ftp:` and `data:` attachment URLs aren't fetched,
+  even on a tap. This one found a wrong pointer: the scheme check is in
+  `AttachmentDownloader.attempt` and `PushAttachmentLoader.load`, not in
+  `AttachmentFetcher.fetch`, which the model had named.
+- **G2:** the checker itself fails on any mention of a package in `project.xcproj`, or a
+  `Package.swift` or `Package.resolved` in the repository. A script that checks a rule
+  carries the tag as `# THREAT-MODEL G2`. A tag only counts when it's the whole comment line.
 
-- **I4:** bad lines are skipped (`pollSkipsBadLines`), but no poll fixture has a control
-  event, so "control events are dropped from polls" is untested.
-- **I5:** a stream routes by topic (`liveStream`), but no test has two subscriptions share a
-  sequence ID, so "a clear or delete touches only that subscription" is untested.
-- **I16:** the size caps are tested, but not that a non-`http(s)` attachment URL is refused.
-- **I20:** a notification's view action is looked up by index (`responses`,
-  `routerEvents`); "opens only on a tap" is a UI property that no test drives.
+I20's "opens only on a tap" is still a UI property that no test drives. The tagged tests
+cover the lookup by index.
 
 Invariants that pass by a symbol name rather than a tag (I1–I3, I7, I10, I12–I14, I17, I19,
 I21, I23, I25–I27, G1, G3, G4) haven't been checked the same way. Tagging them too would
