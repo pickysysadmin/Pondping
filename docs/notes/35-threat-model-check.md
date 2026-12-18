@@ -87,6 +87,10 @@ and user info and fragment cases for `normalizesURL`. An ephemeral session still
 in-memory credential store, so I27's test checks only cookies and cache, which is all I27
 promises.
 
+Breaking one clause of each (I10's mute check, I19's redirect rule, I23's accessibility, I26's
+mute filter and 200 cap, I27's cookie store and user-info check) failed 8 tests, at least one
+per invariant.
+
 Invariants that pass by a symbol name rather than a tag (I1–I3, I7, I10, I12–I14, I17, I19,
 I21, I23, I25–I27, G1, G3, G4) haven't been checked the same way. Tagging them too would
 let the name heuristic go.
