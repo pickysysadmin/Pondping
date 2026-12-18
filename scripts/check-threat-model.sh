@@ -1,35 +1,37 @@
 #!/bin/zsh
 #
-# Fails when THREAT-MODEL.md points at code that isn't there (#45).
+# Fails when THREAT-MODEL.md and the code have drifted apart (#45).
 #
 # Every invariant (I1, I17a, G4, ...) ends with "Enforced:" and the files and
 # functions that keep it true. Audits trust those pointers and look elsewhere,
 # so a stale one is worse than none: the rule may have quietly moved or gone.
-# This checks that each file exists and that each name after it still appears
-# in that file as a whole word.
+# This checks that:
+#
+#   - each file exists and each name after it still appears in that file as a
+#     whole word. A name is matched by its identifiers only, so
+#     `PushPayload.init?(userInfo:)` checks `PushPayload` and `init`;
+#   - every invariant is pinned: a test, or a check in a script, carries its tag
+#     as a whole comment line (`// THREAT-MODEL I15, I24` above a test, or
+#     `# THREAT-MODEL G2` above a check). Tag a test only when it would fail if
+#     the rule broke. MANUAL below names the ones only a person can check;
+#   - no tag names an invariant the model doesn't have;
+#   - the rules no unit test can reach hold: no package dependencies (G2), the
+#     extension's session (I13), the sandbox and hardened runtime (I25), and
+#     a reason on every URL open and action send (I19, I20) and every value
+#     logged in the clear (G1).
 #
 # It's a grep, not a parser, on purpose, like check-network-rules.sh: no
 # dependencies, well under a second, and `scripts/run-tests.sh` calls it before
-# every unit run. A name is matched by its identifiers only, so
-# `PushPayload.init?(userInfo:)` checks `PushPayload` and `init`; argument labels
-# aren't checked.
-#
-#   scripts/check-threat-model.sh            # check the pointers
-#   scripts/check-threat-model.sh --untested # also list invariants no test names
-#
-# --untested is advice, not a failure. An invariant counts as tested when a test
-# in PondpingTests/ or PondpingUITests/ is tagged with it (a `// THREAT-MODEL
-# I15, I24` comment above the test), or a unit test names one of its specific
-# symbols (six characters or more, not a common verb like `handle`). It's a
-# hint where to look, not proof: a test can mention a name without pinning the
-# rule.
+# every unit run. docs/notes/35-threat-model-check.md has the details.
 #
 set -u
 cd "$(dirname "$0")/.."
 
 MODEL=THREAT-MODEL.md
-UNTESTED=0
-[[ "${1:-}" == "--untested" ]] && UNTESTED=1
+
+# Invariants only a person can check, with why. Each still needs its pointers.
+typeset -A MANUAL
+MANUAL[I17a]="Quick Look's remote loads are the system's behaviour, checked by hand on iOS and macOS (docs/notes/32-quick-look-remote-loads.md)"
 
 [[ -f "$MODEL" ]] || { print -u2 "$MODEL is missing."; exit 1; }
 
@@ -69,7 +71,6 @@ failures=0
 fail() { print -u2 "$MODEL $1: $2"; failures=$((failures + 1)); }
 
 typeset -A ids
-typeset -A symbols   # id -> space-separated identifiers, for --untested
 while IFS=$'\t' read -r id file sym; do
   [[ -z "$id" ]] && continue
   ids[$id]=1
@@ -98,8 +99,6 @@ while IFS=$'\t' read -r id file sym; do
     [[ -z "$part" ]] && continue
     if ! grep -qw -- "$part" "$file"; then
       fail "$id" "\`$part\` (from \`$sym\`) isn't in $file."
-    else
-      symbols[$id]="${symbols[$id]:-} $part"
     fi
   done
 done <<< "$pointers"
@@ -172,41 +171,32 @@ marked G1 log-rule \
   '(privacy: *\.public|%\{public\}|\b(print|debugPrint|NSLog|dump|os_log)\()' \
   "logs a value in the clear"
 
+# Every invariant is pinned by a tagged test or check, or named in MANUAL; and
+# every tag names an invariant that exists. Tags come from whole comment lines
+# in the unit and UI tests (a UI test is the only place some rules, like I22,
+# can be seen) and in scripts, so prose that mentions one doesn't count.
+typeset -A tagged
+for hit in ${(f)"$(grep -rnE '^[[:space:]]*(//|#) THREAT-MODEL( [IG][0-9]+[a-z]?,?)+[[:space:]]*$' PondpingTests PondpingUITests scripts)"}; do
+  where="${hit%%:*}:${${hit#*:}%%:*}"
+  line="${hit#*THREAT-MODEL }"
+  for t in ${=line//,/}; do
+    tagged[$t]=1
+    (( ${+ids[$t]} )) || fail "$t" "is tagged at $where, but $MODEL has no $t."
+  done
+done
+for id in ${(on)${(k)ids}}; do
+  (( ${+tagged[$id]} || ${+MANUAL[$id]} )) && continue
+  fail "$id" "isn't pinned: tag the test that fails when it breaks (// THREAT-MODEL $id), or add a check here."
+done
+for id in ${(k)MANUAL}; do
+  (( ${+ids[$id]} )) || fail "$id" "is in MANUAL, but $MODEL has no $id."
+done
+
 if (( failures > 0 )); then
-  print -u2 "\n$failures problem(s) with $MODEL. Point each invariant at the code that enforces"
-  print -u2 "it now, rewrite the invariant if the rule changed, or fix what broke it (G1, G2, I13, I19, I20, I25)."
+  print -u2 "\n$failures problem(s) with $MODEL. Point each invariant at the code that enforces it"
+  print -u2 "now, rewrite the invariant if the rule changed, fix the code a check names, or tag the test"
+  print -u2 "that pins a new invariant. See docs/notes/35-threat-model-check.md."
   exit 1
 fi
 
-if (( UNTESTED )); then
-  # Too common to say anything about which rule a test covers.
-  stop=" handle fetch decide attempt perform install session stream message hashes target output Models "
-  # Every id a test tags, from `// THREAT-MODEL I8, I24` comment lines in the
-  # unit and UI tests (a UI test is the only place some rules, like I22, can be
-  # seen), and `# THREAT-MODEL G2` in a script that checks the rule itself. A
-  # tag must be the whole comment line, so prose that mentions one doesn't count.
-  typeset -A tagged
-  for line in ${(f)"$(grep -rhE '^[[:space:]]*(//|#) THREAT-MODEL( [IG][0-9]+[a-z]?,?)+[[:space:]]*$' PondpingTests PondpingUITests scripts)"}; do
-    line="${line#*THREAT-MODEL }"
-    for t in ${=line//,/}; do tagged[$t]=1; done
-  done
-  untested=()
-  for id in ${(on)${(k)ids}}; do
-    (( ${+tagged[$id]} )) && continue
-    found=0
-    for s in ${=symbols[$id]:-}; do
-      (( ${#s} < 6 )) && continue
-      [[ "$stop" == *" $s "* ]] && continue
-      if grep -rqw --include='*.swift' -- "$s" PondpingTests; then found=1; break; fi
-    done
-    (( found )) || untested+=("$id:${symbols[$id]:-}")
-  done
-  if (( ${#untested} )); then
-    print "No test names these invariants or their symbols:"
-    for u in $untested; do print "  ${u%%:*}  (${${u#*:}# })"; done
-  else
-    print "Every invariant is named by a test, or names a symbol a test uses."
-  fi
-fi
-
-print "threat model: ok (${#ids} invariants)"
+print "threat model: ok (${#ids} invariants: $(( ${#ids} - ${#MANUAL} )) pinned, ${#MANUAL} checked by hand)"

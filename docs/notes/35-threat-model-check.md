@@ -26,31 +26,33 @@ Two things follow from that:
 - A name the code still has but no longer uses for the rule passes. The check catches
   renames and deletions, not a rule that quietly stopped holding. Tests catch that.
 
-## `--untested`
+## Strict mode: every invariant pinned
 
-`scripts/check-threat-model.sh --untested` also lists the invariants that no test covers.
-An invariant counts as covered when a test is tagged with it (below), or a unit test
-mentions one of its specific symbols (six characters or more, not a common verb such as
-`handle`). It's advice and never fails the run.
-
-It had **false alarms**: on 2026-12-18 it listed 14 invariants, but most of them had tests
-that check the behaviour without naming the function the model points at. Redirects (I15),
-for example, are tested in `AttachmentFetcherTests` and `HostileServerTests`. So each test
-that pins a rule now carries a tag above its doc comment and attributes:
+Every invariant must be pinned, or the unit run fails. Pinned means a test, or a check in a
+script, carries its tag as a whole comment line:
 
 ```swift
 // THREAT-MODEL I15, I24
 @Test("An external link waits for a tap, and then goes without the reader's credentials")
 ```
 
-The checker reads tags from `PondpingTests/` and `PondpingUITests/`, because some rules can
-only be seen from a UI test (I22's links). Tag a test only when it would fail if the rule
-broke, not when it merely touches the code.
+or `# THREAT-MODEL G2` above a check in `check-threat-model.sh` or `check-network-rules.sh`.
+The tag goes above the doc comment and attributes. Tags are read from `PondpingTests/`,
+`PondpingUITests/` and `scripts/`, because some rules can only be seen from a UI test (I22's
+links) and some only from a script (I13, I25). Tag a test only when it would fail if the rule
+broke, not when it merely touches the code. Every tag on 2026-12-18 was checked by breaking
+the rule (the batches below).
 
-### What's still untested (2026-12-18)
+A tag naming an invariant the model doesn't have also fails, so a typo or a removed invariant
+can't leave a test claiming coverage. The checker's `MANUAL` list names the invariants only a
+person can check, with why: today only I17a.
 
-`--untested` lists only **I17a**: Quick Look's remote loads can only be checked by hand
-(`32-quick-look-remote-loads.md`).
+So a new invariant needs a tagged test or a check before the run goes green. Strict mode
+replaced an earlier `--untested` option, which guessed coverage from function names. On
+2026-12-18 it listed 14 invariants, most of them false alarms: tests that checked the
+behaviour without naming the function the model pointed at.
+
+### First gaps closed (2026-12-18)
 
 The gaps the first pass found are closed. Each new test was checked by breaking the code it
 guards, which made all five fail:
@@ -94,23 +96,6 @@ per invariant.
 Invariants that pass by a symbol name rather than a tag (I1–I3, I7, I10, I12–I14, I17, I19,
 I21, I23, I25–I27, G1, G3, G4) haven't been checked the same way. Tagging them too would
 let the name heuristic go.
-
-## How to judge the model
-
-There's a lot in the file, but most of it is a map for audit agents. To judge it:
-
-1. **Read the owner's part.** System, Principals, Assets, Wanted and Not wanted are about 80
-   lines. For each Wanted entry: would I fix this if an audit reported it? For each Not
-   wanted entry: would I be embarrassed if this were exploited? Then picture the worst
-   headline about Pondping and check that a W covers it.
-2. **Check that it's true.** That's this script, plus tests that pin each invariant.
-3. **Check that it's complete.** The audit planner
-   (`node ~/.claude/skills/security-audit/unit-review/plan-units.cjs --repo . --out <dir>`)
-   reports `unmatched_paths`. Every way data gets in (network, push, links, pasted text,
-   launch arguments, later App Intents or widgets) needs a principal and a surface.
-4. **Check that it works.** Break one invariant on a throwaway branch (I14 or I15, say) and run
-   an incremental audit against run-1's baseline. A good model gives a finding that cites
-   the right W and I. Audits are heavy on this machine, so ask Eric first.
 
 ## Batch 2 (2026-12-18): addresses, payloads, downloads and links
 
@@ -169,3 +154,20 @@ the redirect and origin tests in `HostileServerTests`, `NtfyServerTests`' `accep
 and `# THREAT-MODEL G4` in `check-network-rules.sh`. Breaking one part of each clause (no
 read limit, NaN clamped to 1, every redirect allowed, any reported base URL accepted) failed
 16 tests, several per clause.
+
+## How to judge the model
+
+There's a lot in the file, but most of it is a map for audit agents. To judge it:
+
+1. **Read the owner's part.** System, Principals, Assets, Wanted and Not wanted are about 80
+   lines. For each Wanted entry: would I fix this if an audit reported it? For each Not
+   wanted entry: would I be embarrassed if this were exploited? Then picture the worst
+   headline about Pondping and check that a W covers it.
+2. **Check that it's true.** That's this script, plus tests that pin each invariant.
+3. **Check that it's complete.** The audit planner
+   (`node ~/.claude/skills/security-audit/unit-review/plan-units.cjs --repo . --out <dir>`)
+   reports `unmatched_paths`. Every way data gets in (network, push, links, pasted text,
+   launch arguments, later App Intents or widgets) needs a principal and a surface.
+4. **Check that it works.** Break one invariant on a throwaway branch (I14 or I15, say) and run
+   an incremental audit against run-1's baseline. A good model gives a finding that cites
+   the right W and I. Audits are heavy on this machine, so ask Eric first.
