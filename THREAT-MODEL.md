@@ -1,9 +1,6 @@
 # Threat model: Pondping
 <!-- threat-model-format: 1 -->
 
-<!-- Drafted by an agent from the repository on 2026-12-14. Not yet reviewed by the owner:
-     every "(assumed)" statement, and the Wanted and Validation entries, need confirming. -->
-
 ## System
 An ntfy client for iPhone, iPad and native macOS (minimum OS 27), distributed through the public App Store. One
 multiplatform SwiftUI/SwiftData app plus a Notification Service Extension (NSE) that share an App Group container
@@ -14,8 +11,9 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
 `PondpingTests/`, `PondpingUITests/`, `scripts/` and `docs/` do not ship.
 
 ## Principals
-- P1 Publisher: anyone who can publish to a topic the reader follows (on an open server, anyone who knows the
-  topic name (assumed)). Controls: every field of a message (title, body, `content_type` markdown, tags,
+- P1 Publisher: anyone who can publish to a topic the reader follows (on a server with ntfy's default
+  `auth-default-access: read-write`, as on ntfy.sh, anyone who knows the topic name; with ACLs, anyone with write
+  access). Controls: every field of a message (title, body, `content_type` markdown, tags,
   priority, `click`, `actions` with URL, method, headers and body, `attachment` URL, name, type, size and
   expiry, the `apple` options `critical` and `volume`). Trusted for: nothing.
 - P2 Link sender: whoever gets the reader to open an `ntfy://` link (QR code, Safari, Messages) or paste text
@@ -24,7 +22,7 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
 - P3 Relay or APNs sender: the Pondping relay, Apple, or anyone holding the relay's APNs key. Controls: the APNs
   payload's `hash` and `poll_id`, and push timing. Trusted for: nothing about content (the relay never sees it).
 - P4 Network attacker: on the path to an `http://` server on the local network, which ATS allows
-  (`NSAllowsLocalNetworking`); https servers are protected by TLS (assumed: no certificate pinning, the system
+  (`NSAllowsLocalNetworking`); https servers are protected by TLS (no certificate pinning: the system
   trust store decides). Controls: plaintext traffic to http servers. Trusted for: nothing.
 - P5 ntfy server: a server the reader added (self-hosted or ntfy.sh), possibly compromised. Controls: every
   response (NDJSON polls and stream, `/v1/config` including its reported base URL, status codes, redirects,
@@ -56,15 +54,14 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
 - W2 A notification becomes critical, or louder than its priority and mute state allow, against a rule in
   docs/notes/13-critical-alerts.md. Where: S2. Why: principle 3.
 - W3 A server's credentials are sent to another host (an attachment URL, a redirect, a reported base URL, an
-  `http` action, a link) or become readable outside the shared Keychain group. Where: S3, S4, S6, S1. Why: A1
-  (assumed).
+  `http` action, a link) or become readable outside the shared Keychain group. Where: S3, S4, S6, S1. Why: A1.
 - W4 Content from a publisher or server makes the app contact a third-party host without a reader tap (remote
   markdown images, automatic external attachment downloads, `http` actions, links). Where: S3, S4, S5. Why:
   stated in docs/notes/06-messages.md, 09-attachments.md, 15-links.md.
 - W5 A push payload or server response makes the NSE fetch from a host other than the stored server, or files a
-  message under another subscription or server. Where: S2, S1. Why: A5 (assumed).
+  message under another subscription or server. Where: S2, S1. Why: A5.
 - W6 Hostile server or publisher input escapes its bounds: path traversal in attachment paths, unbounded memory
-  in stream, poll or NSE parsing, a crash that stops a topic syncing. Where: S1, S2, S3. Why: A2, A7 (assumed);
+  in stream, poll or NSE parsing, a crash that stops a topic syncing. Where: S1, S2, S3. Why: A2, A7;
   the standing rule against it is G4 (#54, docs/notes/33-hostile-servers.md).
 - W7 Opening a link or pasting text subscribes, adds a server or contacts a server without the reader's
   confirmation. Where: S5. Why: stated in docs/notes/15-links.md.
@@ -76,12 +73,34 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
   which one is undefined. Source: docs/notes/15-links.md.
 - N3 The ntfy server reading message content (no end-to-end encryption). Reason: JWE (#19) won't be implemented
   until ntfy settles a format. Source: docs/notes/00-architecture.md "Deferred".
+- N4 UI-test launch arguments (`-PondpingUITesting`, `-PondpingLiveNetwork`, `-PondpingLiveStore`, the
+  `UITestFixture` arguments) in release builds. Reason: only a launcher running as the reader can pass them (on iOS
+  no other party can), so no boundary is crossed; they switch to an
+  in-memory store, a separate Caches store or a separate Keychain service and never touch the real store or
+  credentials. Source: owner review (#45); `Pondping/App/AppEnvironment.swift`.
+- N5 Copy actions and Copy Message writing to the general pasteboard without local-only or expiry flags. Reason:
+  it happens only on the reader's tap, and the value goes where the reader asked. Source: audit 1 (F-62757330a2),
+  owner review (#45).
+- N6 A server resetting the stream's reconnect backoff with `open` events. Reason: that server already controls
+  an unbounded stream on the same connection, so it gains no new cost to impose. Source: audit 1 (F-8e8978a00d),
+  owner review (#45).
+- N7 A server or publisher changing its own topic's history: a future `time` from a compromised server drops
+  that subscription's tombstones, and `sequence_id` updates replace an earlier message. Reason: P5 is trusted for
+  its own topics' content and `sequence_id` updates are ntfy's design; both stay within one subscription (I5).
+  Source: audit 1, owner review (#45).
+- N8 Plain http to a local-network server the reader added, and a relay URL the reader set to any host. Reason:
+  the reader (P7) chose them; ATS still refuses http to a public host (I25). Source: audit 1, owner review (#45).
+- N9 URLSession's default `User-Agent` and `Accept-Language` headers on an `http` action the reader confirmed.
+  Reason: sent only on the reader's tap, to the host the confirmation showed. Source: audit 1, owner review (#45).
+- N10 The store and attachment files being readable after first unlock (`completeUntilFirstUserAuthentication`,
+  the OS default for the store since there is no data-protection entitlement). Reason: the NSE has to write
+  them while the device is locked. Source: owner review (#45).
 
 ## Validation
 - V1 A finding names the principal, the exact input (message JSON field, HTTP response, APNs `userInfo`, URL or
-  pasted text), and the code path from the entry point to the sink (assumed).
+  pasted text), and the code path from the entry point to the sink.
 - V2 A privacy finding names the value and the host or log it reaches, against CLAUDE.md principle 1 and the
-  "what each party learns" table in docs/notes/00-architecture.md (assumed).
+  "what each party learns" table in docs/notes/00-architecture.md.
 - V3 A loudness finding names the rule in docs/notes/13-critical-alerts.md that it breaks and the message
   fields that trigger it. Note that critical alerts are compiled out unless the `CRITICAL_ALERTS` flag is set.
 - V4 Check with `scripts/run-tests.sh unit` (Swift Testing; network stubbed through
@@ -164,9 +183,9 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
 - sinks: network fetches, file writes in the App Group container, image decoding and Quick Look for previews.
 
 ### S4 Message rendering, links and actions
-- paths: `Pondping/Features/Messages/*.swift`, `Pondping/App/ExternalURL.swift`, `Pondping/App/AppEnvironment.swift`
+- paths: `Pondping/Features/Messages/*.swift`, `Pondping/App/ExternalURL.swift`, `Pondping/App/AppEnvironment.swift`, `Pondping/App/AppCommands.swift`, `Pondping/Features/MenuBar/*.swift`
 - reached by: P1
-- input: markdown and plain bodies, `click` URL, `actions`
+- input: markdown and plain bodies, titles (also shown in the macOS menu bar extra), `click` URL, `actions`
 - invariants:
   - I18 Markdown images are never fetched: an image run becomes a link to its URL. Enforced:
     `Pondping/Features/Messages/MarkdownDocument.swift` `neutraliseImage`.
@@ -176,7 +195,8 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
     `perform` (`pendingHTTPAction`), `sendHTTPAction`, `actionSession`, `followsActionRedirect`;
     `Pondping/Networking/BoundedRead.swift` `boundedData`; `Pondping/Features/Messages/MessageText.swift`
     `NtfyAction.httpRequest`, `URL.isWebURL`.
-  - I20 `view` and `click` URLs (any scheme) open through the system only on a reader's tap, and a notification's
+  - I20 `view` and `click` URLs (any scheme, by design: a tap is the reader's
+    consent, as in ntfy's own clients) open through the system only on a reader's tap, and a notification's
     view action is looked up in the stored message by index. Enforced: `Pondping/Features/Messages/MessageDetailView.swift`
     `perform`, `linkButton`; `Pondping/App/AppEnvironment.swift` `handle(_:)`; `Pondping/App/ExternalURL.swift` `open`.
 - sinks: `openURL` / `NSWorkspace.open`, `URLSession` requests to publisher-chosen hosts, clipboard.
