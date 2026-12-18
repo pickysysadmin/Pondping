@@ -15,9 +15,9 @@ import UIKit
 enum ExternalURL {
     static func open(_ url: URL) {
         #if os(macOS)
-        NSWorkspace.shared.open(url)
+        NSWorkspace.shared.open(url) // tap-rule: the wrapper; each caller carries its own reason
         #else
-        UIApplication.shared.open(url)
+        UIApplication.shared.open(url) // tap-rule: the wrapper; each caller carries its own reason
         #endif
     }
 }

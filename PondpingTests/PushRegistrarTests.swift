@@ -47,6 +47,7 @@ struct PushRegistrarTests {
         StubURLProtocol.requests.compactMap { $0.body.flatMap { try? JSONDecoder().decode(SentBody.self, from: $0) } }
     }
 
+    // THREAT-MODEL I26
     @Test("A token registers every relay topic's hash, and nothing else about the device")
     func registersOnToken() async throws {
         StubURLProtocol.install { _ in .status(204) }
@@ -437,6 +438,7 @@ struct PushRegistrarTests {
         ])
     }
 
+    // THREAT-MODEL I27
     @Test("Relay URLs are checked before they're saved",
           arguments: [
             ("https://relay.example.com/", "https://relay.example.com"),
@@ -445,8 +447,18 @@ struct PushRegistrarTests {
             ("ftp://relay.example.com", nil),
             ("relay.example.com", nil),
             ("https://relay.example.com/?x=1", nil),
+            ("https://user:pass@relay.example.com", nil),
+            ("https://relay.example.com/#frag", nil),
           ] as [(String, String?)])
     func normalizesURL(_ input: String, _ expected: String?) {
         #expect(RelayClient.normalizedURL(input)?.absoluteString == expected)
+    }
+
+    // THREAT-MODEL I27
+    @Test("The relay's session keeps no cookies and no cache, so nothing ties one registration to the next")
+    func relaySessionKeepsNothing() {
+        let configuration = RelayClient.session.configuration
+        #expect(configuration.httpCookieStorage == nil)
+        #expect(configuration.urlCache == nil)
     }
 }

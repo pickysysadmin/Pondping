@@ -101,6 +101,7 @@ struct MessageTextTests {
 
     // MARK: Actions
 
+    // THREAT-MODEL I19
     @Test("An http action posts by default, with the publisher's headers and body and nothing else")
     func httpRequestDefaults() throws {
         let action = NtfyAction(kind: .http, label: "Restart", url: "https://hooks.example/restart",
@@ -113,6 +114,7 @@ struct MessageTextTests {
         #expect(request.httpBody == Data("{\"now\":true}".utf8))
     }
 
+    // THREAT-MODEL I19
     @Test("An http action's method is honoured, and only web URLs are sent")
     func httpRequestMethodAndScheme() {
         let get = NtfyAction(kind: .http, label: "Ping", url: "http://lan.local/ping", method: "get")
@@ -133,6 +135,7 @@ struct MessageTextTests {
         #expect(!NtfyAction(kind: .unknown("future"), label: "?").isShown)
     }
 
+    // THREAT-MODEL I19
     @Test("The confirmation names the method and host before anything is sent")
     func confirmationText() {
         let action = NtfyAction(kind: .http, label: "Open garage", url: "https://home.example/garage", method: "PUT")
@@ -170,6 +173,7 @@ struct MessageTextTests {
         #expect(MessageDetailView.actionBodyLimit <= 64 << 10)
     }
 
+    // THREAT-MODEL I19
     @Test("F-c4924de193: the action's redirect rule keeps a confirmed request on the host it showed")
     func f_c4924de193_actionRedirectStaysOnHost() {
         let confirmed = URL(string: "https://hooks.example/run")!

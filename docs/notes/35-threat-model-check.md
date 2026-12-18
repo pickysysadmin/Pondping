@@ -67,8 +67,25 @@ guards, which made all five fail:
   `Package.swift` or `Package.resolved` in the repository. A script that checks a rule
   carries the tag as `# THREAT-MODEL G2`. A tag only counts when it's the whole comment line.
 
-I20's "opens only on a tap" is still a UI property that no test drives. The tagged tests
-cover the lookup by index.
+## `// tap-rule:` markers (I19, I20)
+
+A publisher's link opens only on the reader's tap (I20), and an `http` action is sent only
+after the reader confirms it (I19). No unit test can see a tap or a dialog, and a UI test
+would only cover the paths someone thought of. So the checker greps for every call that hands
+a URL to the system (`ExternalURL.open`, `openURL(`, `NSWorkspace.shared.open`,
+`UIApplication.shared.open`) or sends an action (`sendHTTPAction(`). Each needs
+`// tap-rule: <why it only runs on a tap>` on its line or the one above. A new call made on
+appear, on load or when a push arrives then fails the run until someone has written down why
+it's safe. The tagged I20 tests cover the lookup by index.
+
+## Batch 1 (2026-12-18): privacy, loudness and credentials
+
+Tagged: I10 (`CriticalAlertsTests`), I19 (`MessageTextTests`, `HostileServerTests`), I26
+(`PushRegistrarTests`, `RelayTargetsTests`). New tests: I23 `storedAttributes` (the Keychain
+item is `AfterFirstUnlockThisDeviceOnly` in the shared group), I27 `relaySessionKeepsNothing`,
+and user info and fragment cases for `normalizesURL`. An ephemeral session still has an
+in-memory credential store, so I27's test checks only cookies and cache, which is all I27
+promises.
 
 Invariants that pass by a symbol name rather than a tag (I1–I3, I7, I10, I12–I14, I17, I19,
 I21, I23, I25–I27, G1, G3, G4) haven't been checked the same way. Tagging them too would

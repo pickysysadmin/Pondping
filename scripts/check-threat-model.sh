@@ -115,9 +115,28 @@ for f in ${(f)"$(find . -path ./.git -prune -o \( -name Package.swift -o -name P
   [[ -n "$f" ]] && fail G2 "$f exists."
 done
 
+# A publisher's link opens only when the reader taps (I20), and an `http`
+# action is sent only after the reader confirms it (I19). A grep can't see a
+# tap or a dialog, so every call that opens a URL or sends an action carries a
+# reason, on its line or the one above: `// tap-rule: <why it only runs on a
+# tap>`. A new call made on appear, on load or when a push arrives then fails
+# here until someone has written down why it's safe.
+# THREAT-MODEL I19, I20
+OPEN_PATTERN='(ExternalURL\.open|[^.]openURL|NSWorkspace\.shared\.open|UIApplication\.shared\.open|sendHTTPAction)\('
+while IFS= read -r hit; do
+  [[ -z "$hit" ]] && continue
+  f="${hit%%:*}"; rest="${hit#*:}"; n="${rest%%:*}"; text="${rest#*:}"
+  [[ "$text" =~ '^[[:space:]]*//' ]] && continue
+  above=""
+  (( n > 1 )) && above="$(sed -n "$((n - 1))p" "$f")"
+  [[ "$text" =~ '// tap-rule: [^[:space:]]' || "$above" =~ '// tap-rule: [^[:space:]]' ]] && continue
+  [[ "$text" == *"func sendHTTPAction("* ]] && continue
+  fail "I19/I20" "$f:$n opens a URL or sends an action with no '// tap-rule: <why it's a tap>' reason."
+done < <(grep -rnE --include='*.swift' "$OPEN_PATTERN" Pondping PondpingNotificationService)
+
 if (( failures > 0 )); then
   print -u2 "\n$failures problem(s) with $MODEL. Point each invariant at the code that enforces"
-  print -u2 "it now, rewrite the invariant if the rule changed, or fix what broke it (G2)."
+  print -u2 "it now, rewrite the invariant if the rule changed, or fix what broke it (G2, I19, I20)."
   exit 1
 fi
 

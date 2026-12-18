@@ -177,6 +177,7 @@ struct HostileServerTests {
     // `PushAttachmentLoaderTests` (`f_3ddd8f45bc_*`). The action's rule on its
     // own: `MessageTextTests` and `NtfyClientTests` (`f_c4924de193_*`).
 
+    // THREAT-MODEL I19
     @Test("F-c4924de193: a confirmed http action redirected to a LAN host isn't followed, and says where it pointed")
     func f_c4924de193_actionRedirectEndToEnd() async throws {
         StubURLProtocol.installSequence([.redirect(to: URL(string: "http://192.168.1.1/apply.cgi")!, status: 307), .ok("ran")])

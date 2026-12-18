@@ -25,7 +25,7 @@ struct LinkAccessibilityActions: ViewModifier {
         let links = PlainText.links(in: text)
         content.accessibilityActions {
             ForEach(Array(links.enumerated()), id: \.offset) { _, link in
-                Button("Open \(link.title)") { openURL(link.url) }
+                Button("Open \(link.title)") { openURL(link.url) } // tap-rule: a button
             }
         }
         #else

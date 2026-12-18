@@ -196,11 +196,13 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
     host and port (#50). Enforced: `Pondping/Features/Messages/MessageDetailView.swift`
     `perform` (`pendingHTTPAction`), `sendHTTPAction`, `actionSession`, `followsActionRedirect`;
     `Pondping/Networking/BoundedRead.swift` `boundedData`; `Pondping/Features/Messages/MessageText.swift`
-    `NtfyAction.httpRequest`, `URL.isWebURL`.
+    `NtfyAction.httpRequest`, `URL.isWebURL`;
+    `scripts/check-threat-model.sh` fails on a `sendHTTPAction` call without a `// tap-rule:` reason.
   - I20 `view` and `click` URLs (any scheme, by design: a tap is the reader's
     consent, as in ntfy's own clients) open through the system only on a reader's tap, and a notification's
     view action is looked up in the stored message by index. Enforced: `Pondping/Features/Messages/MessageDetailView.swift`
-    `perform`, `linkButton`; `Pondping/App/AppEnvironment.swift` `handle(_:)`; `Pondping/App/ExternalURL.swift` `open`.
+    `perform`, `linkButton`; `Pondping/App/AppEnvironment.swift` `handle(_:)`; `Pondping/App/ExternalURL.swift` `open`;
+    `scripts/check-threat-model.sh` fails on a call that opens a URL without a `// tap-rule:` reason.
 - sinks: `openURL` / `NSWorkspace.open`, `URLSession` requests to publisher-chosen hosts, clipboard.
 
 ### S5 Links, onboarding and subscribing

@@ -53,6 +53,34 @@ struct NtfyCredentialStoreTests {
         }
     }
 
+    // THREAT-MODEL I23
+    @Test("An item is stored in the shared access group, readable only after first unlock and never migrated")
+    func storedAttributes() throws {
+        let store = makeStore()
+        let server = makeServer()
+        do {
+            try store.save(token, for: server)
+        } catch {
+            try skipIfUnentitled(error)
+            return
+        }
+        defer { try? store.clear(for: server) }
+
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "ca.pickysysadmin.Pondping.tests",
+            kSecAttrAccount as String: server.string,
+            kSecUseDataProtectionKeychain as String: true,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var result: CFTypeRef?
+        #expect(SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess)
+        let attributes = try #require(result as? [String: Any])
+        #expect(attributes[kSecAttrAccessible as String] as? String == kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String)
+        #expect(attributes[kSecAttrAccessGroup as String] as? String == KeychainCredentialStore.sharedAccessGroup)
+    }
+
     @Test("Saving twice updates in place, and servers don't share entries")
     func updateInPlace() throws {
         let store = makeStore()

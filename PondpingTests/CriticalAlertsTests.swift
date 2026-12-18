@@ -36,6 +36,7 @@ struct CriticalAlertsTests {
         #expect(volume() == 1)
     }
 
+    // THREAT-MODEL I10
     @Test("Without the build flag, nothing is critical")
     func needsBuildFlag() {
         var gate = open
@@ -44,6 +45,7 @@ struct CriticalAlertsTests {
         #expect(volume(apple: NtfyAppleOptions(critical: true), gate: gate) == nil)
     }
 
+    // THREAT-MODEL I10
     @Test("A topic the reader didn't opt in is never critical")
     func needsOptIn() {
         var gate = open
@@ -52,12 +54,14 @@ struct CriticalAlertsTests {
         #expect(volume(apple: NtfyAppleOptions(critical: true), gate: gate) == nil)
     }
 
+    // THREAT-MODEL I10
     @Test("A muted topic is never critical")
     func mutedNever() {
         #expect(volume(isMuted: true) == nil)
         #expect(volume(apple: NtfyAppleOptions(critical: true), isMuted: true) == nil)
     }
 
+    // THREAT-MODEL I10
     @Test("Without the system's permission, nothing is critical")
     func needsPermission() {
         var gate = open
@@ -65,16 +69,19 @@ struct CriticalAlertsTests {
         #expect(volume(gate: gate) == nil)
     }
 
+    // THREAT-MODEL I10
     @Test("The default gate is closed")
     func defaultIsOff() {
         #expect(volume(apple: NtfyAppleOptions(critical: true), gate: .off) == nil)
     }
 
+    // THREAT-MODEL I10
     @Test("Without the publisher's flag, only priority 5 is critical", arguments: 1...5)
     func priorityAlone(_ priority: Int) {
         #expect((volume(priority: priority) != nil) == (priority == 5))
     }
 
+    // THREAT-MODEL I10
     @Test("The publisher's explicit flag wins over the priority, both ways")
     func explicitFlagWins() {
         #expect(volume(priority: 5, apple: NtfyAppleOptions(critical: false)) == nil)
@@ -84,6 +91,7 @@ struct CriticalAlertsTests {
         #expect(volume(priority: 4, apple: NtfyAppleOptions(volume: 0.5)) == nil)
     }
 
+    // THREAT-MODEL I10
     @Test("The publisher's volume is used only inside (0, 1]",
           arguments: [(0.8, Float(0.8)), (1, 1), (0, 1), (-0.5, 1), (1.5, 1), (.nan, 1)])
     func volumeRange(_ requested: Double, _ expected: Float) {
@@ -139,6 +147,7 @@ struct CriticalAlertsTests {
 
     // MARK: - The extension's path
 
+    // THREAT-MODEL I10
     @Test("The push handler makes an opted-in priority-5 message critical, and nothing else")
     func handler() async throws {
         let store = SwiftDataStore(modelContainer: try PondpingSchema.container(.inMemory))

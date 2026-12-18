@@ -193,7 +193,7 @@ struct MessageDetailView: View {
 
     private func linkButton(_ url: URL) -> some View {
         Button {
-            openURL(url)
+            openURL(url) // tap-rule: a button
         } label: {
             Label(url.host() ?? url.absoluteString, systemImage: "arrow.up.right.square")
                 .lineLimit(1)
@@ -258,6 +258,7 @@ struct MessageDetailView: View {
             toggleRead: { Task { await toggleRead(message) } },
             delete: { Task { await delete(message) } },
             copy: { Clipboard.copy(Self.copyText(for: message)) },
+            // tap-rule: runs only from the Open Link menu command (AppCommands).
             openLink: message.click.flatMap(URL.init(string:)).map { url in { openURL(url) } }
         )
     }
@@ -328,6 +329,7 @@ struct MessageDetailView: View {
     private func perform(_ action: NtfyAction) {
         switch action.kind {
         case .view:
+            // tap-rule: perform runs from the action's button.
             if let url = action.url.flatMap(URL.init(string:)) { openURL(url) }
         case .copy:
             Clipboard.copy(action.value ?? "")
@@ -344,6 +346,7 @@ struct MessageDetailView: View {
     private func send(_ action: NtfyAction) async {
         guard action.httpRequest() != nil else { return }
         actionStatus = "Sending…"
+        // tap-rule: send runs only from the confirmation dialog's Send Request button.
         actionStatus = await Self.sendHTTPAction(action)
     }
 

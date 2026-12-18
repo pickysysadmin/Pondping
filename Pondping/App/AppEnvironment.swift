@@ -561,6 +561,7 @@ final class AppEnvironment {
             guard actions.indices.contains(index),
                   let url = actions[index].url.flatMap(URL.init(string:))
             else { return }
+            // tap-rule: the reader tapped this notification's view button.
             ExternalURL.open(url)
         }
     }

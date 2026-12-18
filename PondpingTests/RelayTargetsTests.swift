@@ -17,6 +17,7 @@ struct RelayTargetsTests {
     /// own implementation of it.
     nonisolated static let alertsHash = "2e75b7cd90bb474c86f1baf05af676fb2f58e53a3f9b7e2872825dda667354ae"
 
+    // THREAT-MODEL I26
     @Test("A topic hashes to what ntfy sends upstream")
     func hashMatchesNtfy() {
         let subscription = PushSample.subscription("alerts")
@@ -52,6 +53,7 @@ struct RelayTargetsTests {
         #expect(targets.target(for: Self.alertsHash) == nil)
     }
 
+    // THREAT-MODEL I26
     @Test("ntfy.sh and servers that don't use the relay aren't registered")
     func skipsNtfySHAndOptedOut() {
         let ntfySH = PushSample.server("https://ntfy.sh", id: UUID())
@@ -65,6 +67,7 @@ struct RelayTargetsTests {
         #expect(targets.targets.isEmpty)
     }
 
+    // THREAT-MODEL I26
     @Test("A muted topic isn't registered, but a push already sent for it still matches")
     func mutedMatchesButIsNotRegistered() {
         let muted = PushSample.subscription("alerts", isMuted: true)
@@ -79,6 +82,7 @@ struct RelayTargetsTests {
         #expect(targets.target(for: String(repeating: "0", count: 64)) == nil)
     }
 
+    // THREAT-MODEL I26
     @Test("Hashes follow sidebar order and stop at the relay's limit of 200")
     func capsAtTwoHundred() {
         let subscriptions = (0..<250).reversed().map { PushSample.subscription("topic\($0)", sortOrder: $0) }
