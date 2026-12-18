@@ -163,6 +163,15 @@ it stays current across Xcode updates. Don't export or copy skills by hand, and 
   `scripts/check-network-rules.sh` (run by `run-tests.sh unit`) fails on a URLSession
   read, `contentsOf:` or non-literal `Duration` without `// network-rule: <reason>` on or
   above the line.
+- **`THREAT-MODEL.md` is checked on every unit run** by `scripts/check-threat-model.sh`
+  (`docs/notes/35-threat-model-check.md`):
+  - Opening a URL or sending an `http` action needs `// tap-rule: <why it only runs on a
+    tap>`. A value logged in the clear (`.public`, `print`, `NSLog`) needs
+    `// log-rule: <what the value is>`.
+  - Every invariant's "Enforced:" pointers must exist, so rename or move code and its
+    pointer together.
+  - Every invariant needs a `// THREAT-MODEL I15` tag on a test that fails when it breaks.
+    A new invariant comes with its tagged test.
 
 ## Session workflow
 
