@@ -230,9 +230,9 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
 - sinks: Keychain reads and writes.
 
 ### S7 Relay registration and push health check
-- paths: `Pondping/Push/RelayClient.swift`, `Pondping/Push/PushRegistrar.swift`, `Pondping/Push/PushHealthCheck.swift`, `Pondping/Push/RelayTargets.swift`
+- paths: `Pondping/Push/RelayClient.swift`, `Pondping/Push/PushRegistrar.swift`, `Pondping/Push/PushHealthCheck.swift`, `Pondping/Push/RelayTargets.swift`, `Pondping/Features/Settings/*.swift`
 - reached by: P3, P7
-- input: relay responses (status, `Retry-After`); the relay URL the reader sets
+- input: relay responses (status, `Retry-After`); the relay URL the reader sets in Settings
 - invariants:
   - I26 A registration carries only `{token, platform, env, hashes}`; hashes are `sha256(baseURL/topic)` of
     unmuted topics on servers that use the relay and are not ntfy.sh, at most 200. Enforced:
