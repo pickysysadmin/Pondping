@@ -111,3 +111,20 @@ There's a lot in the file, but most of it is a map for audit agents. To judge it
 4. **Check that it works.** Break one invariant on a throwaway branch (I14 or I15, say) and run
    an incremental audit against run-1's baseline. A good model gives a finding that cites
    the right W and I. Audits are heavy on this machine, so ask Eric first.
+
+## Batch 2 (2026-12-18): addresses, payloads, downloads and links
+
+Tags only; the existing tests already cover every clause:
+
+- **I1:** `NtfyServerTests` `normalises`, `rejects`.
+- **I2:** `NtfyServerTests` `topicNames`, `topicURLs`, and the three `NtfyClientTests` that
+  refuse a bad topic or sequence ID before any request.
+- **I7:** `RelayTargetsTests` `parsesPayload`, `refusesMalformed`; `PushHandlerTests`
+  `notRelay`.
+- **I14:** four `AttachmentPolicyTests` on origins and taps, `AttachmentDownloaderTests`
+  `externalLinks`, `PushAttachmentLoaderTests` `skips`.
+- **I21:** the three `NtfyLinkTests` argument tables.
+
+Breaking one clause of each (user info in a server address, the topic length, the hash shape,
+the scheme and port in an attachment's origin, user info in a link) failed 7 tests, at least
+one per invariant.
