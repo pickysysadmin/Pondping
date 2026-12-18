@@ -128,3 +128,28 @@ Tags only; the existing tests already cover every clause:
 Breaking one clause of each (user info in a server address, the topic length, the hash shape,
 the scheme and port in an attachment's origin, user info in a link) failed 7 tests, at least
 one per invariant.
+
+## Batch 3 (2026-12-18): limits, files and platform settings
+
+- **Tagged:** I3 (`HostileServerTests` line cap), I12 (`NotificationActionsTests`), I17
+  (four `AttachmentFilesTests`), I25 (`AppTransportSecurityTests`) and G3 (six
+  `MessageCapTests`).
+- **I17:** the simulator drops file protection classes, so the device-only check never ran
+  there. `AttachmentFiles.protection` is no longer private, and `install` now also checks what
+  it asks for, which runs on the simulator.
+- **I13 and I25's build settings** are out of the unit tests' reach (the extension's own
+  target, and `project.xcproj`). `check-threat-model.sh` requires the 15 s and 20 s timeouts,
+  the ephemeral session, and `ENABLE_APP_SANDBOX` and `ENABLE_HARDENED_RUNTIME` set to `YES`
+  for both targets, and none set to `NO`.
+
+The break check failed tests for I3 (no line cap), I12 (four buttons), I17 (`..` allowed) and
+G3 (no read-first pass), and the checker for I13 (a 60 s timeout) and I25 (hardened runtime
+off).
+
+ATS took three tries, and taught something. Adding `NSAllowsArbitraryLoads` next to
+`NSAllowsLocalNetworking` changed nothing: the system ignores it while the local key is
+present, so every ATS test passed, as it should. Removing the local key made the checker
+fail on I25's pointer before any test ran. Setting the local key to false (arbitrary loads
+still ignored) refused loopback, and the loopback test failed. So each way to weaken ATS is
+caught by a test or by the checker. The ATS suite's doc comment and `31-ats-local-networking.md`
+had said adding the key would fail the tests; both are corrected.
