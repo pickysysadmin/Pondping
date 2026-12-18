@@ -172,6 +172,23 @@ it stays current across Xcode updates. Don't export or copy skills by hand, and 
     pointer together.
   - Every invariant needs a `// THREAT-MODEL I15` tag on a test that fails when it breaks.
     A new invariant comes with its tagged test.
+- **When a threat-model check fails, fix the code, not the model.** A failing check is a
+  finding. Only Eric changes what the model promises, so a session doesn't "fix" a failure by
+  rewriting the rule it broke.
+  - **Ask Eric first, with the exact change, then stop:**
+    - any change to an invariant's rule, or to System, Principals, Assets, Wanted, Not
+      wanted or Validation in `THREAT-MODEL.md`
+    - removing an invariant
+    - adding to the checker's `MANUAL` list
+    - removing or moving a `// THREAT-MODEL` tag
+    - loosening a check in `scripts/check-threat-model.sh` or `scripts/check-network-rules.sh`
+  - **Allowed without asking, but named in the commit message:**
+    - updating an "Enforced:" pointer when the same code was only renamed or moved
+    - tagging a test that fails when its rule breaks (break the rule to check)
+    - adding a `tap-rule`, `log-rule` or `network-rule` reason that is true. Writing one
+      to get a call past the check is the same as loosening the check.
+  - A Claude Code hook in `.claude/settings.json` asks Eric before any edit to
+    `THREAT-MODEL.md` or the two check scripts. Don't work around it with another tool.
 
 ## Session workflow
 
