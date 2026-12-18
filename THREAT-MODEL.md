@@ -262,6 +262,6 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
   origin. Enforced: `Pondping/Networking/BoundedRead.swift`, `Pondping/Networking/NetworkNumbers.swift`,
   `Pondping/Networking/SameOriginRedirect.swift`, `Pondping/Networking/NtfyServer.swift` `acceptedBaseURL`,
   `Pondping/Networking/NtfyClient.swift` `followsRedirect` (#55);
-  `scripts/check-network-rules.sh` (run by `scripts/run-tests.sh` before every unit run) fails on any other
+  `scripts/check-network-rules.sh` (run by scripts/run-tests.sh before every unit run) fails on any other
   URLSession read, `Data(contentsOf:)` or non-literal `Duration` without a `// network-rule:` reason;
   `PondpingTests/HostileServerTests.swift` and the tests it points to pin each case (#55).

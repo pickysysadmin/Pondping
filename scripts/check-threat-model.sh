@@ -1,0 +1,134 @@
+#!/bin/zsh
+#
+# Fails when THREAT-MODEL.md points at code that isn't there (#45).
+#
+# Every invariant (I1, I17a, G4, ...) ends with "Enforced:" and the files and
+# functions that keep it true. Audits trust those pointers and look elsewhere,
+# so a stale one is worse than none: the rule may have quietly moved or gone.
+# This checks that each file exists and that each name after it still appears
+# in that file as a whole word.
+#
+# It's a grep, not a parser, on purpose, like check-network-rules.sh: no
+# dependencies, well under a second, and `scripts/run-tests.sh` calls it before
+# every unit run. A name is matched by its identifiers only, so
+# `PushPayload.init?(userInfo:)` checks `PushPayload` and `init`; argument labels
+# aren't checked.
+#
+#   scripts/check-threat-model.sh            # check the pointers
+#   scripts/check-threat-model.sh --untested # also list invariants no test names
+#
+# --untested is advice, not a failure. An invariant counts as tested when a file
+# in PondpingTests/ names it (`THREAT-MODEL I14`), or names one of its specific
+# symbols (six characters or more, not a common verb like `handle`). It's a
+# hint where to look, not proof: a test can mention a name without pinning the
+# rule.
+#
+set -u
+cd "$(dirname "$0")/.."
+
+MODEL=THREAT-MODEL.md
+UNTESTED=0
+[[ "${1:-}" == "--untested" ]] && UNTESTED=1
+
+[[ -f "$MODEL" ]] || { print -u2 "$MODEL is missing."; exit 1; }
+
+# One line per pointer: "<id>\t<path>\t<symbol>", with an empty symbol for the
+# path itself. Only the text after "Enforced:" counts, so names in the rule's
+# own wording (`.public`, `completeUntilFirstUserAuthentication`) aren't taken
+# for pointers.
+pointers="$(awk '
+  function flush(   rest, tok, path) {
+    if (id == "") return
+    n = index(block, "Enforced:")
+    if (n == 0) { print id "\t\t"; id = ""; return }
+    rest = substr(block, n + 9)
+    path = ""
+    while (match(rest, /`[^`]+`/)) {
+      tok = substr(rest, RSTART + 1, RLENGTH - 2)
+      rest = substr(rest, RSTART + RLENGTH)
+      if (tok ~ /^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.*-]+)+$/ || tok ~ /^[A-Za-z0-9_.-]+\.(swift|plist|sh|xcproj|entitlements|md)$/) {
+        path = tok; print id "\t" path "\t"
+      } else if (tok ~ /^[A-Za-z_.][A-Za-z0-9_.?]*(\(.*\))?$/) {
+        print id "\t" path "\t" tok
+      }
+    }
+    id = ""
+  }
+  /^ *- (I[0-9]+[a-z]?|G[0-9]+) / {
+    flush()
+    match($0, /(I[0-9]+[a-z]?|G[0-9]+)/); id = substr($0, RSTART, RLENGTH)
+    block = $0; next
+  }
+  id != "" && /^ +[^ -]/ { block = block " " $0; next }
+  { flush() }
+  END { flush() }
+' "$MODEL")"
+
+failures=0
+fail() { print -u2 "$MODEL $1: $2"; failures=$((failures + 1)); }
+
+typeset -A ids
+typeset -A symbols   # id -> space-separated identifiers, for --untested
+while IFS=$'\t' read -r id file sym; do
+  [[ -z "$id" ]] && continue
+  ids[$id]=1
+  if [[ -z "$file" && -z "$sym" ]]; then
+    fail "$id" "has no \"Enforced:\" pointers."
+    continue
+  fi
+  if [[ -z "$file" ]]; then
+    fail "$id" "\`$sym\` comes before any file."
+    continue
+  fi
+  if [[ "$file" == *'*'* ]]; then
+    matches=( ${~file}(N) )
+    (( ${#matches} )) || fail "$id" "\`$file\` matches no file."
+    continue
+  fi
+  if [[ ! -f "$file" ]]; then
+    [[ -z "$sym" ]] && fail "$id" "\`$file\` doesn't exist."
+    continue
+  fi
+  [[ -z "$sym" ]] && continue
+  # `PushPayload.init?(userInfo:)` -> PushPayload init
+  name="${sym%%\(*}"
+  for part in ${(s:.:)name}; do
+    part="${part%\?}"
+    [[ -z "$part" ]] && continue
+    if ! grep -qw -- "$part" "$file"; then
+      fail "$id" "\`$part\` (from \`$sym\`) isn't in $file."
+    else
+      symbols[$id]="${symbols[$id]:-} $part"
+    fi
+  done
+done <<< "$pointers"
+
+if (( failures > 0 )); then
+  print -u2 "\n$failures stale pointer(s) in $MODEL. Point each invariant at the code that"
+  print -u2 "enforces it now, or rewrite the invariant if the rule changed."
+  exit 1
+fi
+
+if (( UNTESTED )); then
+  # Too common to say anything about which rule a test covers.
+  stop=" handle fetch decide attempt perform install session stream message hashes target output Models "
+  untested=()
+  for id in ${(on)${(k)ids}}; do
+    if grep -rqw -- "THREAT-MODEL $id" PondpingTests; then continue; fi
+    found=0
+    for s in ${=symbols[$id]:-}; do
+      (( ${#s} < 6 )) && continue
+      [[ "$stop" == *" $s "* ]] && continue
+      if grep -rqw --include='*.swift' -- "$s" PondpingTests; then found=1; break; fi
+    done
+    (( found )) || untested+=("$id:${symbols[$id]:-}")
+  done
+  if (( ${#untested} )); then
+    print "No test names these invariants or their symbols:"
+    for u in $untested; do print "  ${u%%:*}  (${${u#*:}# })"; done
+  else
+    print "Every invariant is named by a test, or names a symbol a test uses."
+  fi
+fi
+
+print "threat model: ok (${#ids} invariants)"

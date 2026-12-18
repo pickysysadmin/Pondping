@@ -287,6 +287,9 @@ esac
 # a break fails in a second instead of after a simulator run.
 if [[ "$TARGETS" != "ui" ]]; then
   scripts/check-network-rules.sh || exit 1
+  # THREAT-MODEL.md's "Enforced:" pointers (#45): a renamed or moved function
+  # fails here, not at the next audit.
+  scripts/check-threat-model.sh || exit 1
 fi
 
 # Devices outermost, so a sweep boots each simulator once rather than once per
