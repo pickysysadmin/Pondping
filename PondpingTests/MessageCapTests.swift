@@ -33,6 +33,7 @@ struct MessageCapTests {
         Set(range.map { "m\($0)" })
     }
 
+    // THREAT-MODEL G3
     @Test("F-018cce404b: the cap is 10,000, and Never alone deletes nothing")
     func F_018cce404b_defaults() {
         #expect(RetentionRules.defaultMessagesPerTopic == 10_000)
@@ -40,6 +41,7 @@ struct MessageCapTests {
         #expect(RetentionRules().messageCutoff(overrideDays: nil, now: TestDate.reference) == nil)
     }
 
+    // THREAT-MODEL G3
     @Test("F-018cce404b: over the cap, the oldest read messages go first")
     func F_018cce404b_readFirst() async throws {
         // m0…m4 unread and oldest, m5…m9 read.
@@ -51,6 +53,7 @@ struct MessageCapTests {
         #expect(try await ids(store, sub) == names(0...4).union(["m9"]))
     }
 
+    // THREAT-MODEL G3
     @Test("F-018cce404b: when the read ones run out, the oldest unread go too")
     func F_018cce404b_unreadWhenNeeded() async throws {
         let (store, sub) = try await seed(10, read: [0, 1])
@@ -83,6 +86,7 @@ struct MessageCapTests {
         #expect(try await ids(store, sub).count == 7)
     }
 
+    // THREAT-MODEL G3
     @Test("F-018cce404b: prune applies the cap under Never with Keep Unread on, files included, per topic")
     func F_018cce404b_pruneUnderNever() async throws {
         let (store, sub) = try await makeStoreWithSubscription()
@@ -116,6 +120,7 @@ struct MessageCapTests {
         #expect(try await store.lastReadMarker(for: sub.id) == before)
     }
 
+    // THREAT-MODEL G3
     @Test("F-018cce404b: search pages through chunks and stops at its limit")
     func F_018cce404b_searchChunks() async throws {
         let count = SwiftDataStore.searchChunkSize * 2 + 500
@@ -135,6 +140,7 @@ struct MessageCapTests {
 @Suite("Per-topic message cap: sync")
 struct MessageCapSyncTests {
 
+    // THREAT-MODEL G3
     @Test("F-018cce404b: a poll that takes a topic past the cap trims it and hands the removal on")
     func F_018cce404b_syncTrims() async throws {
         let store = try makeTestStore()

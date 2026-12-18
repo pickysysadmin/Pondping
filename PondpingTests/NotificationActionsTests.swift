@@ -17,6 +17,7 @@ struct NotificationActionsTests {
     static let restart = NtfyAction(kind: .http, label: "Restart", url: "https://example.com/restart")
     static let copy = NtfyAction(kind: .copy, label: "Copy", value: "x")
 
+    // THREAT-MODEL I12
     @Test("Only view actions with a URL get a button, three at most, in order")
     func viewActions() {
         let noURL = NtfyAction(kind: .view, label: "Broken")
@@ -44,6 +45,7 @@ struct NotificationActionsTests {
         #expect(NotificationActions.categoryIdentifier(for: ab) != NotificationActions.categoryIdentifier(for: bc))
     }
 
+    // THREAT-MODEL I12
     @Test("A category has Mark as Read in the background, then the view actions in front")
     func categoryButtons() {
         let category = NotificationActions.category(identifier: "x", viewLabels: ["Open", "Logs"])

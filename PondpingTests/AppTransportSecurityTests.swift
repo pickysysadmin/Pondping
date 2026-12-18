@@ -41,6 +41,7 @@ struct AppTransportSecurityTests {
         }
     }
 
+    // THREAT-MODEL I25
     @Test(
         "F-810b57c461: plain http to a public IP address is refused by ATS",
         arguments: ["http://203.0.113.5/", "http://198.51.100.5:8080/", "http://[2001:db8::5]/"]
@@ -49,11 +50,13 @@ struct AppTransportSecurityTests {
         #expect(await Self.error(loading: address) == .appTransportSecurityRequiresSecureConnection)
     }
 
+    // THREAT-MODEL I25
     @Test("F-810b57c461: plain http to a public hostname is refused by ATS")
     func publicHostnameRefused() async {
         #expect(await Self.error(loading: "http://ntfy.invalid/") == .appTransportSecurityRequiresSecureConnection)
     }
 
+    // THREAT-MODEL I25
     @Test(
         "F-810b57c461: plain http to a loopback address gets past ATS",
         arguments: ["http://127.0.0.1:9/", "http://[::1]:9/"]

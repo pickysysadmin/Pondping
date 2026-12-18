@@ -64,6 +64,7 @@ struct HostileServerTests {
         #expect(StubURLProtocol.requests.map(\.method) == ["POST"])
     }
 
+    // THREAT-MODEL I3
     @Test("A stream line past the cap ends the stream with an error, after delivering what came before it")
     func streamLineCap() async throws {
         let open = Fixture.line("ntfy-event-open")

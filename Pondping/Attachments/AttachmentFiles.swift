@@ -207,8 +207,10 @@ nonisolated struct AttachmentFiles: Sendable {
     }
 
     /// File protection exists on iOS and iPadOS. On the Mac, FileVault covers
-    /// the whole disk and the attribute does nothing.
-    private static var protection: [FileAttributeKey: Any]? {
+    /// the whole disk and the attribute does nothing. Not private, so a test
+    /// can check it on the simulator, which drops protection classes from the
+    /// files themselves (#45, THREAT-MODEL I17).
+    static var protection: [FileAttributeKey: Any]? {
         #if os(iOS)
         [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
         #else

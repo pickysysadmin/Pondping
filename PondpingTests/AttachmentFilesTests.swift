@@ -35,6 +35,7 @@ struct AttachmentFilesTests {
 
     // MARK: Paths
 
+    // THREAT-MODEL I17
     @Test("A path is Attachments/<subscription>/<id>/<name>, keeping the publisher's name")
     func layout() {
         #expect(path("sPs71M8A2T", name: "backup.log") == "Attachments/\(subscriptionID.uuidString)/sPs71M8A2T/backup.log")
@@ -51,6 +52,7 @@ struct AttachmentFilesTests {
         #expect(AttachmentFiles.fileExtension(name: "report.p$d!f", type: nil) == "pdf", "odd characters are stripped")
     }
 
+    // THREAT-MODEL I17
     @Test("A hostile ntfy id or name can't climb out of the folder")
     func hostileID() throws {
         for hostile in [
@@ -68,6 +70,7 @@ struct AttachmentFilesTests {
         #expect(path("a1", name: ".hidden", type: nil).hasSuffix("/a1/hidden"))
     }
 
+    // THREAT-MODEL I17
     @Test("Stored paths outside Attachments resolve to nothing", arguments: [
         "Attachments/../Pondping.store",
         "Library/Preferences/x.plist",
@@ -82,6 +85,7 @@ struct AttachmentFilesTests {
 
     // MARK: Writing
 
+    // THREAT-MODEL I17
     @Test("Install moves the file into place, excluded from backup, replacing an earlier copy")
     func install() throws {
         let relative = path("a1")
@@ -94,6 +98,10 @@ struct AttachmentFilesTests {
         #expect(values.isExcludedFromBackup == true)
         // The simulator doesn't keep data protection classes at all (the
         // attribute reads back nil), so this only means something on a device.
+        #if os(iOS)
+        // What install asks for, which the simulator can check.
+        #expect(AttachmentFiles.protection?[.protectionKey] as? FileProtectionType == .completeUntilFirstUserAuthentication)
+        #endif
         #if os(iOS) && !targetEnvironment(simulator)
         let attributes = try FileManager.default.attributesOfItem(atPath: installed.path(percentEncoded: false))
         #expect(attributes[.protectionKey] as? FileProtectionType == .completeUntilFirstUserAuthentication)

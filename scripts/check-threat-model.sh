@@ -115,6 +115,26 @@ for f in ${(f)"$(find . -path ./.git -prune -o \( -name Package.swift -o -name P
   [[ -n "$f" ]] && fail G2 "$f exists."
 done
 
+# Settings no unit test can reach: the extension's session lives in its own
+# target (I13), and the sandbox and hardened runtime are build settings (I25).
+# Each line must be there as written.
+require() {  # <id> <file> <fixed string> [count]
+  local n; n=$(grep -cF -- "$3" "$2" 2>/dev/null)
+  (( n >= ${4:-1} )) || fail "$1" "$2 should have \`$3\`${4:+ ($4 times)}."
+}
+# THREAT-MODEL I13
+NSE=PondpingNotificationService/NotificationService.swift
+require I13 $NSE 'requestTimeout: TimeInterval = 15'
+require I13 $NSE 'resourceTimeout: TimeInterval = 20'
+require I13 $NSE 'URLSessionConfiguration.ephemeral'
+require I13 $NSE 'configuration.timeoutIntervalForRequest = requestTimeout'
+require I13 $NSE 'configuration.timeoutIntervalForResource = resourceTimeout'
+# THREAT-MODEL I25
+PROJECT=Pondping.xcodeproj/project.xcproj
+require I25 $PROJECT '"ENABLE_APP_SANDBOX": "YES"' 2
+require I25 $PROJECT '"ENABLE_HARDENED_RUNTIME": "YES"' 2
+grep -qE '"ENABLE_(APP_SANDBOX|HARDENED_RUNTIME)": "NO"' $PROJECT && fail I25 "$PROJECT turns the sandbox or hardened runtime off."
+
 # A publisher's link opens only when the reader taps (I20), and an `http`
 # action is sent only after the reader confirms it (I19). A grep can't see a
 # tap or a dialog, so every call that opens a URL or sends an action carries a
@@ -136,7 +156,7 @@ done < <(grep -rnE --include='*.swift' "$OPEN_PATTERN" Pondping PondpingNotifica
 
 if (( failures > 0 )); then
   print -u2 "\n$failures problem(s) with $MODEL. Point each invariant at the code that enforces"
-  print -u2 "it now, rewrite the invariant if the rule changed, or fix what broke it (G2, I19, I20)."
+  print -u2 "it now, rewrite the invariant if the rule changed, or fix what broke it (G2, I13, I19, I20, I25)."
   exit 1
 fi
 

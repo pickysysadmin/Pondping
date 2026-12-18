@@ -152,7 +152,8 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
   - I12 Notifications offer at most three `view` actions plus Mark as Read, never an `http` action. Enforced:
     `Pondping/Push/NotificationActions.swift` `viewActions`, `maxViewActions`.
   - I13 The NSE uses an ephemeral session with 15 s request and 20 s resource timeouts. Enforced:
-    `PondpingNotificationService/NotificationService.swift` `makeSession`.
+    `PondpingNotificationService/NotificationService.swift` `makeSession`; pinned by
+    `scripts/check-threat-model.sh`, since unit tests can't reach the extension's target.
 - sinks: store upsert, badge, notification title, body, sound and interruption level, notification categories.
 
 ### S3 Attachments
@@ -230,7 +231,8 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
     which on OS 27 means private, link-local and loopback addresses, bare names and `.local`, never a public IP
     literal (#51, `docs/notes/31-ats-local-networking.md`).
     Enforced: `Pondping.xcodeproj/project.xcproj` (`ENABLE_APP_SANDBOX`, `ENABLE_HARDENED_RUNTIME`);
-    `Pondping-Info.plist` (`NSAllowsLocalNetworking`); pinned by `PondpingTests/AppTransportSecurityTests.swift`.
+    `Pondping-Info.plist` (`NSAllowsLocalNetworking`); pinned by `PondpingTests/AppTransportSecurityTests.swift`
+    and, for the build settings, `scripts/check-threat-model.sh`.
 - sinks: Keychain reads and writes.
 
 ### S7 Relay registration and push health check
