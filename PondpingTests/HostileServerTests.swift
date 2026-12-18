@@ -191,6 +191,7 @@ struct HostileServerTests {
         #expect(StubURLProtocol.requests.map(\.url.host) == ["hooks.example"])
     }
 
+    // THREAT-MODEL I6
     /// #50 left `NtfyClient` on URLSession's default. The system drops
     /// `Authorization` across origins (checked on macOS 27), but the other
     /// host's answer was read as the server's, so #55 applied the house rule.
@@ -218,6 +219,7 @@ struct HostileServerTests {
         }
     }
 
+    // THREAT-MODEL I6
     @Test("A stream with credentials isn't redirected off the server")
     func credentialedStreamRedirectRefused() async throws {
         StubURLProtocol.installSequence([.redirect(to: URL(string: "https://evil.example/alerts/json")!), .stream([Fixture.line("ntfy-event-open")])])
@@ -246,6 +248,7 @@ struct HostileServerTests {
     // `hashIgnoresOtherOrigin`); not stored when adding a server:
     // `SubscriptionManagerTests` (`f_3cda03bf8d_*`).
 
+    // THREAT-MODEL I6
     @Test("F-3cda03bf8d: a config naming another origin changes neither where credentials go nor the topic hash")
     func f_3cda03bf8d_reportedBaseURLEndToEnd() async throws {
         let client = makeClient(.token("tk_secret"))

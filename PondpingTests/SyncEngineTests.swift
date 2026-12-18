@@ -264,6 +264,7 @@ struct SyncEngineTests {
 
     // MARK: Live
 
+    // THREAT-MODEL I5
     @Test("One stream per server, on a multi-topic URL; it catches up once connected")
     func liveStream() async throws {
         let engine = makeEngine()

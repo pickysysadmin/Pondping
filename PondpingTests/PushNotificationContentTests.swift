@@ -67,6 +67,7 @@ struct PushNotificationContentTests {
         #expect(content(message).body == "📎 photo.jpg")
     }
 
+    // THREAT-MODEL I11
     @Test("ntfy priorities map to interruption levels",
           arguments: [
             (1, UNNotificationInterruptionLevel.passive, false),
@@ -82,6 +83,7 @@ struct PushNotificationContentTests {
         #expect(result.relevanceScore == Double(priority) / 5)
     }
 
+    // THREAT-MODEL I11
     @Test("A muted topic is passive and silent whatever the priority")
     func mutedIsQuiet() {
         let result = content(PushSample.message(subscriptionID: subscription.id, priority: 5), muted: true)

@@ -171,6 +171,7 @@ struct AttachmentDownloaderTests {
 
     // MARK: Policy
 
+    // THREAT-MODEL I24
     @Test("Server files download with the reader's credentials, under the policy's terms")
     func serverFiles() async throws {
         preferences.value = AttachmentPreferences(policy: .wifiOnly, sizeLimit: .mb5)
@@ -186,6 +187,7 @@ struct AttachmentDownloaderTests {
         )])
     }
 
+    // THREAT-MODEL I15, I24
     @Test("An external link waits for a tap, and then goes without the reader's credentials")
     func externalLinks() async throws {
         let downloader = makeDownloader()
@@ -202,6 +204,7 @@ struct AttachmentDownloaderTests {
         #expect(try await snapshot(id).attachment?.localPath != nil)
     }
 
+    // THREAT-MODEL I15, I24
     @Test("F-3ddd8f45bc: an automatic download from a server with no sign-in doesn't follow redirects off it")
     func f_3ddd8f45bc_automaticWithoutCredentialsStaysOnOrigin() async throws {
         let open = try await store.addServer(try NtfyServerURL("https://open.example"), authKind: .none, usesRelay: false)
@@ -216,6 +219,7 @@ struct AttachmentDownloaderTests {
         #expect(!request.followsRedirectsOffOrigin)
     }
 
+    // THREAT-MODEL I15
     @Test("F-3ddd8f45bc: only a tap without credentials may follow a redirect off the file's origin")
     func f_3ddd8f45bc_onlyAnAnonymousTapFollows() async throws {
         let downloader = makeDownloader()

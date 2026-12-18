@@ -139,6 +139,7 @@ struct MarkdownDocumentTests {
         #expect(urls == [URL(string: "https://a.example"), URL(string: "https://b.example")])
     }
 
+    // THREAT-MODEL I18
     @Test("Images are never loaded: the alt text becomes a link to the image")
     func imagesAreNotFetched() throws {
         let blocks = MarkdownDocument.blocks(from: "![a chart](https://img.example/c.png)")

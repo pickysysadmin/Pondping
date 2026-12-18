@@ -28,18 +28,50 @@ Two things follow from that:
 
 ## `--untested`
 
-`scripts/check-threat-model.sh --untested` also lists the invariants that no file in
-`PondpingTests/` names. An invariant counts as named when a test says `THREAT-MODEL I14`, or
+`scripts/check-threat-model.sh --untested` also lists the invariants that no test covers.
+An invariant counts as covered when a test is tagged with it (below), or a unit test
 mentions one of its specific symbols (six characters or more, not a common verb such as
 `handle`). It's advice and never fails the run.
 
-It has **false alarms**. On 2026-12-18 it listed 14 invariants (I4–I6, I8, I9, I11, I15, I16,
-I17a, I18, I20, I22, I24 and G2), but several have tests that check behaviour without naming
-the function: redirects (I15) in `AttachmentFetcherTests` and `HostileServerTests`,
-`message_clear` (I5) in `SyncEngineTests`, control events (I4) in `NtfyClientTests`. The
-precise fix is to tag the test that pins each rule with a `// THREAT-MODEL I15` comment. Go
-through the list once, tag what's covered, and what remains is the true gap. I17a (Quick Look)
-can't be automated, and G2 (no package references) has no symbol to name.
+It had **false alarms**: on 2026-12-18 it listed 14 invariants, but most of them had tests
+that check the behaviour without naming the function the model points at. Redirects (I15),
+for example, are tested in `AttachmentFetcherTests` and `HostileServerTests`. So each test
+that pins a rule now carries a tag above its doc comment and attributes:
+
+```swift
+// THREAT-MODEL I15, I24
+@Test("An external link waits for a tap, and then goes without the reader's credentials")
+```
+
+The checker reads tags from `PondpingTests/` and `PondpingUITests/`, because some rules can
+only be seen from a UI test (I22's links). Tag a test only when it would fail if the rule
+broke, not when it merely touches the code.
+
+### What's still untested (2026-12-18)
+
+With the tags in, `--untested` lists three:
+
+- **I9:** nothing checks that `NtfyClient.message(id:topic:)` drops a line whose ID isn't the
+  one asked for, or a control event.
+- **I17a:** Quick Look's remote loads can only be checked by hand
+  (`32-quick-look-remote-loads.md`).
+- **G2:** no package references. It has no symbol to name; a grep of `project.xcproj` would
+  pin it.
+
+Some tagged invariants are only partly pinned. Their tagged tests cover the main rule but not
+every clause:
+
+- **I4:** bad lines are skipped (`pollSkipsBadLines`), but no poll fixture has a control
+  event, so "control events are dropped from polls" is untested.
+- **I5:** a stream routes by topic (`liveStream`), but no test has two subscriptions share a
+  sequence ID, so "a clear or delete touches only that subscription" is untested.
+- **I16:** the size caps are tested, but not that a non-`http(s)` attachment URL is refused.
+- **I20:** a notification's view action is looked up by index (`responses`,
+  `routerEvents`); "opens only on a tap" is a UI property that no test drives.
+
+Invariants that pass by a symbol name rather than a tag (I1–I3, I7, I10, I12–I14, I17, I19,
+I21, I23, I25–I27, G1, G3, G4) haven't been checked the same way. Tagging them too would
+let the name heuristic go.
 
 ## How to judge the model
 

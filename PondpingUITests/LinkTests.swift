@@ -18,6 +18,7 @@ nonisolated final class LinkTests: XCTestCase {
         continueAfterFailure = false
     }
 
+    // THREAT-MODEL I22
     /// A topic that isn't subscribed opens Subscribe, filled in, and only the
     /// Subscribe button adds it.
     @MainActor
@@ -50,6 +51,7 @@ nonisolated final class LinkTests: XCTestCase {
         XCTAssertFalse(UITest.element("subscribe.topic", in: app).exists, "no sheet for a topic that's already there")
     }
 
+    // THREAT-MODEL I22
     /// A server that isn't added goes to Add Server first, with the address
     /// filled in, then on to Subscribe with the topic.
     @MainActor

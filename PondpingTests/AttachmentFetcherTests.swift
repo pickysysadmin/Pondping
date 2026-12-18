@@ -49,6 +49,7 @@ struct AttachmentFetcherTests {
         #expect(request.allowsExpensiveNetworkAccess)
     }
 
+    // THREAT-MODEL I16
     @Test("A declared length over the cap is refused before reading")
     func declaredTooLarge() async {
         StubURLProtocol.install { _ in StubExchange(headers: ["Content-Length": "2000"], chunks: [Data(count: 2_000)]) }
@@ -57,6 +58,7 @@ struct AttachmentFetcherTests {
         }
     }
 
+    // THREAT-MODEL I16
     @Test("A body over the cap is refused while reading, whatever the headers said")
     func streamedTooLarge() async {
         // No Content-Length, delivered in pieces, as a chunked response is.
@@ -91,6 +93,7 @@ struct AttachmentFetcherTests {
 
     // MARK: Redirects (#50)
 
+    // THREAT-MODEL I15
     @Test("F-a5c5535d99: an automatic download without credentials refuses a redirect to another host")
     func f_a5c5535d99_automaticRefusesOtherHost() async {
         StubURLProtocol.installSequence([.redirect(to: URL(string: "https://tracker.example/pixel")!), .ok("elsewhere")])
@@ -100,6 +103,7 @@ struct AttachmentFetcherTests {
         #expect(StubURLProtocol.requests.map(\.url.host) == ["ntfy.example.com"])
     }
 
+    // THREAT-MODEL I15
     @Test(
         "F-a5c5535d99: another scheme or port is another origin too",
         arguments: ["http://ntfy.example.com/file/b.png", "https://ntfy.example.com:8443/file/b.png", "http://192.168.1.1/admin"]
@@ -130,6 +134,7 @@ struct AttachmentFetcherTests {
         #expect(StubURLProtocol.requests.map(\.url.host) == ["ntfy.example.com", "cdn.example"])
     }
 
+    // THREAT-MODEL I15
     @Test("Credentials win over the flag: a redirect off the server is refused even on a tap")
     func credentialsRefuseOtherHost() async {
         StubURLProtocol.installSequence([.redirect(to: URL(string: "https://cdn.example/a.png")!), .ok("x")])

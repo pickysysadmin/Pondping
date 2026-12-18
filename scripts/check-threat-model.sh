@@ -17,8 +17,9 @@
 #   scripts/check-threat-model.sh            # check the pointers
 #   scripts/check-threat-model.sh --untested # also list invariants no test names
 #
-# --untested is advice, not a failure. An invariant counts as tested when a file
-# in PondpingTests/ names it (`THREAT-MODEL I14`), or names one of its specific
+# --untested is advice, not a failure. An invariant counts as tested when a test
+# in PondpingTests/ or PondpingUITests/ is tagged with it (a `// THREAT-MODEL
+# I15, I24` comment above the test), or a unit test names one of its specific
 # symbols (six characters or more, not a common verb like `handle`). It's a
 # hint where to look, not proof: a test can mention a name without pinning the
 # rule.
@@ -112,9 +113,15 @@ fi
 if (( UNTESTED )); then
   # Too common to say anything about which rule a test covers.
   stop=" handle fetch decide attempt perform install session stream message hashes target output Models "
+  # Every id a test tags, from `// THREAT-MODEL I8, I24` comments in the unit
+  # and UI tests (a UI test is the only place some rules, like I22, can be seen).
+  typeset -A tagged
+  for line in ${(f)"$(grep -rhoE 'THREAT-MODEL( [IG][0-9]+[a-z]?,?)+' PondpingTests PondpingUITests)"}; do
+    for t in ${=${line#THREAT-MODEL }//,/}; do tagged[$t]=1; done
+  done
   untested=()
   for id in ${(on)${(k)ids}}; do
-    if grep -rqw -- "THREAT-MODEL $id" PondpingTests; then continue; fi
+    (( ${+tagged[$id]} )) && continue
     found=0
     for s in ${=symbols[$id]:-}; do
       (( ${#s} < 6 )) && continue

@@ -114,6 +114,7 @@ struct PushAttachmentLoaderTests {
         #expect(!request.followsRedirectsOffOrigin)
     }
 
+    // THREAT-MODEL I16
     @Test("The cap is the reader's or 5 MB, whichever is smaller")
     func cap() {
         let file = AttachmentSnapshot(name: "a.zip", type: "application/zip", size: nil, expires: nil,
@@ -146,6 +147,7 @@ struct PushAttachmentLoaderTests {
         #expect(try await store.messagesAwaitingAttachment(now: TestDate.reference).contains { $0.id == over.id })
     }
 
+    // THREAT-MODEL I15
     @Test("F-00248ae3c6: the extension doesn't fetch from, or send credentials to, a host only the reported base-url names")
     func f_00248ae3c6_reportedBaseURLIsNotACredentialOrigin() async throws {
         // Written straight to the store, as a row from before #49 would be.

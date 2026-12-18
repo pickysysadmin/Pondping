@@ -30,6 +30,7 @@ struct PushHandlerTests {
         PushHandler(subscriptions: store, messages: store, credentials: credentials, fetchMessage: fetch, emojiTable: [:])
     }
 
+    // THREAT-MODEL I8, I24
     @Test("A push fetches the message by its poll ID, stores it, and rewrites the notification")
     func rewrites() async throws {
         let seen = Recorder()
@@ -97,6 +98,7 @@ struct PushHandlerTests {
         #expect(outcome == .generic(.messageGone))
     }
 
+    // THREAT-MODEL I8
     @Test("A hash with no subscription, like the relay's test push, isn't fetched")
     func noMatch() async {
         let fetched = Recorder()

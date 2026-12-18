@@ -57,6 +57,7 @@ struct NtfyClientTests {
         #expect(since.queryValue == expected)
     }
 
+    // THREAT-MODEL I4
     @Test("A poll returns every decodable message in order and skips the rest")
     func pollSkipsBadLines() async throws {
         StubURLProtocol.install { _ in .ok(Fixture.data("ntfy-poll", extension: "ndjson")) }

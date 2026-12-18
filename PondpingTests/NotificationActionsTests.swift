@@ -53,6 +53,7 @@ struct NotificationActionsTests {
         #expect(category.actions[1].options.contains(.foreground))
     }
 
+    // THREAT-MODEL I20
     @Test("Responses map back to what they ask for")
     func responses() {
         #expect(NotificationActions.response(actionIdentifier: UNNotificationDefaultActionIdentifier) == .open)
@@ -91,6 +92,7 @@ struct NotificationActionsTests {
 
     // MARK: - Router
 
+    // THREAT-MODEL I20
     @Test("A tap, a button, and a push that kept the generic text become events")
     func routerEvents() {
         let subscriptionID = UUID()
