@@ -23,6 +23,7 @@
 #
 # The reason is required. Comment lines and test targets aren't checked.
 #
+# THREAT-MODEL G4
 set -u
 cd "$(dirname "$0")/.."
 

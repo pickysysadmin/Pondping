@@ -354,6 +354,7 @@ struct NtfyClientTests {
         StubExchange(chunks: stride(from: 0, to: body.count, by: size).map { body.subdata(in: $0..<min($0 + size, body.count)) })
     }
 
+    // THREAT-MODEL G4
     @Test("F-fece639150: a poll past its cap keeps the complete lines, oldest first, and drops the cut one")
     func f_fece639150_pollTruncates() async throws {
         let lineSize = 1_024
@@ -383,6 +384,7 @@ struct NtfyClientTests {
         #expect(try await makeClient().poll(topics: ["alerts"]).isEmpty)
     }
 
+    // THREAT-MODEL G4
     @Test("F-fece639150: a single-message response past 1 MB is refused, the extension's path")
     func f_fece639150_messageTooLarge() async throws {
         var body = Fixture.data("ntfy-message-full")
@@ -447,6 +449,7 @@ struct NtfyClientTests {
         }
     }
 
+    // THREAT-MODEL G4
     @Test("The bounded read stops at its limit: truncated, or an error")
     func boundedRead() async throws {
         let exchange = Self.chunked(Data(repeating: 0x41, count: 10_000), size: 1_000)
@@ -468,6 +471,7 @@ struct NtfyClientTests {
         }
     }
 
+    // THREAT-MODEL G4
     @Test("F-c4924de193: a bounded read hands back a redirect its rule refuses, and follows one it allows")
     func f_c4924de193_boundedReadRedirects() async throws {
         defer { StubURLProtocol.reset() }

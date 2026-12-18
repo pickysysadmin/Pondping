@@ -57,6 +57,7 @@ struct NtfyServerTests {
         #expect(server.topicHash("mytopic") == "87c9cddf7b0105f5fe849bf084c6e600be0fde99be3223335199b4965bd7b735")
     }
 
+    // THREAT-MODEL G4
     @Test(
         "A reported base_url is accepted only for the same scheme, host and port (#49)",
         arguments: [

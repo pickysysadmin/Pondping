@@ -89,6 +89,7 @@ nonisolated final class NotificationService: UNNotificationServiceExtension {
         case .rewritten(let content, let stored, let from):
             (rewritten, message, server) = (content, stored, from)
         case .generic(let reason):
+            // log-rule: `reason` is a GenericReason case.
             log.notice("Leaving the generic text: \(String(describing: reason), privacy: .public)")
             delivery.setOutcome("generic.\(reason)")
             return

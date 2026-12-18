@@ -166,6 +166,7 @@ enum UITestFixture {
         } catch {
             // A UI test whose fixture failed should fail on the missing rows,
             // with this line in the log saying why.
+            // log-rule: UI-test launches only; a seed error from the in-memory fixture, no reader data.
             print("[Pondping] UI test fixture failed to seed: \(error)")
         }
     }
@@ -185,6 +186,7 @@ enum UITestFixture {
             try await store.setRead(Array(read), true)
             try await store.advanceLastRead(to: Array(read))
         } catch {
+            // log-rule: UI-test launches only; a seed error from the in-memory fixture, no reader data.
             print("[Pondping] UI test last-read topic failed to seed: \(error)")
         }
     }
@@ -215,6 +217,7 @@ enum UITestFixture {
             }
             try await store.setRead(read, true)
         } catch {
+            // log-rule: UI-test launches only; a seed error from the in-memory fixture, no reader data.
             print("[Pondping] UI test large topic failed to seed: \(error)")
         }
     }

@@ -16,6 +16,7 @@ import Testing
 @Suite("Checked conversions for network numbers (#54)")
 struct NetworkNumbersTests {
 
+    // THREAT-MODEL G4
     @Test(
         "A double rounds down and clamps into Int64, with NaN as 0",
         arguments: [
@@ -38,6 +39,7 @@ struct NetworkNumbersTests {
         #expect(Int64(clampingFloor: value) == expected)
     }
 
+    // THREAT-MODEL G4
     @Test("Narrow and unsigned integers clamp the same way")
     func otherIntegers() {
         #expect(UInt8(clampingFloor: 300.0) == 255)
@@ -49,6 +51,7 @@ struct NetworkNumbersTests {
         #expect(UInt64(clampingFloor: Double(UInt64.max)) == .max)
     }
 
+    // THREAT-MODEL G4
     @Test(
         "A double is clamped into the range, or dropped when it isn't finite",
         arguments: [
@@ -65,6 +68,7 @@ struct NetworkNumbersTests {
         #expect(value.finiteClamped(to: 0...300) == expected)
     }
 
+    // THREAT-MODEL G4
     @Test("Every clamped value makes a Duration without trapping")
     func durations() {
         for value in [Double.nan, .infinity, -.infinity, -1e30, 1e30, .greatestFiniteMagnitude, 42] {

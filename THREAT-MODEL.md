@@ -252,7 +252,8 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
 - G1 Log lines mark as `.public` only enumerated outcomes, event kinds and memory figures; message content,
   topics, hashes, URLs and credentials are never public. Enforced:
   `PondpingNotificationService/NotificationService.swift` `rewrite`; `Pondping/Push/NotificationRouter.swift`;
-  `Pondping/Push/ExtensionMemory.swift`.
+  `Pondping/Push/ExtensionMemory.swift`; `scripts/check-threat-model.sh` fails on any `.public`, `%{public}`,
+  `print`, `NSLog`, `dump` or `os_log` without a `// log-rule:` saying what the value is.
 - G2 The project has no package dependencies. Enforced: `Pondping.xcodeproj/project.xcproj` (no package
   references); `scripts/check-threat-model.sh` fails on any mention of a package there, or a Package.swift
   or Package.resolved in the repository.

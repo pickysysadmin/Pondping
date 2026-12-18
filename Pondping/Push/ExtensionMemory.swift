@@ -75,6 +75,7 @@ nonisolated final class MemoryProbe: Sendable {
         guard let (_, peak) = MemoryFootprint.read() else { return nil }
         let report = ExtensionMemoryReport(date: .now, steps: steps.withLock { $0 }, peak: peak, outcome: outcome)
         let last = report.steps.last?.footprint ?? 0
+        // log-rule: memory figures in megabytes.
         Self.logger.notice("Footprint \(ExtensionMemoryReport.megabytes(last), privacy: .public), peak \(ExtensionMemoryReport.megabytes(peak), privacy: .public)")
         return report
     }

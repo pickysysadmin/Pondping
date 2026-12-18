@@ -70,10 +70,12 @@ final class NotificationRouter: NSObject {
 
     func deliver(_ event: Event) async {
         guard let handler else {
+            // log-rule: `kind` is the event's case name, a fixed word.
             RoutingLog.logger.notice("router: \(event.kind, privacy: .public) kept until a handler attaches")
             pending.append(event)
             return
         }
+        // log-rule: `kind` is the event's case name, a fixed word.
         RoutingLog.logger.notice("router: \(event.kind, privacy: .public) delivered")
         await handler(event)
     }

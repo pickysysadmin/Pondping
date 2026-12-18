@@ -135,28 +135,46 @@ require I25 $PROJECT '"ENABLE_APP_SANDBOX": "YES"' 2
 require I25 $PROJECT '"ENABLE_HARDENED_RUNTIME": "YES"' 2
 grep -qE '"ENABLE_(APP_SANDBOX|HARDENED_RUNTIME)": "NO"' $PROJECT && fail I25 "$PROJECT turns the sandbox or hardened runtime off."
 
+# Calls a grep can find but not judge: each needs a reason, on its line or the
+# one above, as `// <marker>: <reason>`. A new one fails here until someone has
+# written down why it's safe.
+marked() {  # <id> <marker> <pattern> <what it does>
+  local hit f rest n text above
+  while IFS= read -r hit; do
+    [[ -z "$hit" ]] && continue
+    f="${hit%%:*}"; rest="${hit#*:}"; n="${rest%%:*}"; text="${rest#*:}"
+    [[ "$text" =~ '^[[:space:]]*//' ]] && continue
+    [[ "$text" == *"func sendHTTPAction("* ]] && continue
+    above=""
+    (( n > 1 )) && above="$(sed -n "$((n - 1))p" "$f")"
+    [[ "$text" =~ "// $2: [^[:space:]]" || "$above" =~ "// $2: [^[:space:]]" ]] && continue
+    fail "$1" "$f:$n $4 with no '// $2: <reason>'."
+  done < <(grep -rnE --include='*.swift' "$3" Pondping PondpingNotificationService)
+}
+
 # A publisher's link opens only when the reader taps (I20), and an `http`
 # action is sent only after the reader confirms it (I19). A grep can't see a
-# tap or a dialog, so every call that opens a URL or sends an action carries a
-# reason, on its line or the one above: `// tap-rule: <why it only runs on a
-# tap>`. A new call made on appear, on load or when a push arrives then fails
-# here until someone has written down why it's safe.
+# tap or a dialog, so the reason says why the call only runs on one: a call
+# made on appear, on load or when a push arrives has none to give.
 # THREAT-MODEL I19, I20
-OPEN_PATTERN='(ExternalURL\.open|[^.]openURL|NSWorkspace\.shared\.open|UIApplication\.shared\.open|sendHTTPAction)\('
-while IFS= read -r hit; do
-  [[ -z "$hit" ]] && continue
-  f="${hit%%:*}"; rest="${hit#*:}"; n="${rest%%:*}"; text="${rest#*:}"
-  [[ "$text" =~ '^[[:space:]]*//' ]] && continue
-  above=""
-  (( n > 1 )) && above="$(sed -n "$((n - 1))p" "$f")"
-  [[ "$text" =~ '// tap-rule: [^[:space:]]' || "$above" =~ '// tap-rule: [^[:space:]]' ]] && continue
-  [[ "$text" == *"func sendHTTPAction("* ]] && continue
-  fail "I19/I20" "$f:$n opens a URL or sends an action with no '// tap-rule: <why it's a tap>' reason."
-done < <(grep -rnE --include='*.swift' "$OPEN_PATTERN" Pondping PondpingNotificationService)
+marked "I19/I20" tap-rule \
+  '(ExternalURL\.open|[^.]openURL|NSWorkspace\.shared\.open|UIApplication\.shared\.open|sendHTTPAction)\(' \
+  "opens a URL or sends an action"
+
+# Logs keep message content, topics, hashes, URLs and credentials private (G1).
+# A value marked `.public`, or written with print, NSLog or os_log's
+# %{public}, reaches the system log in the clear, so each says what it is:
+# an enumerated outcome, an event kind or a number, never something a server or
+# the reader supplied. Logger's default for a string is private, which is
+# what an unmarked interpolation gets.
+# THREAT-MODEL G1
+marked G1 log-rule \
+  '(privacy: *\.public|%\{public\}|\b(print|debugPrint|NSLog|dump|os_log)\()' \
+  "logs a value in the clear"
 
 if (( failures > 0 )); then
   print -u2 "\n$failures problem(s) with $MODEL. Point each invariant at the code that enforces"
-  print -u2 "it now, rewrite the invariant if the rule changed, or fix what broke it (G2, I13, I19, I20, I25)."
+  print -u2 "it now, rewrite the invariant if the rule changed, or fix what broke it (G1, G2, I13, I19, I20, I25)."
   exit 1
 fi
 

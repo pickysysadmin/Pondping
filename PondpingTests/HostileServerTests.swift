@@ -50,6 +50,7 @@ struct HostileServerTests {
     // `AttachmentPolicyTests` (`f_e6931625cc_*`: the tap limit, the 1 GB
     // ceiling and the 30-minute timeout).
 
+    // THREAT-MODEL G4
     @Test("F-8d2fa7f753: a confirmed http action whose host answers 4 MB reads 64 KB and reports the status")
     func f_8d2fa7f753_actionHugeBody() async throws {
         let chunks = Self.flood(4 << 20)
@@ -93,6 +94,7 @@ struct HostileServerTests {
     // `Int64.max`: `NtfySubscriptionTests` (X-41f8b4cc49). The helpers
     // themselves: `NetworkNumbersTests`.
 
+    // THREAT-MODEL G4
     @Test("X-41f8b4cc49: an open event's time near Int64.min reconnects with a clamped since=, not a crash")
     func x_41f8b4cc49_openTimeNearInt64Min() async throws {
         let open = Self.line(#"{"id":"o","time":-9223372036854775808,"event":"open","topic":"alerts"}"#)
@@ -110,6 +112,7 @@ struct HostileServerTests {
         #expect(requests[1].queryValue("since") == "-9223372036854775808")
     }
 
+    // THREAT-MODEL G4
     /// Every number a message carries, at the edges of its type, read by a
     /// poll and taken all the way through: the store, its `since=` marker,
     /// pruning and the per-topic cap, the list's day groups and time, the
@@ -193,7 +196,7 @@ struct HostileServerTests {
         #expect(StubURLProtocol.requests.map(\.url.host) == ["hooks.example"])
     }
 
-    // THREAT-MODEL I6
+    // THREAT-MODEL G4, I6
     /// #50 left `NtfyClient` on URLSession's default. The system drops
     /// `Authorization` across origins (checked on macOS 27), but the other
     /// host's answer was read as the server's, so #55 applied the house rule.
@@ -221,7 +224,7 @@ struct HostileServerTests {
         }
     }
 
-    // THREAT-MODEL I6
+    // THREAT-MODEL G4, I6
     @Test("A stream with credentials isn't redirected off the server")
     func credentialedStreamRedirectRefused() async throws {
         StubURLProtocol.installSequence([.redirect(to: URL(string: "https://evil.example/alerts/json")!), .stream([Fixture.line("ntfy-event-open")])])
@@ -231,6 +234,7 @@ struct HostileServerTests {
         #expect(StubURLProtocol.requests.map(\.url.host) == ["ntfy.example.com"])
     }
 
+    // THREAT-MODEL G4
     @Test("Redirects on the server's own origin are followed with credentials, and anywhere without them")
     func redirectsStillFollowed() async throws {
         StubURLProtocol.installSequence([.redirect(to: URL(string: "https://NTFY.example.com:443/moved/json")!), .ok(Fixture.line("ntfy-message-full"))])
@@ -250,7 +254,7 @@ struct HostileServerTests {
     // `hashIgnoresOtherOrigin`); not stored when adding a server:
     // `SubscriptionManagerTests` (`f_3cda03bf8d_*`).
 
-    // THREAT-MODEL I6
+    // THREAT-MODEL G4, I6
     @Test("F-3cda03bf8d: a config naming another origin changes neither where credentials go nor the topic hash")
     func f_3cda03bf8d_reportedBaseURLEndToEnd() async throws {
         let client = makeClient(.token("tk_secret"))
