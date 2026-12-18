@@ -15,8 +15,11 @@ import Testing
 /// ATS refuses a public literal before connecting, and lets RFC 1918,
 /// link-local, loopback and ULA addresses through (but not CGNAT's
 /// 100.64.0.0/10). These tests fail if
-/// that ever changes, or if someone adds `NSAllowsArbitraryLoads`, which
-/// would make an app-level check in `NtfyServerURL` necessary. See
+/// that ever changes, or if `NSAllowsLocalNetworking` gives way to
+/// `NSAllowsArbitraryLoads`, either of which would make an app-level check in
+/// `NtfyServerURL` necessary. Adding `NSAllowsArbitraryLoads` next to
+/// `NSAllowsLocalNetworking` changes nothing, because the system ignores it
+/// while the local key is there (checked by breaking it, #45). See
 /// `docs/notes/31-ats-local-networking.md`.
 ///
 /// Only targets that fail fast are used: a refused load ends at once with

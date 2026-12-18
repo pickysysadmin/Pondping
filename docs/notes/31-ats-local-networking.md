@@ -41,8 +41,10 @@ hostname, and expects -1022. It also loads loopback and expects ATS to let the r
 the behaviour under test is the system's. Every target fails fast, and the public literals
 are unrouted documentation ranges, so a run sends nothing off the machine.
 
-If the test ever fails, because Apple widens the exemption or someone adds
-`NSAllowsArbitraryLoads`, the audit's fix becomes necessary. That fix would be to refuse
+If the test ever fails, because Apple widens the exemption or someone replaces
+`NSAllowsLocalNetworking` with `NSAllowsArbitraryLoads`, the audit's fix becomes necessary.
+Adding `NSAllowsArbitraryLoads` alongside it does nothing: the system ignores it while
+`NSAllowsLocalNetworking` is present, and the tests still passed when it was added (#45). That fix would be to refuse
 `http://` to a non-private IP literal in `NtfyServerURL.init` or Add Server, or at least warn
 before credentials are saved for one.
 
