@@ -38,7 +38,8 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
   servers.
 - A2 Message history, read state and attachment files in the App Group container: private content.
 - A3 The privacy promise (CLAUDE.md principle 1): nothing leaves the device except requests to the reader's own
-  servers and the relay registration `{token, platform, env, hashes}`; the relay never sees content.
+  servers and the relay registration `{token, platform, env, hashes}` with a `User-Agent: Pondping/<version>`
+  header; the relay never sees content.
 - A4 The critical-alert promises made to Apple (docs/notes/13-critical-alerts.md): losing them risks the
   entitlement, and a wrong critical alert wakes the reader.
 - A5 Notification integrity: a notification shows only what the reader's own server sent for that topic, at the
@@ -240,7 +241,8 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
 - reached by: P3, P7
 - input: relay responses (status, `Retry-After`); the relay URL the reader sets in Settings
 - invariants:
-  - I26 A registration carries only `{token, platform, env, hashes}`; hashes are `sha256(baseURL/topic)` of
+  - I26 A registration body carries only `{token, platform, env, hashes}`, and its only identifying header is
+    `User-Agent: Pondping/<version>` (owner review, #67); hashes are `sha256(baseURL/topic)` of
     unmuted topics on servers that use the relay and are not ntfy.sh, at most 200. Enforced:
     `Pondping/Push/RelayClient.swift` `RelayRegistration`; `Pondping/Push/RelayTargets.swift` `init`, `hashes`;
     `Pondping/Networking/NtfyServer.swift` `NtfyTopicHash.hash`.

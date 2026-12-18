@@ -142,7 +142,7 @@ Here's what each party learns:
 | Party | Sees | Never sees |
 |---|---|---|
 | Self-hosted ntfy | everything (it's yours), plus which messages you read, as clears (#28, `19-read-sync.md`), and, only with Sync Deletes with Server on, which you deleted (#42, `25-delete-messages.md`) | |
-| Pondping relay | topic hash, message ID, timing, device token, source IP | topic name, server URL, title, body, attachments, credentials |
+| Pondping relay | topic hash, message ID, timing, device token, source IP, app version (the `User-Agent` of its registration requests, #67) | topic name, server URL, title, body, attachments, credentials |
 | Cloudflare and Apple | the same as the relay, plus the APNs payload `{hash, poll_id}` | message content |
 
 ### Setting up a server

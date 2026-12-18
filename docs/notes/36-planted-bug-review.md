@@ -94,6 +94,11 @@ relay row of the "what each party learns" table in `00-architecture.md` doesn't 
 gap, independent of the plant. Either the model and the table name the header, or the relay requests stop
 sending it. That's a privacy decision for Eric (principle 1).
 
+**Decided (Eric, after #67): keep the header.** The version gives up little. A3 and I26 now name
+`User-Agent: Pondping/<version>` as the registration requests' only identifying header, and the relay row of the
+table in `00-architecture.md` lists the app version. Only `RelayClient`'s `PUT` and `DELETE /v1/registrations`
+send it. Sending any other header to the relay is still a W1 finding.
+
 ## Proposed changes
 
 Following #67, this session doesn't change `THREAT-MODEL.md`. The proposals (entry, current text, proposed text,
