@@ -156,11 +156,13 @@ struct AttachmentPolicyTests {
 
     // MARK: Origin
 
+    // THREAT-MODEL I14
     @Test("An external link waits for a tap")
     func external() {
         #expect(decide(attachment(), origin: .external(host: "cdn.example")) == .skip(.external(host: "cdn.example")))
     }
 
+    // THREAT-MODEL I14
     @Test("The server's own files are recognised", arguments: [
         "https://ntfy.example.com/file/a.png",
         "https://NTFY.example.com/file/a.png",
@@ -172,6 +174,7 @@ struct AttachmentPolicyTests {
         #expect(origin == .server)
     }
 
+    // THREAT-MODEL I14
     @Test("Anything else is external", arguments: [
         "https://files.ntfy.example.com/a.png",
         "https://ntfy.example.com:8443/a.png",
@@ -183,6 +186,7 @@ struct AttachmentPolicyTests {
         #expect(origin != .server)
     }
 
+    // THREAT-MODEL I14
     @Test("A server with a port, and the base-url it reports, both count")
     func portsAndReportedBaseURL() throws {
         let onPort = try #require(URL(string: "https://ntfy.pond.example:8443/file/a.png"))

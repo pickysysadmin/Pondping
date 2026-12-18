@@ -14,6 +14,7 @@ struct NtfyLinkTests {
 
     // MARK: ntfy://, as the Android app reads it
 
+    // THREAT-MODEL I21
     /// The rows of the docs' table at docs.ntfy.sh/subscribe/phone, plus
     /// the port rule from Android's `extractBaseUrl`.
     @Test(
@@ -51,6 +52,7 @@ struct NtfyLinkTests {
 
     // MARK: Pasted web addresses
 
+    // THREAT-MODEL I21
     @Test(
         "https:// and http:// topic addresses keep their scheme and port",
         arguments: [
@@ -70,6 +72,7 @@ struct NtfyLinkTests {
 
     // MARK: Refusals
 
+    // THREAT-MODEL I21
     @Test(
         "Anything that isn't one topic on a host is refused",
         arguments: [

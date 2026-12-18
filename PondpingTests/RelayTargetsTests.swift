@@ -93,6 +93,7 @@ struct RelayTargetsTests {
 
     // MARK: - Payload
 
+    // THREAT-MODEL I7
     @Test("The relay's payload parses")
     func parsesPayload() {
         let payload = PushPayload(userInfo: PushSample.userInfo(hash: Self.alertsHash))
@@ -100,6 +101,7 @@ struct RelayTargetsTests {
         #expect(payload?.pollID == "abcDEF123456")
     }
 
+    // THREAT-MODEL I7
     @Test("Anything not shaped like the relay's payload is refused",
           arguments: [
             ["poll_id": "abcDEF123456"],

@@ -90,6 +90,7 @@ struct NtfyServerTests {
 
     // MARK: Base URL normalisation
 
+    // THREAT-MODEL I1
     @Test(
         "Addresses normalise to scheme://host[:port]",
         arguments: [
@@ -106,6 +107,7 @@ struct NtfyServerTests {
         #expect(try NtfyServerURL(input).string == expected)
     }
 
+    // THREAT-MODEL I1
     @Test(
         "Addresses ntfy can't serve from are rejected",
         arguments: [
@@ -141,6 +143,7 @@ struct NtfyServerTests {
 
     // MARK: Topics
 
+    // THREAT-MODEL I2
     @Test("Topic names follow the server's regex")
     func topicNames() {
         #expect(NtfyTopic.isValid("alerts"))
@@ -154,6 +157,7 @@ struct NtfyServerTests {
         #expect(!NtfyTopic.isValid("café"))
     }
 
+    // THREAT-MODEL I2
     @Test("Topic URLs join multiple topics with commas, and refuse a bad name")
     func topicURLs() throws {
         let server = try NtfyServerURL("ntfy.example.com")

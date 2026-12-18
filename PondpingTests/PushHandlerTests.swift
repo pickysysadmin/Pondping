@@ -121,6 +121,7 @@ struct PushHandlerTests {
         #expect(fetched.values.isEmpty)
     }
 
+    // THREAT-MODEL I7
     @Test("A payload that isn't the relay's is left alone")
     func notRelay() async {
         let outcome = await handler { _, _, _, _ in nil }.handle(userInfo: ["aps": ["alert": "hi"]])

@@ -128,6 +128,7 @@ struct PushAttachmentLoaderTests {
         }
     }
 
+    // THREAT-MODEL I14
     @Test("Nothing is fetched over the cap, from another host, under Never, or after expiry")
     func skips() async throws {
         let over = try await receive("big", attachment("big.log", type: "text/plain", size: 6_000_000))

@@ -187,7 +187,7 @@ struct AttachmentDownloaderTests {
         )])
     }
 
-    // THREAT-MODEL I15, I24
+    // THREAT-MODEL I14, I15, I24
     @Test("An external link waits for a tap, and then goes without the reader's credentials")
     func externalLinks() async throws {
         let downloader = makeDownloader()

@@ -174,6 +174,7 @@ struct NtfyClientTests {
         StubURLProtocol.reset()
     }
 
+    // THREAT-MODEL I2
     @Test("A sequence id that would change the URL is never requested")
     func clearInvalidSequence() async {
         StubURLProtocol.install { _ in .ok("") }
@@ -199,6 +200,7 @@ struct NtfyClientTests {
         #expect(request.authorization == "Bearer tk_AgQdq7mVBoFD37zQVN29RhuMzNIz2")
     }
 
+    // THREAT-MODEL I2
     @Test("A delete is refused like a clear, and a bad sequence id is never requested")
     func deleteRefusals() async throws {
         StubURLProtocol.install { _ in .status(403) }
@@ -239,6 +241,7 @@ struct NtfyClientTests {
         #expect(!NtfyError.httpFailure(status: 404).isRetryable)
     }
 
+    // THREAT-MODEL I2
     @Test("A bad topic is refused before any request goes out")
     func invalidTopicNeverRequests() async {
         StubURLProtocol.install { _ in .ok("") }
