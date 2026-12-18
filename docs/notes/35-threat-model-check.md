@@ -153,3 +153,19 @@ fail on I25's pointer before any test ran. Setting the local key to false (arbit
 still ignored) refused loopback, and the loopback test failed. So each way to weaken ATS is
 caught by a test or by the checker. The ATS suite's doc comment and `31-ats-local-networking.md`
 had said adding the key would fail the tests; both are corrected.
+
+## G1 and G4 (2026-12-18)
+
+**G1** is a `// log-rule:` marker check, sharing the function behind `// tap-rule:`. Any
+`privacy: .public`, `%{public}`, `print`, `debugPrint`, `NSLog`, `dump` or `os_log` in app
+or extension code needs a reason saying what the value is. Logger keeps an unmarked string
+interpolation private, so only these can leak. The seven found were all safe: the router's
+event case names, the extension's memory figures, `GenericReason` cases, and three `print`s
+of seed errors in `UITestFixture`, which runs only on UI-test launches. A planted
+`\(topic, privacy: .public)` failed the check.
+
+**G4** is tags: the bounded-read tests in `NtfyClientTests`, all four `NetworkNumbersTests`,
+the redirect and origin tests in `HostileServerTests`, `NtfyServerTests`' `acceptedBaseURL`,
+and `# THREAT-MODEL G4` in `check-network-rules.sh`. Breaking one part of each clause (no
+read limit, NaN clamped to 1, every redirect allowed, any reported base URL accepted) failed
+16 tests, several per clause.
