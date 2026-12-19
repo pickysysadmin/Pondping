@@ -468,6 +468,7 @@ struct SubscriptionSidebarView: View {
                 font: Typography.topicName,
                 count: topic.unreadCount,
                 isMuted: topic.isMuted,
+                retention: topic.retentionOverride,
                 problem: sync.topicProblems[topic.id],
                 // The topic rather than the UUID, so a UI test can name the
                 // row. Two servers with the same topic would share it, which
@@ -672,6 +673,7 @@ struct SubscriptionSidebarView: View {
         font: Font,
         count: Int,
         isMuted: Bool = false,
+        retention: MessageRetention? = nil,
         problem: SyncProblem? = nil,
         icon: (symbol: String, color: Color)? = nil,
         identifier: String
@@ -696,6 +698,18 @@ struct SubscriptionSidebarView: View {
                     .font(.caption)
                     .foregroundStyle(Palette.tertiaryText)
             }
+            if retention != nil {
+                // The topic's own Delete Messages After (#64), the icon on the
+                // menu item that sets it. Shown even when it equals today's
+                // default: an override doesn't follow later changes to the
+                // default, and that's what the clock warns of. After the bell,
+                // as both are settings; the triangle, a problem, ends the run.
+                // Decorative: the label says it.
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.caption)
+                    .foregroundStyle(Palette.tertiaryText)
+                    .accessibilityHidden(true)
+            }
             if problem != nil {
                 // A 403 on this topic alone (#6). The rest of the server
                 // syncs, so the header stays green and the row says it.
@@ -708,7 +722,7 @@ struct SubscriptionSidebarView: View {
         }
         .contentShape(.rect)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Self.accessibilityLabel(title: title, count: count, isMuted: isMuted, problem: problem))
+        .accessibilityLabel(Self.accessibilityLabel(title: title, count: count, isMuted: isMuted, retention: retention, problem: problem))
         // A role AppKit knows (#22). An element whose children are ignored
         // has none of its own, and AppKit reported it as `AXUnknown`, which
         // VoiceOver passed over. The outline row around it is what selects.
@@ -716,17 +730,27 @@ struct SubscriptionSidebarView: View {
         .accessibilityIdentifier(identifier)
     }
 
+    /// In the order the row's icons appear, so what VoiceOver says matches
+    /// what's drawn: "Backups, muted, deletes after 1 week, 18 unread" (#64).
     nonisolated static func accessibilityLabel(
         title: String,
         count: Int,
         isMuted: Bool,
+        retention: MessageRetention? = nil,
         problem: SyncProblem? = nil
     ) -> String {
         var parts = [title]
         if isMuted { parts.append("muted") }
+        if let retention { parts.append(retentionPhrase(retention)) }
         if let problem { parts.append(problem.title) }
         if count > 0 { parts.append("\(count) unread") }
         return parts.joined(separator: ", ")
+    }
+
+    /// A topic's own retention as part of its row's label (#64). Never is
+    /// "never deletes": "deletes after never" reads as a mistake.
+    nonisolated static func retentionPhrase(_ retention: MessageRetention) -> String {
+        retention == .never ? "never deletes" : "deletes after \(retention.title.lowercased())"
     }
 
     /// Nothing for zero. A column of "0"s is noise.

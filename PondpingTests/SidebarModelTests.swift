@@ -119,6 +119,22 @@ struct SidebarModelTests {
         #expect(SubscriptionSidebarView.accessibilityLabel(title: "Quiet", count: 0, isMuted: false) == "Quiet")
     }
 
+    @Test("A topic's own retention is spoken after muting and before a problem and the count (#64)")
+    func accessibilityLabelsWithRetention() {
+        #expect(SubscriptionSidebarView.accessibilityLabel(title: "Backups", count: 18, isMuted: false, retention: nil) == "Backups, 18 unread")
+        #expect(SubscriptionSidebarView.accessibilityLabel(title: "Backups", count: 18, isMuted: false, retention: .oneWeek) == "Backups, deletes after 1 week, 18 unread")
+        #expect(SubscriptionSidebarView.accessibilityLabel(title: "Backups", count: 18, isMuted: true, retention: .oneWeek) == "Backups, muted, deletes after 1 week, 18 unread")
+        #expect(SubscriptionSidebarView.accessibilityLabel(title: "CI", count: 0, isMuted: true, retention: .never) == "CI, muted, never deletes")
+        #expect(
+            SubscriptionSidebarView.accessibilityLabel(title: "CI", count: 2, isMuted: true, retention: .threeMonths, problem: .forbidden)
+                == "CI, muted, deletes after 3 months, \(SyncProblem.forbidden.title), 2 unread"
+        )
+        #expect(
+            SubscriptionSidebarView.accessibilityLabel(title: "CI", count: 0, isMuted: false, retention: nil, problem: .forbidden)
+                == "CI, \(SyncProblem.forbidden.title)"
+        )
+    }
+
     @Test("The mute item is named for what it does, and VoiceOver hears the state (#40)")
     func muteItem() {
         #expect(SubscriptionSidebarView.muteTitle(isMuted: false) == "Mute")

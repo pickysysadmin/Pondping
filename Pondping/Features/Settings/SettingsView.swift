@@ -493,7 +493,7 @@ struct SettingsView: View {
         } header: {
             Text("Retention")
         } footer: {
-            Text("Messages are deleted by when the server received them. A topic can have its own setting: touch and hold it in the sidebar. An attachment never outlasts its message, and a shorter attachment setting frees space sooner. With Keep Unread Messages on, nothing unread is deleted, attachments included. Whatever these settings say, a topic keeps at most its newest \(RetentionRules.defaultMessagesPerTopic.formatted()) messages: past that, the oldest go, read ones first, then unread. Changes apply when you close Settings.")
+            Text("Messages are deleted by when the server received them. A topic can have its own setting: touch and hold it in the sidebar, where it then shows a clock. An attachment never outlasts its message, and a shorter attachment setting frees space sooner. With Keep Unread Messages on, nothing unread is deleted, attachments included. Whatever these settings say, a topic keeps at most its newest \(RetentionRules.defaultMessagesPerTopic.formatted()) messages: past that, the oldest go, read ones first, then unread. Changes apply when you close Settings.")
         }
     }
 

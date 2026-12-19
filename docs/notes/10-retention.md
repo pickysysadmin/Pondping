@@ -148,6 +148,32 @@ capped by the per-topic limit, and a search for a common word used to load every
 trimmed (#8), as with any prune. Paging (#23) refetches a longer prefix, so rows trimmed
 between pages leave no gap or duplicate.
 
+## The sidebar's retention icon (#64)
+
+A topic with its own Delete Messages After shows `clock.arrow.circlepath` on its sidebar
+row, the way `bell.slash` marks a muted one.
+
+- **The icon.** SF Symbols has no trash can with a clock. The nearest are `hourglass`,
+  `timer` and `clock.badge.xmark`, checked in the system's `name_availability.plist` on
+  2026-12-18. `clock.arrow.circlepath` is already the icon on the menu item that sets the
+  override, so the row and its menu match (Eric's call).
+- **When it shows.** Whenever an override is set, even one equal to today's default. An
+  override doesn't follow later changes to the default, and the icon is how the reader
+  knows that.
+- **Order.** Bell, clock, then the problem triangle: the two settings first, then the
+  problem. The style matches the bell (`.caption`, `Palette.tertiaryText`).
+- **VoiceOver.** The icon is hidden, and the row's label says the same in the same order:
+  "Backups, muted, deletes after 1 week, 18 unread". Never reads as "never deletes",
+  since "deletes after never" sounds like a mistake.
+- **Only topic rows.** Inbox and server rows have no override. The menu bar extra (#21)
+  lists no topics with their mute icon, so it has nothing to add.
+- **The fixture.** The muted "CI" topic (`ci-builds`) has a one-month override, so the
+  accessibility audit at AX5 covers a row with both icons. A month is longer than
+  anything the retention UI tests pick globally, so it only ever keeps more of that
+  topic, and no test counts its messages. The Mac's measured contrast for that row
+  (#22) still holds: the clock has the bell's colour.
+- The Retention footer in Settings says that a topic with its own setting shows a clock.
+
 ## Tests
 
 - `RetentionTests` (unit), everything at `TestDate.reference`, with the clock moved by hand:
@@ -169,7 +195,8 @@ between pages leave no gap or duplicate.
   - a one-day setting prunes Backups' six old read messages when Settings closes, and
     leaves `home-alerts-k9` alone;
   - Delete All Read Now then takes its three read ones, and the unread count stays 38;
-  - the sidebar's per-topic override prunes on the pick.
+  - the sidebar's per-topic override prunes on the pick, the row's label names it, and
+    it's gone again after Default (#64).
 
 ## For later issues
 

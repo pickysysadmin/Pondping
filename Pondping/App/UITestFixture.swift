@@ -75,16 +75,21 @@ enum UITestFixture {
         let displayName: String?
         let isMuted: Bool
         let messageCount: Int
+        /// The topic's own Delete Messages After (#64), so the accessibility
+        /// audit sees a row with both the mute and the retention icon.
+        var retention: MessageRetention? = nil
     }
 
     /// A self-hosted server with a port (ports are kept as typed, #3) and
     /// ntfy.sh, which the sidebar labels as having no instant push (#6). One
     /// topic is renamed and one muted, and one has no messages, for the
-    /// sidebar's empty case.
+    /// sidebar's empty case. The muted topic also has its own retention
+    /// (#64): a month, longer than anything #11's tests pick globally, so it
+    /// only ever keeps more of that topic, and no test counts its messages.
     static let topics: [FixtureTopic] = [
         FixtureTopic(server: "https://ntfy.pond.example:8443", topic: "backups-7Qx2", displayName: "Backups", isMuted: false, messageCount: 24),
         FixtureTopic(server: "https://ntfy.pond.example:8443", topic: "home-alerts-k9", displayName: nil, isMuted: false, messageCount: 12),
-        FixtureTopic(server: "https://ntfy.pond.example:8443", topic: "ci-builds", displayName: "CI", isMuted: true, messageCount: 8),
+        FixtureTopic(server: "https://ntfy.pond.example:8443", topic: "ci-builds", displayName: "CI", isMuted: true, messageCount: 8, retention: .oneMonth),
         FixtureTopic(server: "https://ntfy.sh", topic: "pondping-fixture-public", displayName: nil, isMuted: false, messageCount: 6),
         FixtureTopic(server: "https://ntfy.sh", topic: "quiet-topic", displayName: nil, isMuted: false, messageCount: 0),
     ]
@@ -150,6 +155,9 @@ enum UITestFixture {
                 }
                 if fixture.isMuted {
                     try await store.setMuted(true, subscriptionID: subscription.id)
+                }
+                if let retention = fixture.retention {
+                    try await store.setRetentionOverride(retention, subscriptionID: subscription.id)
                 }
 
                 let messages = try await upsertMessages(for: fixture, topicIndex: topicIndex, subscriptionID: subscription.id, into: store, decoder: decoder, now: now)

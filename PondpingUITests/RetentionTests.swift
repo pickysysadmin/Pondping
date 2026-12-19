@@ -76,39 +76,63 @@ nonisolated final class RetentionTests: XCTestCase {
         XCTAssertEqual(UITest.element("messages.subtitle", in: app).text, "\(UITest.Fixture.unreadCount) unread")
     }
 
+    /// Picks `choice` from a topic's Delete Messages After, in its context
+    /// menu in the sidebar.
+    @MainActor
+    private static func chooseRetention(_ choice: String, on row: XCUIElement, in app: XCUIApplication) {
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        #if os(macOS)
+        row.rightClick()
+        let menu = app.menuItems["Delete Messages After"]
+        #else
+        row.press(forDuration: 1.2)
+        let menu = app.buttons["Delete Messages After"]
+        #endif
+        XCTAssertTrue(menu.waitForExistence(timeout: 10), "the topic menu should offer Delete Messages After")
+        #if os(macOS)
+        menu.hover()
+        let item = app.menuItems[choice]
+        #else
+        menu.tap()
+        let item = app.buttons[choice]
+        #endif
+        XCTAssertTrue(item.waitForExistence(timeout: 10), "Delete Messages After should offer \(choice)")
+        item.tapOrClick()
+    }
+
+    /// Waits for the row's label to say, or stop saying, `phrase`.
+    @MainActor
+    private static func waitForLabel(of row: XCUIElement, containing phrase: String, _ expected: Bool) -> Bool {
+        let changed = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in row.text.contains(phrase) == expected }, object: nil
+        )
+        return XCTWaiter.wait(for: [changed], timeout: 10) == .completed
+    }
+
     /// A topic's own setting, from its context menu in the sidebar, applies
-    /// straight away.
+    /// straight away, and the row says so to VoiceOver (#64) until it's set
+    /// back to Default.
     @MainActor
     func testTopicOverrideFromTheSidebar() {
         let app = UITest.launch()
         UITest.showSidebar(in: app)
         let row = UITest.element("sidebar.topic.\(UITest.Fixture.renamedTopic)", in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 10))
-        #if os(macOS)
-        row.rightClick()
-        #else
-        row.press(forDuration: 1.2)
-        #endif
+        XCTAssertFalse(row.text.contains("deletes"), "Backups has no setting of its own yet: \(row.text)")
 
-        #if os(macOS)
-        let menu = app.menuItems["Delete Messages After"]
-        #else
-        let menu = app.buttons["Delete Messages After"]
-        #endif
-        XCTAssertTrue(menu.waitForExistence(timeout: 10), "the topic menu should offer Delete Messages After")
-        #if os(macOS)
-        menu.hover()
-        let day = app.menuItems["1 Day"]
-        #else
-        menu.tap()
-        let day = app.buttons["1 Day"]
-        #endif
-        XCTAssertTrue(day.waitForExistence(timeout: 10))
-        day.tapOrClick()
+        Self.chooseRetention("1 Day", on: row, in: app)
+        XCTAssertTrue(Self.waitForLabel(of: row, containing: "deletes after 1 day", true),
+                      "the row should say its own retention: \(row.text)")
 
         XCTAssertTrue(UITest.openSettings(in: app))
         let counts = usage(in: app)
         XCTAssertTrue(counts.backups.contains("18 messages"), "Backups' own setting should have pruned it: \(counts.backups)")
         XCTAssertTrue(counts.home.contains("12 messages"), counts.home)
+        XCTAssertTrue(UITest.closeSettings(in: app))
+
+        UITest.showSidebar(in: app)
+        Self.chooseRetention("Default (Never)", on: row, in: app)
+        XCTAssertTrue(Self.waitForLabel(of: row, containing: "deletes", false),
+                      "back on Default, the row shouldn't mention retention: \(row.text)")
     }
 }
