@@ -150,7 +150,8 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
     `PushPayload.init?(userInfo:)`; `PondpingNotificationService/NotificationService.swift` `didReceive`.
   - I8 The NSE fetches only from the stored server of the subscription whose topic hash matches, with the stored
     topic; nothing in the payload names a host. Enforced: `Pondping/Push/PushHandler.swift` `handle(_:)`,
-    `Pondping/Push/RelayTargets.swift` `target(for:)`.
+    `Pondping/Push/RelayTargets.swift` `target(for:)`; `Pondping/Networking/NtfyClient.swift` `followsRedirect`
+    (#69).
   - I9 Only a fetched `message` event with the requested ID is stored and shown. Enforced:
     `Pondping/Networking/NtfyClient.swift` `message(id:topic:)`, `Pondping/Push/PushHandler.swift` `handle(_:)`.
   - I10 A notification is critical only with the build flag, the reader's per-topic opt-in, the topic unmuted,
