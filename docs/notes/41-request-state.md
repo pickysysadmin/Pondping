@@ -50,4 +50,25 @@ possible from URLSession, so an explicit constant is the way to keep the OS valu
   header line removed.
 - `PushRegistrarTests.relaySessionKeepsNothing` also checks `httpShouldSetCookies` (I27).
 
-`THREAT-MODEL.md` was not changed: both fixes make the code keep promises it already made.
+## Checked against a real server
+
+The stub can't show what CFNetwork adds, so the real `RelayClient` and
+`MessageDetailView.sendHTTPAction` were run once (a temporary macOS unit test, not kept)
+against a local server that logged every header and answered with `Set-Cookie`:
+
+- Relay `DELETE /v1/registrations`: `Accept-Language: *`, `User-Agent: Pondping/1.0`, plus
+  `Accept: */*` and `Accept-Encoding: gzip, deflate`. The device's languages don't appear.
+- The same machine's action request still carried CFNetwork's `Accept-Language: en-CA,en;q=0.9`
+  (N9), which is what the relay used to get.
+- Two actions in a row: no `Cookie` on the second. With the cookie lines removed as a
+  control, the second sent `Cookie: track=device-123`.
+
+To repeat it: a tiny HTTP server on `127.0.0.1` that logs headers is enough (no ntfy
+needed), with a throwaway test that points `RelayClient(baseURL:)` and an `http` action at
+it. Run it with `ONLY=PondpingTests/<Suite> scripts/run-tests.sh unit mac`, since the
+simulator reaches the Mac's `127.0.0.1` too but the Mac run needs no boot.
+
+## Threat model
+
+Owner-approved (#73): I19 now says the action session has no cookie store or cache, and
+I26's "Enforced:" names `RelayClient` `send` and `acceptLanguage`.

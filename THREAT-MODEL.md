@@ -218,8 +218,8 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
   - I18 Markdown images are never fetched: an image run becomes a link to its URL. Enforced:
     `Pondping/Features/Messages/MarkdownDocument.swift` `neutraliseImage`.
   - I19 An `http` action is sent only after the reader confirms it, only to an `http`/`https` URL, on an
-    ephemeral session without the reader's credentials, and a redirect is followed only on the confirmed scheme,
-    host and port (#50). Enforced: `Pondping/Features/Messages/MessageDetailView.swift`
+    ephemeral session without the reader's credentials and with no cookie store or cache (#73), and a redirect
+    is followed only on the confirmed scheme, host and port (#50). Enforced: `Pondping/Features/Messages/MessageDetailView.swift`
     `perform` (`pendingHTTPAction`), `sendHTTPAction`, `actionSession`, `followsActionRedirect`;
     `Pondping/Networking/BoundedRead.swift` `boundedData`; `Pondping/Features/Messages/MessageText.swift`
     `NtfyAction.httpRequest`, `URL.isWebURL`;
@@ -268,7 +268,9 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
   - I26 A registration body carries only `{token, platform, env, hashes}`, and its only identifying header is
     `User-Agent: Pondping/<version>` (owner review, #67); hashes are `sha256(baseURL/topic)` of
     unmuted topics on servers that use the relay and are not ntfy.sh, at most 200. Enforced:
-    `Pondping/Push/RelayClient.swift` `RelayRegistration`; `Pondping/Push/RelayTargets.swift` `init`, `hashes`;
+    `Pondping/Push/RelayClient.swift` `RelayRegistration`, `send`, `acceptLanguage` (#73: a fixed
+    `Accept-Language` keeps CFNetwork's device languages off the relay); `Pondping/Push/RelayTargets.swift`
+    `init`, `hashes`;
     `Pondping/Networking/NtfyServer.swift` `NtfyTopicHash.hash`.
   - I27 Relay requests use an ephemeral session with no cookies and no cache, to an `http`/`https` URL with no
     user info, query or fragment. Enforced: `Pondping/Push/RelayClient.swift` `session`, `normalizedURL`.
