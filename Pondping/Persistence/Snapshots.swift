@@ -298,25 +298,28 @@ nonisolated extension Message {
     /// state, the downloaded attachment) alone. ntfy messages are immutable, so
     /// on a re-delivery this rewrites the same values. It exists so the app and
     /// the extension can both write a message without coordinating who did first.
+    ///
+    /// Every field goes through `StoredMessageLimits` (#71), so a message
+    /// keeps a bounded number of bytes whatever the server sends.
     func apply(_ message: NtfyMessage) {
         sequenceID = message.effectiveSequenceID
         time = message.time
-        title = message.title
-        body = Self.decodedBody(message)
+        title = message.title.map { StoredMessageLimits.truncated($0, maxBytes: StoredMessageLimits.titleBytes) }
+        body = StoredMessageLimits.storedBody(Self.decodedBody(message))
         isMarkdown = message.isMarkdown
         priority = message.effectivePriority
-        tags = message.tags
-        click = message.click
-        icon = message.icon
-        actionsJSON = message.actions.isEmpty ? nil : try? JSONEncoder().encode(message.actions)
+        tags = StoredMessageLimits.storedTags(message.tags)
+        click = StoredMessageLimits.storedURL(message.click)
+        icon = StoredMessageLimits.storedURL(message.icon)
+        actionsJSON = StoredMessageLimits.storedActions(message.actions)
 
-        if let attachment = message.attachment {
+        if let attachment = message.attachment, StoredMessageLimits.storedURL(attachment.url) != nil {
             if attachmentURL != attachment.url {
                 // A different file. The old download no longer describes it.
                 attachmentLocalPath = nil
             }
-            attachmentName = attachment.name
-            attachmentType = attachment.type
+            attachmentName = StoredMessageLimits.truncated(attachment.name, maxBytes: StoredMessageLimits.nameBytes)
+            attachmentType = attachment.type.flatMap { $0.utf8.count <= StoredMessageLimits.nameBytes ? $0 : nil }
             attachmentSize = attachment.size
             attachmentExpires = attachment.expires
             attachmentURL = attachment.url
@@ -336,6 +339,15 @@ nonisolated extension Message {
     }
 
     var messageID: MessageID { MessageID(subscriptionID: subscriptionID, ntfyID: ntfyID) }
+
+    /// Whether the message's ids can be stored (#71). ntfy's are 12 letters
+    /// and digits; a server that sends one of 1 MiB would otherwise store it
+    /// twice per row, past every field cap. Only the length is checked: the
+    /// characters are made safe where an id goes into a path or a URL
+    /// (`AttachmentFiles.relativePath`, `NtfyClient.clear` and `delete`).
+    static func hasStorableIDs(_ message: NtfyMessage) -> Bool {
+        [message.id, message.effectiveSequenceID].allSatisfy { !$0.isEmpty && $0.utf8.count <= StoredMessageLimits.idBytes }
+    }
 
     /// Every column, for an undo of a delete (#42).
     var record: DeletedMessages.Record {
@@ -416,5 +428,84 @@ nonisolated extension Message {
                 )
             }
         )
+    }
+}
+
+// MARK: - Stored message limits
+
+/// The most of each field a stored message keeps (#71, X-6b9b13fe65).
+///
+/// A stream or poll line can be 1 MiB (`NtfyClient.maxLineBytes`), and a
+/// topic keeps 10,000 messages (#52), so a server with a raised
+/// `message-size-limit`, or a compromised one, could make one topic about
+/// 10 GB of the shared store. These caps bring the worst case to about 60 KB
+/// a message, about 600 MB for a topic at the cap, while a stock server's
+/// messages (4 KB bodies by default) never reach them.
+///
+/// Text is cut at a character boundary, and a cut body says so at its end.
+/// A URL is dropped rather than cut, since half a link goes somewhere else.
+nonisolated enum StoredMessageLimits {
+
+    /// Eight times ntfy's default `message-size-limit` (4 KB). ntfy turns a
+    /// longer body into an attachment when attachments are on, so this is
+    /// reached only by a server that raised the limit.
+    static let bodyBytes = 32_768
+    /// A message id or sequence id. Longer ones aren't cut but dropped with
+    /// their message, since the id is the row's identity.
+    static let idBytes = 64
+    static let titleBytes = 1_024
+    static let maxTags = 20
+    static let tagBytes = 128
+    /// `click`, `icon` and the attachment's URL.
+    static let urlBytes = 4_096
+    /// More than ntfy's own limit of three, so nothing a server sends today
+    /// is lost. Taken before anything is encoded, so a line of thousands of
+    /// tiny actions costs a few encodes, not thousands.
+    static let maxActions = 8
+    /// The kept actions' URLs, headers and bodies together.
+    static let actionsBytes = 16_384
+    /// The attachment's name and MIME type.
+    static let nameBytes = 256
+
+    /// What ends a cut body, so the reader knows there was more.
+    static let bodyCutNotice = "\n\n… (Pondping keeps the first \(bodyBytes / 1_024) KB of a message.)"
+
+    static func storedBody(_ body: String) -> String {
+        guard body.utf8.count > bodyBytes else { return body }
+        return truncated(body, maxBytes: bodyBytes - bodyCutNotice.utf8.count) + bodyCutNotice
+    }
+
+    static func storedTags(_ tags: [String]) -> [String] {
+        tags.prefix(maxTags).map { truncated($0, maxBytes: tagBytes) }
+    }
+
+    static func storedURL(_ url: String?) -> String? {
+        guard let url, url.utf8.count <= urlBytes else { return nil }
+        return url
+    }
+
+    /// The leading actions whose encoding fits, or nil for none.
+    static func storedActions(_ actions: [NtfyAction]) -> Data? {
+        let encoder = JSONEncoder()
+        var kept = Array(actions.prefix(maxActions))
+        while !kept.isEmpty {
+            if let data = try? encoder.encode(kept), data.count <= actionsBytes { return data }
+            kept.removeLast()
+        }
+        return nil
+    }
+
+    /// The longest prefix of whole characters that fits in `maxBytes` of
+    /// UTF-8.
+    static func truncated(_ text: String, maxBytes: Int) -> String {
+        guard text.utf8.count > maxBytes else { return text }
+        var bytes = 0
+        var end = text.startIndex
+        for index in text.indices {
+            bytes += text[index].utf8.count
+            if bytes > maxBytes { break }
+            end = text.index(after: index)
+        }
+        return String(text[..<end])
     }
 }

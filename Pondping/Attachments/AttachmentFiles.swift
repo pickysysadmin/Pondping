@@ -159,6 +159,35 @@ nonisolated struct AttachmentFiles: Sendable {
         Self.allocatedSize(of: directory)
     }
 
+    /// The room automatic downloads have left (#71): this folder's size, and
+    /// what the volume can give to something nonessential.
+    ///
+    /// `@concurrent` because it walks every file, which can be thousands
+    /// after a flood: the app's sweep calls it from the main actor, and the
+    /// walk mustn't hold up the UI.
+    @concurrent
+    func measureStorage() async -> AttachmentStorage {
+        AttachmentStorage(usedBytes: totalSize(), availableBytes: availableCapacity())
+    }
+
+    /// The opportunistic capacity, which leaves room the system keeps for
+    /// what the reader asked for (Apple's guidance for nonessential files).
+    /// Asked of the nearest folder that exists, since a path that doesn't
+    /// answers nothing, and `Attachments/` isn't made until the first file.
+    /// Nil when the volume doesn't say.
+    func availableCapacity() -> Int64? {
+        let key = URLResourceKey.volumeAvailableCapacityForOpportunisticUsageKey
+        var folder = directory.standardizedFileURL
+        while true {
+            if let capacity = try? folder.resourceValues(forKeys: [key]).volumeAvailableCapacityForOpportunisticUsage {
+                return capacity
+            }
+            let parent = folder.deletingLastPathComponent()
+            if parent.path(percentEncoded: false) == folder.path(percentEncoded: false) { return nil }
+            folder = parent
+        }
+    }
+
     /// The size of each subscription's folder, for Settings' usage by topic
     /// (#11). Keyed by the folder name, which `relativePath` makes the
     /// subscription id. A folder that isn't a UUID is left out.
@@ -177,16 +206,32 @@ nonisolated struct AttachmentFiles: Sendable {
 
     // MARK: - Helpers
 
+    /// One file's allocated size, or 0 when it can't be read.
+    static func allocatedSize(ofFile file: URL) -> Int64 {
+        Int64((try? file.resourceValues(forKeys: [.totalFileAllocatedSizeKey]).totalFileAllocatedSize) ?? 0)
+    }
+
     private static func allocatedSize(of folder: URL) -> Int64 {
         guard let enumerator = FileManager.default.enumerator(
             at: folder,
             includingPropertiesForKeys: [.totalFileAllocatedSizeKey, .isRegularFileKey]
         ) else { return 0 }
         var total: Int64 = 0
-        for case let url as URL in enumerator {
-            let values = try? url.resourceValues(forKeys: [.totalFileAllocatedSizeKey, .isRegularFileKey])
-            if values?.isRegularFile == true {
-                total += Int64(values?.totalFileAllocatedSize ?? 0)
+        // A pool per file, around `nextObject()` too: the enumerator's URLs
+        // are autoreleased, and the extension walks this folder (#71) with a
+        // memory limit of about 24 MB and thousands of files after a flood.
+        var isDone = false
+        while !isDone {
+            autoreleasepool {
+                guard let url = enumerator.nextObject() as? URL else {
+                    isDone = true
+                    return
+                }
+                let values = try? url.resourceValues(forKeys: [.totalFileAllocatedSizeKey, .isRegularFileKey])
+                if values?.isRegularFile == true {
+                    let size = Int64(values?.totalFileAllocatedSize ?? 0)
+                    total = total > .max - size ? .max : total + size
+                }
             }
         }
         return total

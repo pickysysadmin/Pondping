@@ -61,6 +61,9 @@ dropped the file answers 404.
 > declared size, and every download, No Limit included, stops at 1 GB. See
 > `27-response-size-limits.md`.
 
+> **Changed in #71.** Automatic downloads also stop at 5 GB of attachments in total, or
+> when the device is down to 1 GB free; a tap still downloads. See `39-storage-caps.md`.
+
 **Wi-Fi Only is `allowsExpensiveNetworkAccess = false` plus
 `allowsConstrainedNetworkAccess = false`** on the request, not a path monitor. The system
 decides what's expensive (cellular, a personal hotspot) or constrained (Low Data Mode) at

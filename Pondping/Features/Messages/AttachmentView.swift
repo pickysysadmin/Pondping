@@ -171,6 +171,10 @@ struct AttachmentSection: View {
             "Larger than your download limit."
         case .available(.agedOut):
             "Removed from this device by your attachment retention setting. The server still has it."
+        case .available(.storageLimitReached):
+            "Attachments on this device have reached Pondping's \(AttachmentStorage.totalLimit.formatted(.byteCount(style: .file))) limit. A shorter attachment retention setting frees room."
+        case .available(.lowOnSpace):
+            "This device is low on storage."
         case .available(.alreadyDownloaded), .available(.expired):
             "Not downloaded yet."
         case .failed(let message):

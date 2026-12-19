@@ -194,7 +194,9 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         advancesSyncMarker: Bool
     ) throws -> [MessageID] {
         let subscription = try requireSubscription(subscriptionID)
-        let incoming = messages.filter { $0.event == .message }
+        // An id that isn't ntfy's shape is dropped, not cut: it's the row's
+        // identity (#71).
+        let incoming = messages.filter { $0.event == .message && Message.hasStorableIDs($0) }
         guard !incoming.isEmpty else { return [] }
 
         var known = try fetchMessages(withNtfyIDs: incoming.map(\.id), subscriptionID: subscriptionID)

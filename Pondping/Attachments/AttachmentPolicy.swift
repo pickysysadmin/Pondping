@@ -64,6 +64,60 @@ nonisolated struct AttachmentPreferences: Sendable, Equatable {
     var sizeLimit: AttachmentSizeLimit = .mb15
 }
 
+/// How much room automatic downloads have left on disk (#71).
+///
+/// The size limit is per file, and a topic keeps 10,000 messages, unread ones
+/// through a flood (#52), so the per-file cap alone let a publisher fill the
+/// device: about 150 GB per topic at the default 15 MB (F-2ac0667fd0,
+/// F-e13b5fe0b1), through the app's sweep and the extension alike
+/// (X-ce32bced31). Both callers measure this and pass it to
+/// `AttachmentPolicy.decide`, so neither can download without checking it.
+/// A tap ignores it: the reader chose that file.
+nonisolated struct AttachmentStorage: Sendable, Equatable {
+
+    /// The most `Attachments/` holds before automatic downloads stop, across
+    /// every topic. Over 300 files at the largest size a stock server accepts
+    /// (15 MB), or thousands of photos, and still a small part of a phone.
+    /// A reader who reaches it legitimately frees room with the attachment
+    /// retention setting; until then new files wait for a tap.
+    static let totalLimit: Int64 = 5_000_000_000
+
+    /// The space an automatic download always leaves free on the volume, so
+    /// a flood that hasn't reached `totalLimit` still can't take the last of
+    /// a nearly full phone. The store, the extension and other apps need it
+    /// more than an attachment nobody asked for.
+    static let freeSpaceFloor: Int64 = 1_000_000_000
+
+    /// What `Attachments/` takes up now, allocated bytes.
+    var usedBytes: Int64
+    /// The volume's capacity for opportunistic use: what the system is happy
+    /// for something nonessential to take. Nil when the system couldn't say,
+    /// which leaves `totalLimit` as the only check rather than blocking
+    /// every download.
+    var availableBytes: Int64?
+
+    /// Room for anything: for a caller that has nothing to measure, and for
+    /// tests of the other rules.
+    static let unlimited = AttachmentStorage(usedBytes: 0, availableBytes: nil)
+
+    /// Bytes `Attachments/` may still grow by.
+    var roomUnderTotal: Int64 { Self.totalLimit - max(usedBytes, 0) }
+
+    /// Bytes the volume can give before it reaches the floor, or nil when
+    /// that isn't known.
+    var roomAboveFloor: Int64? { availableBytes.map { $0 - Self.freeSpaceFloor } }
+
+    /// After a file of `bytes` is kept, so a sweep can go on without walking
+    /// the folder again for every file.
+    func adding(_ bytes: Int64) -> AttachmentStorage {
+        let bytes = max(bytes, 0)
+        return AttachmentStorage(
+            usedBytes: usedBytes > .max - bytes ? .max : usedBytes + bytes,
+            availableBytes: availableBytes.map { $0 - bytes }
+        )
+    }
+}
+
 /// Whether an attachment is one of the subscription's own server's files.
 nonisolated enum AttachmentOrigin: Sendable, Equatable {
     /// `<server>/file/<name>`: a file the publisher uploaded to the reader's
@@ -155,6 +209,12 @@ nonisolated enum AttachmentSkipReason: Sendable, Equatable {
     /// (#11). Not fetched again by itself, or every prune would be undone by
     /// the next sweep while the server still has the file.
     case agedOut
+    /// `Attachments/` has reached `AttachmentStorage.totalLimit`, or this
+    /// file would take it past (#71).
+    case storageLimitReached
+    /// The device is down to `AttachmentStorage.freeSpaceFloor`, or this file
+    /// would take it below (#71).
+    case lowOnSpace
 }
 
 nonisolated enum AttachmentDecision: Sendable, Equatable {
@@ -200,11 +260,17 @@ nonisolated enum AttachmentPolicy {
     ///   - isAgedOut: the message is past the attachment retention setting
     ///     (`RetentionRules.attachmentHasAgedOut`, #11). A tap still
     ///     downloads it, and the next prune removes it again.
+    ///   - storage: the room left on disk (#71). Required, with no default,
+    ///     so a new caller can't leave it out. An automatic download is
+    ///     skipped when the declared size doesn't fit, and its cap is lowered
+    ///     to the room left, so a file with no size or a lying one stops
+    ///     there too. A tap ignores it.
     static func decide(
         _ attachment: AttachmentSnapshot,
         hasLocalCopy: Bool,
         origin: AttachmentOrigin,
         preferences: AttachmentPreferences,
+        storage: AttachmentStorage,
         now: Date,
         isUserInitiated: Bool = false,
         isAgedOut: Bool = false
@@ -229,7 +295,13 @@ nonisolated enum AttachmentPolicy {
             if let size = attachment.size, size > maxBytes {
                 return .skip(.overSizeLimit)
             }
-            return .download(allowsExpensiveNetwork: preferences.policy == .always, maxBytes: maxBytes)
+            // At least a byte, so a file with no declared size isn't
+            // started once there's no room left at all.
+            let needed = max(attachment.size ?? 1, 1)
+            if needed > storage.roomUnderTotal { return .skip(.storageLimitReached) }
+            if let room = storage.roomAboveFloor, needed > room { return .skip(.lowOnSpace) }
+            let room = min(storage.roomUnderTotal, storage.roomAboveFloor ?? .max)
+            return .download(allowsExpensiveNetwork: preferences.policy == .always, maxBytes: min(maxBytes, room))
         }
     }
 

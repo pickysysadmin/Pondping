@@ -134,6 +134,10 @@ is normally none: trimmed messages are older than the sync marker.
   the cap. The extension doesn't trim: its memory is tight, and the relay's push limits
   bound what it adds between prunes.
 
+**Bytes too (#71).** The cap counts messages; `39-storage-caps.md` bounds the bytes
+each one keeps (a 32 KB body and capped fields), so a topic at the cap is at most about
+600 MB, and caps attachment downloads at 5 GB in total.
+
 **Search fetches in chunks** of 1,000 (`SwiftDataStore.searchChunkSize`), sorted by time
 then id so chunks can't overlap, and stops once it has its limit. All Topics isn't
 capped by the per-topic limit, and a search for a common word used to load every row.

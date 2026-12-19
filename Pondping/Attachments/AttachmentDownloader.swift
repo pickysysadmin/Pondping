@@ -40,6 +40,11 @@ final class AttachmentDownloader {
 
     private(set) var activity: [MessageID: Activity] = [:]
 
+    /// The room on disk as the last sweep measured it (#71), so the detail
+    /// can say why a file waits without walking the folder on every draw.
+    /// Room for anything until the first sweep measures it.
+    private(set) var storage = AttachmentStorage.unlimited
+
     /// Nil when the App Group container couldn't be found. Nothing downloads
     /// then, and every attachment offers its link instead.
     let files: AttachmentFiles?
@@ -53,6 +58,9 @@ final class AttachmentDownloader {
     /// downloaded again by the next sweep.
     private let retention: @MainActor () -> RetentionRules
     private let now: @MainActor () -> Date
+    /// Stands in for `AttachmentFiles.measureStorage()` in tests, which
+    /// can't fill 5 GB or a volume to check the limits (#71).
+    private let measureStorageOverride: (@MainActor () async -> AttachmentStorage)?
     /// Called after a download is recorded, so the panes reload. Not sync's
     /// closure, which would start another sweep.
     private let didChangeStore: @MainActor () async -> Void
@@ -76,6 +84,7 @@ final class AttachmentDownloader {
         preferences: @escaping @MainActor () -> AttachmentPreferences,
         retention: @escaping @MainActor () -> RetentionRules = { RetentionRules() },
         now: @escaping @MainActor () -> Date = { .now },
+        measureStorage: (@MainActor () async -> AttachmentStorage)? = nil,
         didChangeStore: @escaping @MainActor () async -> Void = {}
     ) {
         self.messages = messages
@@ -86,6 +95,7 @@ final class AttachmentDownloader {
         self.preferences = preferences
         self.retention = retention
         self.now = now
+        self.measureStorageOverride = measureStorage
         self.didChangeStore = didChangeStore
     }
 
@@ -107,6 +117,7 @@ final class AttachmentDownloader {
                 hasLocalCopy: local != nil,
                 origin: AttachmentOrigin.of(url, serverAddresses: server.serverAddresses),
                 preferences: preferences(),
+                storage: storage,
                 now: now(),
                 isAgedOut: isAgedOut(message)
             )
@@ -194,7 +205,7 @@ final class AttachmentDownloader {
               let message = try? await messages.message(id: id),
               let subscription = try? await subscriptions.subscription(id: id.subscriptionID),
               let server = try? await subscriptions.server(id: subscription.serverID) else { return }
-        await attempt(message, server: server, isUserInitiated: true)
+        await attempt(message, server: server, storage: storage, isUserInitiated: true)
     }
 
     private func sweep() async {
@@ -207,6 +218,12 @@ final class AttachmentDownloader {
                   // `continue` in a repeat-while goes to its condition, so
                   // a request that arrived during these reads still counts.
                   let all = try? await subscriptions.subscriptions() else { continue }
+            // Measured once a pass, then counted up as files land, rather
+            // than walking the folder for every file (#71). The extension
+            // writes beside this without telling it, so a pass can overshoot
+            // by what the extension kept meanwhile, at most 5 MB a push.
+            var room = await measureStorage()
+            storage = room
             let serverByID = Dictionary(servers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let serverBySubscription = Dictionary(
                 all.compactMap { subscription in serverByID[subscription.serverID].map { (subscription.id, $0) } },
@@ -217,26 +234,38 @@ final class AttachmentDownloader {
                 guard !failedAutomatically.contains(message.id),
                       activity[message.id] != .downloading,
                       let server = serverBySubscription[message.subscriptionID] else { continue }
-                await attempt(message, server: server, isUserInitiated: false)
+                if let kept = await attempt(message, server: server, storage: room, isUserInitiated: false) {
+                    room = room.adding(kept)
+                    storage = room
+                }
             }
         } while needsAnotherSweep
     }
 
-    private func attempt(_ message: MessageSnapshot, server: ServerSnapshot, isUserInitiated: Bool) async {
+    /// Downloads one file if the policy allows, and returns the bytes it
+    /// kept on disk, or nil when nothing was kept.
+    @discardableResult
+    private func attempt(
+        _ message: MessageSnapshot,
+        server: ServerSnapshot,
+        storage: AttachmentStorage,
+        isUserInitiated: Bool
+    ) async -> Int64? {
         guard let files, let attachment = message.attachment,
               let url = URL(string: attachment.url),
-              ["https", "http"].contains(url.scheme?.lowercased() ?? "") else { return }
+              ["https", "http"].contains(url.scheme?.lowercased() ?? "") else { return nil }
         let origin = AttachmentOrigin.of(url, serverAddresses: server.serverAddresses)
         let decision = AttachmentPolicy.decide(
             attachment,
             hasLocalCopy: files.existingFile(for: attachment.localPath) != nil,
             origin: origin,
             preferences: preferences(),
+            storage: storage,
             now: now(),
             isUserInitiated: isUserInitiated,
             isAgedOut: isAgedOut(message)
         )
-        guard case .download(let allowsExpensiveNetwork, let maxBytes) = decision else { return }
+        guard case .download(let allowsExpensiveNetwork, let maxBytes) = decision else { return nil }
 
         // The reader's credentials go to their own server and nowhere else.
         var stored: NtfyCredentials?
@@ -257,8 +286,9 @@ final class AttachmentDownloader {
                 maxBytes: maxBytes
             )
             let path = AttachmentFiles.relativePath(for: id, name: attachment.name, type: attachment.type)
-            try files.install(temporary, at: path)
+            let installed = try files.install(temporary, at: path)
             installCount += 1
+            let kept = AttachmentFiles.allocatedSize(ofFile: installed)
             let recorded = try await messages.setAttachmentLocalPath(path, id: id, attachmentURL: attachment.url)
             if !recorded {
                 // Deleted, or given a different attachment, while this ran.
@@ -267,6 +297,7 @@ final class AttachmentDownloader {
             activity[id] = nil
             failedAutomatically.remove(id)
             await didChangeStore()
+            return recorded ? kept : nil
         } catch AttachmentFetchError.waitingForWiFi {
             activity[id] = .waitingForWiFi
         } catch is CancellationError {
@@ -275,6 +306,7 @@ final class AttachmentDownloader {
             if !isUserInitiated { failedAutomatically.insert(id) }
             activity[id] = .failed(Self.describe(error, isUserInitiated: isUserInitiated))
         }
+        return nil
     }
 
     // MARK: - Removing
@@ -304,6 +336,11 @@ final class AttachmentDownloader {
 
     // MARK: - Helpers
 
+    private func measureStorage() async -> AttachmentStorage {
+        if let measureStorageOverride { return await measureStorageOverride() }
+        return await files?.measureStorage() ?? .unlimited
+    }
+
     private func isAgedOut(_ message: MessageSnapshot) -> Bool {
         retention().attachmentHasAgedOut(messageTime: message.time, isRead: message.isRead, now: now())
     }
@@ -314,7 +351,9 @@ final class AttachmentDownloader {
     nonisolated static func describe(_ error: any Error, isUserInitiated: Bool = false) -> String {
         switch error as? AttachmentFetchError {
         case .overSizeLimit where isUserInitiated: "It's larger than the message said, or over Pondping's 1 GB limit."
-        case .overSizeLimit: "It's larger than your download limit."
+        // The limit is the reader's, or the room left on disk (#71), which
+        // lowers the cap for a file with no size or a lying one.
+        case .overSizeLimit: "It's larger than your download limit, or than the room left for attachments."
         case .waitingForWiFi: "Waiting for Wi-Fi."
         case .gone: "The server no longer has this file."
         case .httpFailure(let status): "The server answered \(status)."

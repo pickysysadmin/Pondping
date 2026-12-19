@@ -28,13 +28,15 @@ struct AttachmentPolicyTests {
         limit: AttachmentSizeLimit = .mb15,
         origin: AttachmentOrigin = .server,
         hasLocalCopy: Bool = false,
-        isUserInitiated: Bool = false
+        isUserInitiated: Bool = false,
+        storage: AttachmentStorage = .unlimited
     ) -> AttachmentDecision {
         AttachmentPolicy.decide(
             attachment,
             hasLocalCopy: hasLocalCopy,
             origin: origin,
             preferences: AttachmentPreferences(policy: policy, sizeLimit: limit),
+            storage: storage,
             now: now,
             isUserInitiated: isUserInitiated
         )
@@ -129,7 +131,7 @@ struct AttachmentPolicyTests {
     func f_e6931625cc_tapMessage() {
         let tapped = AttachmentDownloader.describe(AttachmentFetchError.overSizeLimit, isUserInitiated: true)
         #expect(tapped.contains("message said"))
-        #expect(AttachmentDownloader.describe(AttachmentFetchError.overSizeLimit) == "It's larger than your download limit.")
+        #expect(AttachmentDownloader.describe(AttachmentFetchError.overSizeLimit) == "It's larger than your download limit, or than the room left for attachments.")
     }
 
     // MARK: Expiry and local copies

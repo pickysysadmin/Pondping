@@ -28,6 +28,11 @@ import Foundation
 /// file is left for the app's sweep. Memory isn't the limit: the fetcher
 /// streams to disk in 256 KB chunks, and nothing is decoded here
 /// (`17-extension-memory.md`).
+///
+/// **The same room on disk as the app (#71).** Each push adds up to 5 MB, so
+/// without it a flood filled the device while the app was closed
+/// (X-ce32bced31). `load` measures `Attachments/` and the volume before every
+/// download and `decide` takes the result.
 nonisolated struct PushAttachmentLoader: Sendable {
 
     /// Settings' smallest cap, well under the 10 MB Apple allows for an image
@@ -48,11 +53,14 @@ nonisolated struct PushAttachmentLoader: Sendable {
         _ attachment: AttachmentSnapshot,
         origin: AttachmentOrigin,
         preferences: AttachmentPreferences,
+        storage: AttachmentStorage,
         now: Date
     ) -> AttachmentDecision {
         var capped = preferences
         if (capped.sizeLimit.bytes ?? .max) > (sizeLimit.bytes ?? .max) { capped.sizeLimit = sizeLimit }
-        return AttachmentPolicy.decide(attachment, hasLocalCopy: false, origin: origin, preferences: capped, now: now)
+        return AttachmentPolicy.decide(
+            attachment, hasLocalCopy: false, origin: origin, preferences: capped, storage: storage, now: now
+        )
     }
 
     let files: AttachmentFiles
@@ -60,6 +68,24 @@ nonisolated struct PushAttachmentLoader: Sendable {
     let credentials: any NtfyCredentialStoring
     let messages: any MessageStore
     let preferences: AttachmentPreferences
+    /// Stands in for `AttachmentFiles.measureStorage()` in tests (#71).
+    var measureStorage: (@Sendable () async -> AttachmentStorage)?
+
+    init(
+        files: AttachmentFiles,
+        fetcher: any AttachmentFetching,
+        credentials: any NtfyCredentialStoring,
+        messages: any MessageStore,
+        preferences: AttachmentPreferences,
+        measureStorage: (@Sendable () async -> AttachmentStorage)? = nil
+    ) {
+        self.files = files
+        self.fetcher = fetcher
+        self.credentials = credentials
+        self.messages = messages
+        self.preferences = preferences
+        self.measureStorage = measureStorage
+    }
 
     /// The kept file, or nil when the message has no attachment or it isn't
     /// to be fetched here. Errors are swallowed: a missing file never stops
@@ -73,7 +99,17 @@ nonisolated struct PushAttachmentLoader: Sendable {
         if let existing = files.existingFile(for: attachment.localPath) { return existing }
 
         let origin = AttachmentOrigin.of(url, serverAddresses: server.serverAddresses)
-        let decision = Self.decide(attachment, origin: origin, preferences: preferences, now: now)
+        // Decided first with room for anything, so the folder is walked only
+        // for a file that would otherwise download.
+        guard case .download = Self.decide(attachment, origin: origin, preferences: preferences, storage: .unlimited, now: now)
+        else { return nil }
+        let storage: AttachmentStorage
+        if let measureStorage {
+            storage = await measureStorage()
+        } else {
+            storage = await files.measureStorage()
+        }
+        let decision = Self.decide(attachment, origin: origin, preferences: preferences, storage: storage, now: now)
         guard case .download(let allowsExpensiveNetwork, let maxBytes) = decision else { return nil }
 
         var login: NtfyCredentials?

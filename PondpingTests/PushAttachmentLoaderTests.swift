@@ -121,7 +121,8 @@ struct PushAttachmentLoaderTests {
                                       url: "https://ntfy.example.com/file/a.zip", localPath: nil)
         for limit in AttachmentSizeLimit.allCases {
             let decision = PushAttachmentLoader.decide(
-                file, origin: .server, preferences: AttachmentPreferences(policy: .always, sizeLimit: limit), now: TestDate.reference
+                file, origin: .server, preferences: AttachmentPreferences(policy: .always, sizeLimit: limit),
+                storage: .unlimited, now: TestDate.reference
             )
             let expected = min(limit.bytes ?? .max, AttachmentSizeLimit.mb5.bytes ?? .max)
             #expect(decision == .download(allowsExpensiveNetwork: true, maxBytes: expected), "\(limit)")
