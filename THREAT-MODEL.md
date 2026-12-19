@@ -188,6 +188,12 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
     `Pondping/Attachments/AttachmentDownloader.swift` `attempt` (the scheme, a tap included);
     `Pondping/Push/PushAttachmentLoader.swift` `load` (the scheme), `decide`;
     `Pondping/Attachments/AttachmentFetcher.swift` `fetch` (the cap).
+  - I16a An automatic download, in the app and the extension, is skipped unless its declared size (or one byte
+    when none is declared) fits under `AttachmentStorage.totalLimit` for `Attachments/` and above
+    `AttachmentStorage.freeSpaceFloor` on the volume, and its cap is lowered to the room left; only a tap
+    overrides it (#71). Enforced: `Pondping/Attachments/AttachmentPolicy.swift` `AttachmentPolicy.decide`,
+    `AttachmentStorage`; `Pondping/Attachments/AttachmentDownloader.swift` `sweep`;
+    `Pondping/Push/PushAttachmentLoader.swift` `load`.
   - I17 A file's path is built from the sanitised message ID and file name, and a stored relative path with an
     empty, `.` or `..` segment resolves to nothing. Files get `completeUntilFirstUserAuthentication` protection and
     are excluded from backup. Enforced: `Pondping/Attachments/AttachmentFiles.swift` `relativePath`,
@@ -274,9 +280,12 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
   or Package.resolved in the repository.
 - G3 A topic keeps about its newest 10,000 messages whatever its retention, oldest read ones going first, then
   oldest unread ones; sync trims after each write and every prune trims every topic. Search fetches in chunks and
-  stops at its limit (#52). Enforced: `Pondping/Persistence/SwiftDataStore.swift` `trim`, `trimRows`, `prune`,
-  `messages(matching:)`; `Pondping/Sync/SyncEngine.swift` `apply`; `Pondping/Persistence/Retention.swift`
-  `RetentionRules.defaultMessagesPerTopic`.
+  stops at its limit (#52). Each stored message keeps at most `StoredMessageLimits` of every field, and a
+  message whose id or sequence id is over 64 bytes isn't stored (#71). Enforced:
+  `Pondping/Persistence/SwiftDataStore.swift` `trim`, `trimRows`, `prune`, `messages(matching:)`, `upsert`;
+  `Pondping/Sync/SyncEngine.swift` `apply`; `Pondping/Persistence/Retention.swift`
+  `RetentionRules.defaultMessagesPerTopic`; `Pondping/Persistence/Snapshots.swift` `Message.apply`,
+  `StoredMessageLimits`.
 - G4 Every value from the network is treated as hostile (#54): a body kept in memory is read through
   `URLSession.boundedData` and only the stream and attachment downloads read unbuffered, each with its own cap;
   a network number becomes an integer or a `Duration` only through a checked conversion that clamps or drops

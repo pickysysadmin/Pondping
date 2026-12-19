@@ -80,6 +80,7 @@ struct StorageCapTests {
 
     // MARK: - F-2ac0667fd0 / F-e13b5fe0b1: the app's automatic downloads
 
+    // THREAT-MODEL I16a
     @Test("F-2ac0667fd0: a full attachments folder stops automatic downloads; a tap still downloads")
     func f_2ac0667fd0_totalLimit() {
         let full = AttachmentStorage(usedBytes: AttachmentStorage.totalLimit, availableBytes: 100_000_000_000)
@@ -94,6 +95,7 @@ struct StorageCapTests {
                 == .download(allowsExpensiveNetwork: true, maxBytes: AttachmentPolicy.tapLimit(declaredSize: 3_000)))
     }
 
+    // THREAT-MODEL I16a
     @Test("F-e13b5fe0b1: a file that doesn't fit is skipped, and the cap is lowered to the room left")
     func f_e13b5fe0b1_roomLeft() {
         #expect(decide(snapshot(size: 3_001), storage: underTotal(room: 3_000)) == .skip(.storageLimitReached))
@@ -108,6 +110,7 @@ struct StorageCapTests {
         #expect(decide(snapshot(size: 20_000_000), storage: underTotal(room: 0)) == .skip(.overSizeLimit))
     }
 
+    // THREAT-MODEL I16a
     @Test("F-e13b5fe0b1: a device near its free-space floor gets no automatic downloads")
     func f_e13b5fe0b1_freeSpaceFloor() {
         #expect(decide(snapshot(size: 3_001), storage: aboveFloor(room: 3_000)) == .skip(.lowOnSpace))
@@ -123,6 +126,7 @@ struct StorageCapTests {
         #expect(decide(snapshot(), storage: both, isUserInitiated: true) != .skip(.lowOnSpace))
     }
 
+    // THREAT-MODEL I16a
     @Test("F-2ac0667fd0: the sweep counts each kept file against the room it measured, and stops")
     func f_2ac0667fd0_sweepStops() async throws {
         // Room for one 3,000-byte file (it takes at least 3,000 on disk),
@@ -184,6 +188,7 @@ struct StorageCapTests {
 
     // MARK: - X-ce32bced31: the extension's downloads
 
+    // THREAT-MODEL I16a
     @Test("X-ce32bced31: the extension checks the same room before it fetches")
     func x_ce32bced31_extension() async throws {
         let full = AttachmentStorage(usedBytes: AttachmentStorage.totalLimit, availableBytes: 100_000_000_000)
@@ -233,6 +238,7 @@ struct StorageCapTests {
 
     // MARK: - X-6b9b13fe65: stored message bytes
 
+    // THREAT-MODEL G3
     @Test("X-6b9b13fe65: a 1 MiB message is stored within the field caps")
     func x_6b9b13fe65_capsFields() async throws {
         let huge = String(repeating: "a", count: 1_000_000)
@@ -266,6 +272,7 @@ struct StorageCapTests {
         #expect(try await store.message(id: MessageID(subscriptionID: subscription.id, ntfyID: "big2"))?.attachment == nil)
     }
 
+    // THREAT-MODEL G3
     @Test("X-6b9b13fe65: an id longer than 64 bytes isn't stored at all")
     func x_6b9b13fe65_ids() async throws {
         let longID = String(repeating: "a", count: 65)

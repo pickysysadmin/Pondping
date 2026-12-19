@@ -109,9 +109,20 @@ text (`storeFailed`).
 
 ## Threat model
 
-No invariant covered the total, so the tests aren't tagged. Proposed to Eric on #71 as an
-addition to S3 and G3 rather than made here, since only Eric changes what the model
-promises (CLAUDE.md).
+Eric approved two additions on #71 (2026-12-18):
+
+- **I16a** (S3): an automatic download, in the app and the extension, fits under the
+  total and above the floor, with its cap lowered to the room left; only a tap overrides
+  it.
+- **G3** gains the field caps and the dropped long ids, with `Message.apply`,
+  `StoredMessageLimits` and `upsert` as enforcement.
+
+The tagged tests were checked by breaking each rule:
+
+- With the extension passing room for anything, the field caps off and the id filter
+  off, exactly `x_ce32bced31_extension`, `x_6b9b13fe65_capsFields` and
+  `x_6b9b13fe65_ids` failed.
+- With the room check removed from `AttachmentPolicy.decide`, every I16a test failed.
 
 ## Tests
 
