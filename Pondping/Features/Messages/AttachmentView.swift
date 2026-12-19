@@ -254,20 +254,82 @@ nonisolated final class AttachmentImageCache: @unchecked Sendable {
 
     private let cache = NSCache<NSString, CGImageBox>()
 
+    /// The most pixels an image may have to be drawn (#74). Larger ones show
+    /// the placeholder, and still open in Quick Look on a tap.
+    ///
+    /// **Why.** Asking ImageIO for a small thumbnail doesn't always keep it
+    /// small: for an interlaced PNG or a BMP it builds the whole bitmap first
+    /// and scales that down. Measured on macOS 27.3, an 8000×8000 interlaced
+    /// PNG peaked at 260 MB for the list's 192-pixel thumbnail, and a
+    /// 20000×20000 grey one, 389 KB on disk, at 404 MB. An RGBA one that
+    /// size would be 1.6 GB, downloaded with no tap from the server's own
+    /// file route (I14) and decoded each time its row is drawn. Ordinary
+    /// PNG, JPEG, HEIC and TIFF stayed under 90 MB at 20000×20000, but
+    /// which formats stream is ImageIO's business and can change, so the
+    /// size is checked for every format, from the header, before any decode
+    /// (reading it cost 8 MB at 30000×30000).
+    ///
+    /// 64 megapixels takes a 48-megapixel iPhone photo and most panoramas,
+    /// and caps a full decode near 256 MB at 8 bits a channel.
+    static let maxPixels = 64_000_000
+
+    /// One decode at a time (#74). The list asks for every visible row's
+    /// thumbnail at once, so with a decode free to run per row, a screen of
+    /// images at the cap could need several full bitmaps together.
+    private let decodeQueue = DispatchQueue(label: "ca.pickysysadmin.Pondping.attachment-images", qos: .userInitiated)
+
     @concurrent
-    func image(at url: URL, maxPixelSize: Int) async -> CGImage? {
+    func image(at url: URL, maxPixelSize: Int, maxPixels: Int = AttachmentImageCache.maxPixels) async -> CGImage? {
         let key = "\(url.path(percentEncoded: false))#\(maxPixelSize)" as NSString
         if let cached = cache.object(forKey: key) { return cached.image }
+        let image: CGImage? = await withCheckedContinuation { continuation in
+            decodeQueue.async {
+                continuation.resume(returning: Self.decode(url, maxPixelSize: maxPixelSize, maxPixels: maxPixels))
+            }
+        }
+        if let image { cache.setObject(CGImageBox(image), forKey: key) }
+        return image
+    }
+
+    private static func decode(_ url: URL, maxPixelSize: Int, maxPixels: Int) -> CGImage? {
+        guard let source = source(url), accepts(source, maxPixels: maxPixels) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
             kCGImageSourceShouldCacheImmediately: true,
         ]
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-        cache.setObject(CGImageBox(image), forKey: key)
-        return image
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
+    /// Whether the image at `url` is refused before any decode: its size is
+    /// over `maxPixels` or can't be read. Separate so a test can tell a
+    /// refusal from a decode that failed.
+    static func isRefused(_ url: URL, maxPixels: Int = AttachmentImageCache.maxPixels) -> Bool {
+        guard let source = source(url) else { return true }
+        return !accepts(source, maxPixels: maxPixels)
+    }
+
+    private static func source(_ url: URL) -> CGImageSource? {
+        CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
+    }
+
+    private static func accepts(_ source: CGImageSource, maxPixels: Int) -> Bool {
+        guard let pixels = pixelCount(of: source) else { return false }
+        return pixels <= maxPixels
+    }
+
+    /// The first image's width times height, read from its header without
+    /// decoding it. Nil when the header doesn't say, isn't positive or
+    /// overflows: an image whose size can't be read isn't decoded.
+    static func pixelCount(of source: CGImageSource) -> Int? {
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0
+        else { return nil }
+        let (pixels, overflow) = width.multipliedReportingOverflow(by: height)
+        return overflow ? nil : pixels
     }
 
     private final class CGImageBox: Sendable {

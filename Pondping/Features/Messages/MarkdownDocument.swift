@@ -53,7 +53,9 @@ nonisolated enum MarkdownDocument {
             interpretedSyntax: .full,
             failurePolicy: .returnPartiallyParsedIfPossible
         )
-        guard let parsed = try? AttributedString(markdown: source, options: options) else {
+        guard !quotesTooDeep(source),
+              let parsed = try? AttributedString(markdown: source, options: options)
+        else {
             return [.paragraph(AttributedString(source))]
         }
         return blocks(from: parsed, linkingURLs: linkingURLs)
@@ -69,7 +71,7 @@ nonisolated enum MarkdownDocument {
             Self.keepSoftBreak(in: &text, intent: run.inlinePresentationIntent)
             Self.repairBareURLs(in: &text, intent: run.inlinePresentationIntent, linking: linkingURLs)
             // Outermost first, which is the order the tree is walked in.
-            let path = (run.presentationIntent?.components ?? []).reversed()
+            let path = Self.cappedPath(run.presentationIntent?.components ?? [])
             var node = root
             for component in path {
                 node = node.child(kind: component.kind, identity: component.identity)
@@ -82,6 +84,79 @@ nonisolated enum MarkdownDocument {
             node.text.append(text)
         }
         return root.children.compactMap(\.block)
+    }
+
+    /// The most block levels a body is drawn with (#74). Deeper levels fold
+    /// into the deepest one kept.
+    ///
+    /// **Why a cap.** Foundation's parser returns one `PresentationIntent`
+    /// component per `>`, with no limit: 32,000 `>` before a word (32 KB, the
+    /// stored body's cap) parse in 6 ms into a run 32,001 levels deep. The
+    /// tree below, the `MarkdownBlock` it builds (its hashing, equality and
+    /// `plainText`) and `MarkdownView` are all recursive, one call per level,
+    /// and in an optimised build the walk overflowed a 512 KB stack (the
+    /// notification extension's and Swift concurrency's threads) at 700
+    /// levels and the iPhone's 1 MB main thread at 2,000: a 2 KB body, inside
+    /// ntfy's default 4 KB limit, that crashed the app every time its row
+    /// was drawn. Lists stop at about 100 levels in the parser itself, about
+    /// 200 components with their items, so quotes were the way in. The
+    /// parse itself is iterative and didn't overflow at any depth, so the
+    /// recursion is capped here; `maxQuoteMarkers` bounds the parse's time.
+    /// See `docs/notes/42-image-size-and-markdown-depth.md`.
+    ///
+    /// 32 is far past anything written by hand: a quote in a list five
+    /// levels deep is about a dozen components.
+    static let maxDepth = 32
+
+    /// The most `>` a line may open with before the body is shown as plain
+    /// text instead of parsed (#74).
+    ///
+    /// **Why a check before the parse as well as `maxDepth`.** The parse
+    /// isn't recursive, but its time grows with depth times inline runs,
+    /// because every run carries its whole chain of components: a 32 KB
+    /// body of 16,000 `>` and then `a *b* ` repeated took Foundation 1.4 s
+    /// on a Mac, once per row as a page loads. Only an unbroken chain of
+    /// quotes gets that deep: a list anywhere in it brings back the parser's
+    /// own limit of about 100 levels (151 components measured for `- > `
+    /// repeated). So the same 100 for quotes keeps the parse near its time
+    /// for an ordinary body of that size, and nobody writes a quote 100
+    /// levels deep. A plain-text body still shows every word.
+    static let maxQuoteMarkers = 100
+
+    /// Whether any line opens with more than `maxQuoteMarkers` `>`, counting
+    /// those among its leading spaces and tabs (CommonMark allows a few
+    /// spaces before each). One pass over the bytes, at any length.
+    static func quotesTooDeep(_ source: String) -> Bool {
+        var markers = 0
+        var inPrefix = true
+        for byte in source.utf8 {
+            if byte == 0x0A || byte == 0x0D {
+                markers = 0
+                inPrefix = true
+            } else if !inPrefix {
+                continue
+            } else if byte == UInt8(ascii: ">") {
+                markers += 1
+                if markers > maxQuoteMarkers { return true }
+            } else if byte != 0x20, byte != 0x09 {
+                inPrefix = false
+            }
+        }
+        return false
+    }
+
+    /// A run's components outermost first, cut to `maxDepth`. The innermost
+    /// is kept, since it's the block that holds the text (a paragraph,
+    /// heading, code block or cell); the levels dropped are the deepest of
+    /// its containers. Each kept component keeps its identity, so runs that
+    /// shared a block still share it.
+    ///
+    /// Foundation lists components innermost first. Only the kept ones are
+    /// copied, so a deep paragraph with thousands of inline runs costs
+    /// `maxDepth` per run, not its depth.
+    private static func cappedPath(_ components: [PresentationIntent.IntentType]) -> [PresentationIntent.IntentType] {
+        guard components.count > maxDepth, let innermost = components.first else { return components.reversed() }
+        return components.suffix(maxDepth - 1).reversed() + [innermost]
     }
 
     /// Unformatted text for a row's preview: blocks joined by a space, so a
