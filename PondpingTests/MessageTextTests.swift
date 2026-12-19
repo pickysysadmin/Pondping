@@ -174,6 +174,15 @@ struct MessageTextTests {
     }
 
     // THREAT-MODEL I19
+    @Test("F-6c76d1bf6d: the action session keeps no cookies or cache, so a host can't link one action to the next (#73)")
+    func f_6c76d1bf6d_actionSessionKeepsNoCookies() {
+        let configuration = MessageDetailView.actionSession.configuration
+        #expect(configuration.httpCookieStorage == nil)
+        #expect(!configuration.httpShouldSetCookies)
+        #expect(configuration.urlCache == nil)
+    }
+
+    // THREAT-MODEL I19
     @Test("F-c4924de193: the action's redirect rule keeps a confirmed request on the host it showed")
     func f_c4924de193_actionRedirectStaysOnHost() {
         let confirmed = URL(string: "https://hooks.example/run")!

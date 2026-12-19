@@ -134,9 +134,18 @@ nonisolated struct RelayClient: Sendable {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 20
         configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
         configuration.urlCache = nil
         return URLSession(configuration: configuration)
     }()
+
+    /// Sent on every relay request in place of the system's own. Left unset,
+    /// CFNetwork adds the device's preferred languages and region, which the
+    /// relay has no use for and which is one more thing to tell devices apart
+    /// by (#73, X-bbb6344baa): `User-Agent` is meant to be the only header
+    /// that says anything about the device (I26). `*` is the same everywhere
+    /// and asks for nothing.
+    static let acceptLanguage = "*"
 
     /// Replaces the device's whole set of hashes. An empty set unregisters.
     func register(_ registration: RelayRegistration) async throws(RelayError) {
@@ -183,6 +192,7 @@ nonisolated struct RelayClient: Sendable {
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(NtfyClient.userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue(Self.acceptLanguage, forHTTPHeaderField: "Accept-Language")
         do {
             request.httpBody = try JSONEncoder().encode(body)
         } catch {

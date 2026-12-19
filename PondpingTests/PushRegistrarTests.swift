@@ -459,6 +459,20 @@ struct PushRegistrarTests {
     func relaySessionKeepsNothing() {
         let configuration = RelayClient.session.configuration
         #expect(configuration.httpCookieStorage == nil)
+        #expect(!configuration.httpShouldSetCookies)
         #expect(configuration.urlCache == nil)
+    }
+
+    // THREAT-MODEL I26
+    @Test("X-bbb6344baa: a registration names no language; User-Agent is its only identifying header (#73)")
+    func x_bbb6344baa_noDeviceLanguage() async throws {
+        StubURLProtocol.install { _ in .status(204) }
+        await registrar().didRegister(deviceToken: Self.token)
+
+        let request = try #require(StubURLProtocol.requests.first)
+        #expect(request.headers["Accept-Language"] == "*")
+        #expect(request.headers["User-Agent"] == NtfyClient.userAgent)
+        let allowed: Set<String> = ["Accept-Language", "Content-Length", "Content-Type", "User-Agent"]
+        #expect(Set(request.headers.keys).isSubset(of: allowed), "sent: \(request.headers.keys.sorted())")
     }
 }
