@@ -91,10 +91,10 @@
         }, {
           "kind": "script",
           "name": "Stamp Build Date",
-          "run-on-every-build": true,
           "output-paths": [
             "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/BuildStamp.plist",
           ],
+          "run-on-every-build": true,
           "shell": "/bin/sh",
           "script": [
             "# When this build was made, for Settings' About section (#61). Written to its",

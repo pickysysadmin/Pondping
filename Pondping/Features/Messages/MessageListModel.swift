@@ -266,6 +266,13 @@ final class MessageListModel {
     /// reader hasn't asked for them (#41). Unread and a muted topic's own
     /// list show them, as before.
     var includesMutedTopics: Bool {
+        Self.includesMutedTopics(in: scope, settings: settings)
+    }
+
+    /// The rule above for any scope, for the sidebar's Mark All as Read on
+    /// an inbox (#62), which marks what that inbox shows whether or not it's
+    /// the one open.
+    static func includesMutedTopics(in scope: MessageScope, settings: AppSettings?) -> Bool {
         guard case .priority = scope else { return true }
         return settings?.priorityInboxesIncludeMuted ?? false
     }
@@ -669,19 +676,30 @@ final class MessageListModel {
     /// Clears the sticky message. It's there as a chance to mark one message
     /// unread again, and "mark everything read" is the reader saying they're
     /// done with the list, which should then be empty under Unread.
+    ///
+    /// Through `AllReadMarker`, which reloads the sidebar after (#62).
     func markAllRead() async {
         guard let cutoff = scopeNewestTime else { return }
-        stickyMessageID = nil
         do {
             try await messages.markAllRead(in: scope, includingMuted: includesMutedTopics, through: cutoff)
         } catch {
             failure = error.localizedDescription
             return
         }
-        // "I'm done" takes the divider away rather than leaving it over
-        // messages that are now behind the marker.
-        if case .subscription(let id) = scope {
-            visitMarker = try? await messages.lastReadMarker(for: id)
+        await didMarkAllRead(coveringScope: true)
+    }
+
+    /// After any mark all read, from the bar or the sidebar (#62). The rows
+    /// change either way. When what was marked covers this list's scope,
+    /// it's the reader saying they're done with it, as with the bar's.
+    func didMarkAllRead(coveringScope: Bool) async {
+        if coveringScope {
+            stickyMessageID = nil
+            // "I'm done" takes the divider away rather than leaving it over
+            // messages that are now behind the marker.
+            if case .subscription(let id) = scope {
+                visitMarker = try? await messages.lastReadMarker(for: id)
+            }
         }
         await load()
     }

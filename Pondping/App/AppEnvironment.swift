@@ -91,6 +91,8 @@ final class AppEnvironment {
     /// Pane 2 (#7). Here rather than in the view, so sync can reload it with
     /// the sidebar after every write.
     let messageList: MessageListModel
+    /// Every Mark All as Read, from Pane 2 or the sidebar (#62).
+    let allReadMarker: AllReadMarker
     /// The Mac's menu bar extra (#21). Loaded only while it's shown.
     let menuBar: MenuBarModel
     let credentials: any NtfyCredentialStoring
@@ -265,6 +267,13 @@ final class AppEnvironment {
         self.sidebar = sidebar
         let messageList = MessageListModel(messages: store, session: readingSession, settings: settings)
         self.messageList = messageList
+        self.allReadMarker = AllReadMarker(
+            subscriptions: store,
+            messages: store,
+            settings: settings,
+            sidebar: sidebar,
+            messageList: messageList
+        )
         let menuBar = MenuBarModel(subscriptions: store, messages: store)
         self.menuBar = menuBar
 

@@ -274,6 +274,9 @@ struct SubscriptionSidebarView: View {
                 identifier: "sidebar.row.all"
             )
             .tag(MessageScope.all)
+            .contextMenu {
+                markAllReadButton(.scope(.all), unreadCount: model.totalUnread, identifier: "sidebar.inboxMarkRead.all")
+            }
             // In the same section as Unread, since each is a slice of it
             // (#41). With every toggle off there are none, and the sidebar
             // is as it was.
@@ -286,6 +289,13 @@ struct SubscriptionSidebarView: View {
                     identifier: Self.priorityRowIdentifier(inbox)
                 )
                 .tag(inbox.scope)
+                .contextMenu {
+                    markAllReadButton(
+                        .scope(inbox.scope),
+                        unreadCount: model.unreadCount(for: inbox),
+                        identifier: "sidebar.inboxMarkRead.\(inbox.title.lowercased())"
+                    )
+                }
             }
         }
     }
@@ -310,6 +320,7 @@ struct SubscriptionSidebarView: View {
 
     @ViewBuilder
     private func serverActions(_ section: SidebarModel.ServerSection) -> some View {
+        markAllReadButton(.server(section.id), unreadCount: section.unreadCount, identifier: "sidebar.serverMarkRead")
         Button("Subscribe to Topic…", systemImage: "plus.bubble") {
             sheet = .subscribe(serverID: section.id)
         }
@@ -467,6 +478,7 @@ struct SubscriptionSidebarView: View {
         .accessibilityElement(children: .contain)
         .tag(MessageScope.subscription(topic.id))
         .contextMenu {
+            markAllReadButton(.scope(.subscription(topic.id)), unreadCount: topic.unreadCount, identifier: "sidebar.markRead")
             Button("Rename…", systemImage: "pencil") {
                 sheet = .rename(subscriptionID: topic.id)
             }
@@ -494,6 +506,20 @@ struct SubscriptionSidebarView: View {
             }
         }
         #endif
+    }
+
+    /// Mark All as Read on a topic, a server or an inbox (#62). No
+    /// confirmation, unlike Pane 2's: a touch-and-hold or right-click is
+    /// already deliberate. No ellipsis, since nothing follows. The bar's
+    /// icon, so the two read as the same action. Disabled rather than left
+    /// out with nothing unread, as the bar's is, so the menu doesn't change
+    /// shape. VoiceOver hears the count from the row.
+    private func markAllReadButton(_ target: MarkAllReadTarget, unreadCount: Int, identifier: String) -> some View {
+        Button("Mark All as Read", systemImage: "checkmark.circle") {
+            Task { await environment.allReadMarker.markAllRead(target) }
+        }
+        .disabled(unreadCount == 0)
+        .accessibilityIdentifier(identifier)
     }
 
     /// A topic's own retention (#11). "Default" follows Settings, and says
@@ -530,6 +556,9 @@ struct SubscriptionSidebarView: View {
         return TopicActions(
             title: topic.title,
             host: section.host,
+            markAllRead: topic.unreadCount == 0 ? nil : {
+                Task { await environment.allReadMarker.markAllRead(.scope(.subscription(topic.id))) }
+            },
             rename: { sheet = .rename(subscriptionID: topic.id) },
             retention: retentionBinding(topic),
             defaultRetentionTitle: environment.settings.messageRetention.title,

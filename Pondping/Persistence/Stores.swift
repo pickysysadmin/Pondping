@@ -133,6 +133,13 @@ nonisolated protocol MessageStore: Sendable {
     /// inbox the reader is looking at does.
     func markAllRead(in scope: MessageScope, includingMuted: Bool, through cutoff: Date) async throws
 
+    /// `markAllRead(in:)` for a set of topics: a server's, from its menu in
+    /// the sidebar (#62). `MessageScope` has no server case, and adding one
+    /// would reach every switch over it for one menu item. One save rather
+    /// than one per topic, so the counts and the badge move once. Muted
+    /// topics in the set are marked like any other.
+    func markAllRead(inSubscriptions ids: Set<UUID>, through cutoff: Date) async throws
+
     /// The topic's last-read marker (#8), or nil if the reader has never
     /// reached anything in it.
     func lastReadMarker(for subscriptionID: UUID) async throws -> LastReadMarker?

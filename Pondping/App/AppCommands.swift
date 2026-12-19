@@ -51,6 +51,9 @@ struct MessageActions {
 struct TopicActions {
     var title: String
     var host: String
+    /// Marks the topic read, with no confirmation (#62). Nil with nothing
+    /// unread.
+    var markAllRead: (() -> Void)?
     var rename: () -> Void
     var retention: Binding<MessageRetention?>
     var defaultRetentionTitle: String
@@ -195,8 +198,17 @@ struct PondpingCommands: Commands {
         }
     }
 
+    /// The topic's context menu, item for item.
+    ///
+    /// Mark All as Read has no shortcut (#62). ⌘K is the list's, which asks
+    /// first; this one doesn't, because a touch-and-hold or right-click is
+    /// deliberate. A key combination is easy to hit by mistake, so a shortcut
+    /// would make the one without a confirmation the easier to reach.
     @ViewBuilder
     private var topicMenu: some View {
+        Button("Mark All as Read") { topic?.markAllRead?() }
+            .disabled(topic?.markAllRead == nil)
+        Divider()
         Button("Rename…") { topic?.rename() }
             .disabled(topic == nil)
         if let topic {

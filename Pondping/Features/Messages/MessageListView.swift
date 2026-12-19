@@ -824,9 +824,9 @@ struct MessageListView: View {
         await environment.deleter.delete([message.id], undoManager: MessageDeleter.menuUndoManager(undoManager))
     }
 
+    /// The same path as the sidebar's Mark All as Read (#62).
     private func markAllRead() async {
-        await model.markAllRead()
-        await environment.sidebar.load()
+        await environment.allReadMarker.markOpenListRead()
     }
 
     private func reload() async {

@@ -374,6 +374,21 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
             through: cutoff,
             excluding: includingMuted ? [] : try mutedSubscriptionIDs()
         )))
+        let priority: Int? = if case .priority(let priority) = scope { priority } else { nil }
+        try markRead(unread, markerPriority: priority, through: cutoff)
+    }
+
+    func markAllRead(inSubscriptions ids: Set<UUID>, through cutoff: Date) throws {
+        let ids = Array(ids)
+        let unread = try modelContext.fetch(FetchDescriptor<Message>(predicate: #Predicate { message in
+            ids.contains(message.subscriptionID) && !message.isRead && message.time <= cutoff
+        }))
+        try markRead(unread, markerPriority: nil, through: cutoff)
+    }
+
+    /// Both mark-all-reads after their fetch, so a server's and a topic's
+    /// can't differ in what they queue or where the marker lands.
+    private func markRead(_ unread: [Message], markerPriority: Int?, through cutoff: Date) throws {
         guard !unread.isEmpty else { return }
 
         let now = Date.now
@@ -391,7 +406,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         for subscription in try fetchSubscriptions() where affected.contains(subscription.id) {
             let id = subscription.id
             let predicate: Predicate<Message>
-            if case .priority(let priority) = scope {
+            if let priority = markerPriority {
                 predicate = #Predicate { $0.subscriptionID == id && $0.time <= cutoff && $0.priority == priority }
             } else {
                 predicate = #Predicate { $0.subscriptionID == id && $0.time <= cutoff }

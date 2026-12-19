@@ -83,6 +83,12 @@ final class SidebarModel {
         /// that will never come.
         let lacksInstantPush: Bool
         let topics: [TopicRow]
+
+        /// Muted topics included, like the server's Mark All as Read (#62),
+        /// which is disabled when this is zero.
+        var unreadCount: Int {
+            topics.reduce(0) { $0 + $1.unreadCount }
+        }
     }
 
     private(set) var sections: [ServerSection] = []
