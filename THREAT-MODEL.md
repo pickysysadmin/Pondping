@@ -171,12 +171,13 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
 - reached by: P1, P5, P4
 - input: attachment URL, name, MIME type, size, expiry; response status, redirects, length and bytes
 - invariants:
-  - I14 Automatic downloads skip an attachment whose scheme, host and port differ from the subscription's server;
-    an external one downloads only on the reader's tap. Enforced: `Pondping/Attachments/AttachmentPolicy.swift`
+  - I14 Automatic downloads skip an attachment unless it is ntfy's file route (`/file/<one segment>`, no query,
+    fragment or userinfo) on the subscription's server's scheme, host and port; anything else downloads only on
+    the reader's tap (#68). Enforced: `Pondping/Attachments/AttachmentPolicy.swift`
     `AttachmentPolicy.decide`, `AttachmentOrigin.of`.
-  - I15 Credentials are attached only when the attachment is on the server's origin. A redirect to another
-    origin is refused with credentials and for every automatic download; only a tap without credentials follows
-    one (#50). Enforced: `Pondping/Attachments/AttachmentDownloader.swift` `attempt`;
+  - I15 Credentials are attached only when the attachment is ntfy's file route on the server's origin (#68). A
+    redirect to another origin is refused with credentials and for every automatic download; only a tap without
+    credentials follows one (#50). Enforced: `Pondping/Attachments/AttachmentDownloader.swift` `attempt`;
     `Pondping/Push/PushAttachmentLoader.swift` `load`; `Pondping/Attachments/AttachmentFetcher.swift`
     `redirectPolicy`; `Pondping/Networking/SameOriginRedirect.swift`.
   - I16 Only `http`/`https` attachment URLs are fetched, and the size cap is checked against `Content-Length` and

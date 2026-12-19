@@ -47,9 +47,13 @@ routes do (P5).
 
 ### Not done
 
-- `THREAT-MODEL.md` I14 and I15 still say "origin". The code is now stricter than
-  they promise. Changing an invariant's wording is Eric's call, so the exact change
-  was proposed on #68 and not made here.
+### The threat model
+
+I14 and I15 used to promise only "the server's origin", so they wouldn't have caught
+a slide back to the origin-only check. The wording proposed on #68 was approved by
+Eric, and both invariants now name ntfy's file route. The tests tagged I14 and I15
+above fail if the path check is removed.
+
 ## Checked against a live server
 
 The test server was ntfy 2.38.3 in Docker (`binwiederhier/ntfy:latest`), with
