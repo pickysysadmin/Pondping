@@ -27,7 +27,9 @@ nonisolated enum SameOriginRedirect {
     /// Whether a redirect from `origin` to `target` stays on its origin.
     static func allows(_ target: URL?, from origin: URL) -> Bool {
         guard let target else { return false }
-        return AttachmentOrigin.of(target, serverAddresses: [origin.absoluteString]) == .server
+        // The origin alone, not `AttachmentOrigin.of`, which since #68 also
+        // requires ntfy's file route.
+        return AttachmentOrigin.isSameOrigin(target, as: origin.absoluteString)
     }
 }
 

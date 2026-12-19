@@ -247,6 +247,19 @@ struct AttachmentDownloaderTests {
         #expect(fetcher.requests.map(\.credentials) == [.token("tk_reader"), nil])
     }
 
+    // THREAT-MODEL I14, I15
+    @Test("F-454885ee7b: a publisher's URL on the server's origin but off its file route waits for a tap and gets no credentials")
+    func f_454885ee7b_nonFileRouteOnServerOrigin() async throws {
+        let downloader = makeDownloader()
+        let id = try await receive("a1", attachment("x.png", url: "https://ntfy.example.com/private/publish?message=pwned", size: nil, expiresIn: nil))
+
+        await downloader.downloadPending()
+        #expect(fetcher.requests.isEmpty)
+
+        await downloader.download(id)
+        #expect(fetcher.requests.map(\.credentials) == [nil])
+    }
+
     @Test(
         "F-e7743a9e61: a reported base-url on another host or scheme doesn't make its files the server's",
         arguments: ["https://other.example", "http://ntfy.example.com", "https://ntfy.example.com:8443"]

@@ -186,6 +186,42 @@ struct AttachmentPolicyTests {
         #expect(origin != .server)
     }
 
+    // THREAT-MODEL I14, I15
+    @Test("F-454885ee7b: only ntfy's file route on the server's origin is the server's own file", arguments: [
+        "https://ntfy.example.com/private/publish?message=hi",
+        "https://ntfy.example.com/private/send?message=hi",
+        "https://ntfy.example.com/private/trigger",
+        "https://ntfy.example.com/private",
+        "https://ntfy.example.com/v1/account",
+        "https://ntfy.example.com/",
+        "https://ntfy.example.com",
+        "https://ntfy.example.com/file/",
+        "https://ntfy.example.com/file/a.png?x=1",
+        "https://ntfy.example.com/file/a.png?",
+        "https://ntfy.example.com/file/a.png#top",
+        "https://ntfy.example.com/file/a/b.png",
+        "https://ntfy.example.com/file/..",
+        "https://ntfy.example.com/file/%2E%2E",
+        "https://ntfy.example.com/file/..%2Fprivate%2Fpublish",
+        "https://ntfy.example.com/FILE/a.png",
+        "https://ntfy.example.com/x/file/a.png",
+        "https://ntfy.example.com//file/a.png",
+        "https://user:pw@ntfy.example.com/file/a.png",
+    ])
+    func f_454885ee7b_onlyTheFileRouteIsTheServers(url: String) throws {
+        let origin = AttachmentOrigin.of(try #require(URL(string: url)), serverAddresses: ["https://ntfy.example.com"])
+        #expect(origin == .external(host: "ntfy.example.com"))
+        // So it waits for a tap.
+        #expect(decide(attachment(url: url), origin: origin) == .skip(.external(host: "ntfy.example.com")))
+    }
+
+    @Test("F-454885ee7b: a redirect is still judged by origin alone, whatever the path")
+    func f_454885ee7b_redirectsCompareOrigins() throws {
+        let origin = try #require(URL(string: "https://ntfy.example.com/file/a.png"))
+        #expect(SameOriginRedirect.allows(URL(string: "https://ntfy.example.com/cdn/a.png?sig=1"), from: origin))
+        #expect(!SameOriginRedirect.allows(URL(string: "https://cdn.example/file/a.png"), from: origin))
+    }
+
     // THREAT-MODEL I14
     @Test("A server with a port, and the base-url it reports, both count")
     func portsAndReportedBaseURL() throws {

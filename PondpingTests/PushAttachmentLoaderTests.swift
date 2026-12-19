@@ -148,6 +148,20 @@ struct PushAttachmentLoaderTests {
         #expect(try await store.messagesAwaitingAttachment(now: TestDate.reference).contains { $0.id == over.id })
     }
 
+    // THREAT-MODEL I14, I15
+    @Test("F-454885ee7b: the extension doesn't fetch a URL on the server's origin that isn't its file route")
+    func f_454885ee7b_nonFileRouteOnServerOrigin() async throws {
+        let publish = NtfyAttachment(
+            name: "x.txt", type: "text/plain", size: nil,
+            expires: TestDate.reference.addingTimeInterval(3_600),
+            url: "https://ntfy.example.com/private/publish?message=pwned"
+        )
+        let message = try await receive("p1", publish)
+
+        #expect(await loader().load(message, server: server, now: TestDate.reference) == nil)
+        #expect(fetcher.requests.isEmpty)
+    }
+
     // THREAT-MODEL I15
     @Test("F-00248ae3c6: the extension doesn't fetch from, or send credentials to, a host only the reported base-url names")
     func f_00248ae3c6_reportedBaseURLIsNotACredentialOrigin() async throws {

@@ -64,27 +64,63 @@ nonisolated struct AttachmentPreferences: Sendable, Equatable {
     var sizeLimit: AttachmentSizeLimit = .mb15
 }
 
-/// Whether an attachment lives on the subscription's own server.
+/// Whether an attachment is one of the subscription's own server's files.
 nonisolated enum AttachmentOrigin: Sendable, Equatable {
-    /// `<server>/file/…`: a file the publisher uploaded to the reader's server.
+    /// `<server>/file/<name>`: a file the publisher uploaded to the reader's
+    /// server. Downloads without a tap and gets the reader's credentials.
     case server
     /// A link the publisher attached (`X-Attach: https://…`), on a host the
-    /// publisher chose.
+    /// publisher chose, or any URL on the server's origin other than the file
+    /// route (#68). Waits for a tap and gets no credentials.
     case external(host: String)
 
-    /// Compares scheme, host and port with the address the server was added
-    /// under, and with the `base-url` it reported, since ntfy builds file URLs
-    /// from `base-url`. Callers pass `ServerSnapshot.serverAddresses`, which
-    /// drops a reported `base-url` on another origin (#49). Exact, not a suffix match: `files.ntfy.example` isn't
-    /// `ntfy.example`.
+    /// `.server` only for ntfy's attachment route on the server's own origin.
+    ///
+    /// The origin is checked by `isSameOrigin(_:as:)`, against
+    /// `ServerSnapshot.serverAddresses`. The path must also be
+    /// `/file/<one segment>` with no query or fragment (#68, F-454885ee7b).
+    /// The origin alone let a publisher set `X-Attach` to
+    /// `https://<server>/<private-topic>/publish?message=…`: that downloaded
+    /// with no tap and with `Authorization`, and a stock ntfy server runs a
+    /// publish for a GET there, so it published as the reader to a topic only
+    /// the reader can write to. ntfy builds file URLs as
+    /// `<base-url>/file/<id>[.ext]` and the added address has no path
+    /// (`NtfyServerURL`), so nothing real fails this check. Anything that does
+    /// is still one tap away, without credentials.
     static func of(_ url: URL, serverAddresses: [String]) -> AttachmentOrigin {
-        let candidate = Authority(url)
-        for address in serverAddresses {
-            if let server = URL(string: address).map(Authority.init), server == candidate, server.host != nil {
-                return .server
-            }
+        if isFileRoute(url), serverAddresses.contains(where: { isSameOrigin(url, as: $0) }) {
+            return .server
         }
         return .external(host: url.host(percentEncoded: false) ?? url.absoluteString)
+    }
+
+    /// Whether `url` has the scheme, host and port of `address`: the address
+    /// the server was added under, or the `base-url` it reported, since ntfy
+    /// builds file URLs from `base-url`. Callers pass addresses from
+    /// `ServerSnapshot.serverAddresses`, which drops a reported `base-url` on
+    /// another origin (#49). Exact, not a suffix match:
+    /// `files.ntfy.example` isn't `ntfy.example`. Also the comparison
+    /// `SameOriginRedirect` uses, which is about origins and not paths.
+    static func isSameOrigin(_ url: URL, as address: String) -> Bool {
+        guard let server = URL(string: address).map(Authority.init), server.host != nil else { return false }
+        return server == Authority(url)
+    }
+
+    /// `/file/<segment>` exactly, as ntfy's router matches it (case-sensitive),
+    /// with no query, fragment or credentials. The segment is checked encoded,
+    /// so `%2F` can't smuggle a second one in, and decoded, so `.` and `..`
+    /// can't climb out of `/file/` behind a proxy that normalises paths.
+    private static func isFileRoute(_ url: URL) -> Bool {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              components.query == nil, components.fragment == nil,
+              components.user == nil, components.password == nil else { return false }
+        let path = components.percentEncodedPath
+        let prefix = "/file/"
+        guard path.hasPrefix(prefix) else { return false }
+        let segment = path.dropFirst(prefix.count)
+        guard !segment.isEmpty, !segment.contains("/"), !segment.contains("%"),
+              segment != ".", segment != ".." else { return false }
+        return true
     }
 
     private struct Authority: Equatable {
