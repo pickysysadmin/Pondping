@@ -95,6 +95,7 @@ struct HostileServerTests {
     // (`x_ed0ad5db3f_*`). The Darwin signal's reloads: `CoalescedReloadTests`
     // (`f_8bc93b04f3_*`).
 
+    // THREAT-MODEL I3
     @Test("F-8460456293: a stream holds at most its buffer limit for a consumer that isn't taking lines, then ends")
     func f_8460456293_streamBufferIsBounded() async throws {
         let lines = (1 ... 200).map {

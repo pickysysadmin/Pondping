@@ -245,6 +245,7 @@ struct NtfySubscriptionTests {
         #expect(log.delays.isEmpty)
     }
 
+    // THREAT-MODEL I3
     /// F-8460456293 (#70): a server can write lines far faster than sync
     /// stores them, and used to fill two unbounded buffers. Now the stream
     /// holds `streamBufferLimit` lines, and past that reconnects from the

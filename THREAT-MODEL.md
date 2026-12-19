@@ -129,8 +129,10 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
   - I2 Topics and sequence IDs match `[A-Za-z0-9_-]{1,64}` before they go into a URL path. Enforced:
     `Pondping/Networking/NtfyServer.swift` `NtfyTopic.isValid`, `NtfyServerURL.url(topics:suffix:)`;
     `Pondping/Networking/NtfyClient.swift` `clear`, `delete`.
-  - I3 A stream line over 1 MiB ends the connection with an error. Enforced: `Pondping/Networking/NtfyClient.swift`
-    `stream`, `maxLineBytes`.
+  - I3 A stream line over 1 MiB ends the connection with an error, and at most
+    `NtfyClient.maxBufferedStreamLines` decoded lines wait for sync; past that the connection ends and
+    reconnects from the last message taken (#70). Enforced: `Pondping/Networking/NtfyClient.swift`
+    `stream`, `maxLineBytes`, `maxBufferedStreamLines`; `Pondping/Networking/NtfySubscription.swift` `events`.
   - I4 A line that does not decode is skipped rather than failing the response, and control events are dropped
     from polls. Enforced: `Pondping/Networking/NtfyClient.swift` `decodeLines`, `poll`.
   - I5 A streamed message is filed only under the subscription on that server whose topic it names, and a

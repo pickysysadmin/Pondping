@@ -108,10 +108,15 @@ second while Pondping is running.
   one waits in the panes' `CoalescedReload` only until the next reload finishes. That's
   local work the server can't stretch, and the number of messages applied per reload is
   now bounded by the consumer's pace.
-- `THREAT-MODEL.md`: no invariant states the stream buffer bound, so the new tests carry no
-  `// THREAT-MODEL` tag. Adding one (for example, extending I3 with "and at most
-  `maxBufferedStreamLines` decoded lines wait for sync; past that the connection ends and
-  reconnects from the last message taken") is Eric's call, and was proposed on #70.
+
+## The invariant
+
+I3 now covers the buffer as well as the line cap (approved by Eric on #70): at most
+`NtfyClient.maxBufferedStreamLines` decoded lines wait for sync, and past that the
+connection ends and reconnects from the last message taken. Its "Enforced:" list adds
+`maxBufferedStreamLines` and `NtfySubscription.swift` `events`. The two stream tests are
+tagged `// THREAT-MODEL I3`. Both failed when the client's buffer was made unbounded
+again: one got no `streamOverflow`, the other made only one request.
 
 ## Tests
 
