@@ -140,6 +140,11 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
     `Pondping/Sync/SyncEngine.swift` `runStream` (`byTopic`), `apply(_:to:)`.
   - I6 The `Authorization` header carries only the credentials of the client's own server. Enforced:
     `Pondping/Networking/NtfyClient.swift` `makeRequest`.
+  - I6a A server's retryable refusal (429, 5xx, 408, no network) of a read clear or a server delete
+    defers only that server's queued rows: the drain skips them, the next fetch leaves them out, and
+    other servers' rows are still sent; a message's server-chosen `time` orders the queue but can't
+    hold back another server's rows (#72). Enforced: `Pondping/Sync/OutboxSender.swift` `drain`;
+    `Pondping/Persistence/SwiftDataStore.swift` `pendingClears`, `pendingDeletes`.
 - sinks: SwiftData upserts, deletes and read marks; `PUT` clear, `DELETE` and `POST` publish to the server.
 
 ### S2 Push payload, Notification Service Extension and loudness

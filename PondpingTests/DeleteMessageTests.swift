@@ -322,6 +322,7 @@ struct DeleteMessageTests {
         #expect(sender.isRetryScheduled)
     }
 
+    // THREAT-MODEL I6a
     @Test("F-95a04306b9: one server's retryable refusal doesn't hold up another server's deletes")
     func F_95a04306b9_otherServersStillDelete() async throws {
         let hostile = try await store.addServer(try NtfyServerURL("https://hostile.example.com"), authKind: .none, usesRelay: true)

@@ -75,5 +75,5 @@ decides when it expires, which is a separate trade-off (N7).
   `DeleteMessageTests.F_95a04306b9_otherServersStillDelete`: a second server with more
   than a batch of year-3000 messages answers 503 or 429, and the first server's row is
   still sent, one request goes to the failing server, its rows stay queued, and a retry
-  is scheduled. Both fail with the old "end the drain" behaviour. Not tagged: no
-  invariant in `THREAT-MODEL.md` covers outbox availability across servers.
+  is scheduled. Both fail with the old "end the drain" behaviour. Tagged I6a, the
+  invariant Eric added for this (one server's retryable refusal defers only its own rows).

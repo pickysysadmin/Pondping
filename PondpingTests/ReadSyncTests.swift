@@ -216,6 +216,7 @@ struct ReadSyncTests {
         #expect(try await queued().isEmpty)
     }
 
+    // THREAT-MODEL I6a
     @Test("F-95a04306b9: one server's retryable refusal, with far-future times, doesn't hold up another server's clears")
     func F_95a04306b9_otherServersStillSync() async throws {
         let hostile = try await store.addServer(try NtfyServerURL("https://hostile.example.com"), authKind: .none, usesRelay: true)
