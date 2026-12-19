@@ -6,8 +6,10 @@ An ntfy client for iPhone, iPad and native macOS (minimum OS 27), distributed th
 multiplatform SwiftUI/SwiftData app plus a Notification Service Extension (NSE) that share an App Group container
 (the store and attachment files) and a Keychain access group (server credentials). It talks to the reader's own
 ntfy servers (JSON stream while open, polls on refresh, poll-by-ID from the NSE) and registers topic hashes with
-the content-blind Pondping relay (separate repo, its own THREAT-MODEL.md). No analytics, no third-party SDKs, no
-SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the hardened runtime on both targets.
+the content-blind Pondping relay (separate repo, its own THREAT-MODEL.md). When Settings appears it asks the App
+Store, through StoreKit, for the five tip products (#65); a tip is bought through StoreKit's own sheet and verified
+on the device, and nothing about it reaches the relay or any other server of ours. No analytics, no third-party
+SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the hardened runtime on both targets.
 `PondpingTests/`, `PondpingUITests/`, `scripts/` and `docs/` do not ship.
 
 ## Principals
@@ -32,6 +34,9 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
 - P7 The reader (device owner): adds servers, credentials, topics, the relay URL, opt-ins and settings. Trusted
   for: everything on the device.
 - P8 Maintainer (Eric): signs and ships the build; no CI pipeline is in this repository. Trusted for: everything.
+- P9 App Store (Apple, through StoreKit): Controls: whether the tip products exist, their names and prices, the
+  purchase sheet, and the transactions StoreKit delivers (verified on the device). Trusted for: purchases and their
+  signatures; a tip unlocks nothing and changes nothing in the app beyond a thank-you held in memory.
 
 ## Assets
 - A1 Server credentials (username/password or token) in the Keychain: read and publish rights on the reader's

@@ -30,6 +30,7 @@ struct SettingsView: View {
 
     @State private var isShowingAddServer = false
     @State private var isShowingAcknowledgements = false
+    @State private var isShowingSupport = false
     @State private var pendingRemoval: SidebarModel.ServerSection?
     /// What `Attachments/` holds, measured when Settings opens.
     @State private var attachmentBytes: Int64?
@@ -73,6 +74,10 @@ struct SettingsView: View {
             AcknowledgementsView()
                 .preferredColorScheme(settings.theme.colorScheme)
         }
+        .sheet(isPresented: $isShowingSupport) {
+            SupportView(store: environment.tips)
+                .preferredColorScheme(settings.theme.colorScheme)
+        }
         .sheet(item: $pushSetupServer) { server in
             PushSetupSheet(server: server)
                 .preferredColorScheme(settings.theme.colorScheme)
@@ -88,6 +93,9 @@ struct SettingsView: View {
         .onChange(of: settings.retentionRules) { environment.retentionDidChange() }
         .onDisappear { Task { await environment.pruner.pruneIfDue() } }
         .task { await measureUsage() }
+        // Here rather than on the support screen, because its button only
+        // exists once this has found something to sell (#65).
+        .task { await environment.tips.loadOffers() }
         .confirmationDialog(
             "Delete all read messages?",
             isPresented: $isConfirmingDeleteRead,
@@ -566,6 +574,13 @@ struct SettingsView: View {
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("settings.about.extensionMemory")
+            }
+            // No products means no button (#65): that's what keeps the tip
+            // jar invisible until the products are live, offline, and in a
+            // storefront that doesn't sell them.
+            if !environment.tips.offers.isEmpty {
+                Button("Support Pondping") { isShowingSupport = true }
+                    .accessibilityIdentifier("settings.about.support")
             }
             Button("Acknowledgements") { isShowingAcknowledgements = true }
                 .accessibilityIdentifier("settings.about.acknowledgements")

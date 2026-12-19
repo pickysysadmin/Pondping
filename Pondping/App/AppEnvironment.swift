@@ -113,6 +113,10 @@ final class AppEnvironment {
     let pushCheck: PushHealthCheck
     /// Catch-up while the app isn't open (#13).
     let backgroundRefresh: BackgroundRefresh
+    /// The tip jar (#65). Built with the environment rather than with
+    /// Settings, because the real store's transaction listener has to be
+    /// running from launch.
+    let tips: any TipStoring
     private let storage: any SettingsStoring
     /// Whether the first-launch welcome has been seen or skipped (#13).
     private(set) var hasSeenWelcome: Bool
@@ -201,12 +205,30 @@ final class AppEnvironment {
     /// `notConfigured`): the push check then gives that answer without the
     /// network (#13).
     static let pushCheckOutcomeArgument = "-PondpingUITestPushCheck"
+    /// Gives the fake tip store offers (#65). Off by default, so every other
+    /// UI test sees the Settings a reader does before the products go live.
+    static let uiTestingTipOffersArgument = "-PondpingUITestTipOffers"
     static let welcomeSeenKey = "ca.pickysysadmin.Pondping.onboarding.welcomeSeen"
 
-    init(location: PondpingSchema.Location? = nil, defaults: UserDefaults? = nil) {
+    init(
+        location: PondpingSchema.Location? = nil,
+        defaults: UserDefaults? = nil,
+        tips: (any TipStoring)? = nil
+    ) {
         let arguments = ProcessInfo.processInfo.arguments
         let uiTesting = arguments.contains(Self.uiTestingArgument)
         self.isUITesting = uiTesting
+        // Never the real store in a test run (#65): the unit suite hosts the
+        // app, so a real one would run a listener in every environment the
+        // suite builds, and UI tests must never reach StoreKit.
+        if let tips {
+            self.tips = tips
+        } else if uiTesting || Self.isHostingTests {
+            let wantsOffers = arguments.contains(Self.uiTestingTipOffersArgument)
+            self.tips = FakeTipStore(offers: wantsOffers ? FakeTipStore.sampleOffers : [])
+        } else {
+            self.tips = TipStore()
+        }
         let liveNetwork = uiTesting && arguments.contains(Self.liveNetworkArgument)
         let liveStore = liveNetwork && arguments.contains(Self.liveStoreArgument)
         let liveKeychain = KeychainCredentialStore(service: Self.liveTestKeychainService)
