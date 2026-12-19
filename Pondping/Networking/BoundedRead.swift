@@ -50,15 +50,25 @@ nonisolated extension URLSession {
     /// - Parameter followsRedirect: asked before each redirect. False hands
     ///   the 3xx back as the response. The reader is the task's delegate, so
     ///   a redirect rule has to live here rather than on the session (#50).
+    ///   Nil, the default, follows only on the request's own origin
+    ///   (`SameOriginRedirect`). The default used to follow anywhere, which
+    ///   is how `RelayClient` came to send its registrations wherever a relay
+    ///   pointed (#69, X-2a4bfee8b0), so a caller now has to ask for more.
     func boundedData(
         for request: URLRequest,
         limit: Int,
         overflow: BodyOverflow,
-        followsRedirect: @escaping @Sendable (URLRequest) -> Bool = { _ in true },
+        followsRedirect: (@Sendable (URLRequest) -> Bool)? = nil,
         checkResponse: @escaping @Sendable (URLResponse) throws -> Void = { _ in }
     ) async throws -> (data: Data, response: URLResponse, isTruncated: Bool) {
+        let first = request.url
         let reader = BoundedBodyReader(
-            limit: limit, overflow: overflow, followsRedirect: followsRedirect, checkResponse: checkResponse
+            limit: limit,
+            overflow: overflow,
+            followsRedirect: followsRedirect ?? { redirect in
+                first.map { SameOriginRedirect.allows(redirect.url, from: $0) } ?? false
+            },
+            checkResponse: checkResponse
         )
         // network-rule: this is the bounded read; the reader stops at `limit`.
         let task = dataTask(with: request)

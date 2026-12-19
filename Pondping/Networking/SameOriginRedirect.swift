@@ -31,6 +31,29 @@ nonisolated enum SameOriginRedirect {
         // requires ntfy's file route.
         return AttachmentOrigin.isSameOrigin(target, as: origin.absoluteString)
     }
+
+    /// `allows`, or, when `upgradingToHTTPS`, an `http` origin moved to
+    /// `https` on the same host and port (#69).
+    ///
+    /// `NtfyClient` used to follow every redirect without credentials, so an
+    /// `http` address a server upgrades to `https` kept working. That let a
+    /// server send the app's polls and stream, and the extension's
+    /// poll-by-ID, to any host, a LAN one included, with no tap
+    /// (F-6232a3b47f; W5, I8). The upgrade is the one move off the origin
+    /// worth keeping, and it reaches only the host the reader added. The
+    /// ports match when they're equal, or when both are their scheme's
+    /// default (80 to 443), which is what an upgrade looks like.
+    static func allows(_ target: URL?, from origin: URL, upgradingToHTTPS: Bool) -> Bool {
+        if allows(target, from: origin) { return true }
+        guard upgradingToHTTPS, let target,
+              origin.scheme?.lowercased() == "http", target.scheme?.lowercased() == "https",
+              var downgraded = URLComponents(url: target, resolvingAgainstBaseURL: false)
+        else { return false }
+        downgraded.scheme = "http"
+        if downgraded.port == 443 { downgraded.port = nil }
+        guard let compared = downgraded.url else { return false }
+        return allows(compared, from: origin)
+    }
 }
 
 /// `SameOriginRedirect` as a task delegate, for `URLSession.bytes(for:delegate:)`.
@@ -42,10 +65,14 @@ nonisolated final class SameOriginRedirectPolicy: NSObject, URLSessionTaskDelega
     /// external link, where the reader chose the host and nothing of theirs
     /// goes with the request.
     let isEnforced: Bool
+    /// Also follows an `http` origin's upgrade to `https` on its own host and
+    /// port: `NtfyClient` without credentials (#69).
+    let allowsHTTPSUpgrade: Bool
 
-    init(origin: URL, isEnforced: Bool = true) {
+    init(origin: URL, isEnforced: Bool = true, allowsHTTPSUpgrade: Bool = false) {
         self.origin = origin
         self.isEnforced = isEnforced
+        self.allowsHTTPSUpgrade = allowsHTTPSUpgrade
     }
 
     /// The completion-handler spelling, as in Pondscroll: the `async` form
@@ -57,6 +84,8 @@ nonisolated final class SameOriginRedirectPolicy: NSObject, URLSessionTaskDelega
         newRequest request: URLRequest,
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
-        completionHandler(!isEnforced || SameOriginRedirect.allows(request.url, from: origin) ? request : nil)
+        let follows = !isEnforced
+            || SameOriginRedirect.allows(request.url, from: origin, upgradingToHTTPS: allowsHTTPSUpgrade)
+        completionHandler(follows ? request : nil)
     }
 }

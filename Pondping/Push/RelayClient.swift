@@ -195,8 +195,15 @@ nonisolated struct RelayClient: Sendable {
             // Only the error code is read from the body, and the relay's
             // bodies are a few dozen bytes. A longer one is cut short, fails
             // to decode, and is handled by its status alone (#48).
+            //
+            // Redirects stay on the relay's origin (#69, X-2a4bfee8b0). These
+            // requests go out with no tap, and a 307 or 308 resends the
+            // method and body, so following anywhere let a relay aim the
+            // device's PUT and DELETE at any host, a LAN one included.
+            let origin = baseURL
             (data, response, _) = try await session.boundedData(
-                for: request, limit: Self.bodyLimit, overflow: .truncate
+                for: request, limit: Self.bodyLimit, overflow: .truncate,
+                followsRedirect: { SameOriginRedirect.allows($0.url, from: origin) }
             )
         } catch {
             throw .transport(error.localizedDescription)

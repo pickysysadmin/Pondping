@@ -235,17 +235,139 @@ struct HostileServerTests {
     }
 
     // THREAT-MODEL G4
-    @Test("Redirects on the server's own origin are followed with credentials, and anywhere without them")
+    @Test("Redirects on the server's own origin are followed, with credentials or without")
     func redirectsStillFollowed() async throws {
-        StubURLProtocol.installSequence([.redirect(to: URL(string: "https://NTFY.example.com:443/moved/json")!), .ok(Fixture.line("ntfy-message-full"))])
-        #expect(try await makeClient(.token("tk_secret")).poll(topics: ["alerts"]).count == 1)
-        #expect(StubURLProtocol.requests.map(\.url.path) == ["/alerts/json", "/moved/json"])
+        for credentials in [NtfyCredentials.token("tk_secret"), nil] {
+            StubURLProtocol.installSequence([.redirect(to: URL(string: "https://NTFY.example.com:443/moved/json")!), .ok(Fixture.line("ntfy-message-full"))])
+            #expect(try await makeClient(credentials).poll(topics: ["alerts"]).count == 1)
+            #expect(StubURLProtocol.requests.map(\.url.path) == ["/alerts/json", "/moved/json"])
+        }
+    }
 
-        // An `http` address a server upgrades to `https`, or moves: nothing of
-        // the reader's goes with it.
-        StubURLProtocol.installSequence([.redirect(to: URL(string: "https://elsewhere.example/alerts/json")!), .ok(Fixture.line("ntfy-message-full"))])
-        #expect(try await makeClient().poll(topics: ["alerts"]).count == 1)
-        #expect(StubURLProtocol.requests.map(\.url.host) == ["ntfy.example.com", "elsewhere.example"])
+    // THREAT-MODEL G4, I8
+    /// #55 still followed redirects anywhere without credentials, so a server
+    /// could aim the app's polls and stream, and the extension's poll-by-ID,
+    /// at a LAN host with no tap, and its answer was filed as the server's.
+    @Test("F-6232a3b47f: a request without credentials isn't redirected off the server: poll, single message, config and stream")
+    func f_6232a3b47f_redirectRefusedWithoutCredentials() async throws {
+        let client = makeClient()
+        let targets = [
+            "http://192.168.1.1/apply.cgi", "https://evil.example/alerts/json",
+            "http://ntfy.example.com/alerts/json", "https://ntfy.example.com:8443/alerts/json",
+        ]
+        for target in targets {
+            let redirect = StubExchange.redirect(to: URL(string: target)!)
+            StubURLProtocol.install { request in
+                request.url.absoluteString.hasPrefix("https://ntfy.example.com/") ? redirect : .ok(Fixture.line("ntfy-message-full"))
+            }
+            await #expect(throws: NtfyError.httpFailure(status: 302), "\(target)") {
+                try await client.poll(topics: ["alerts"])
+            }
+            // The extension's poll-by-ID (I8): it fetches from the stored server only.
+            await #expect(throws: NtfyError.httpFailure(status: 302), "\(target)") {
+                try await client.message(id: "sPs71M8A2T", topic: "backups")
+            }
+            await #expect(throws: NtfyError.httpFailure(status: 302), "\(target)") {
+                try await client.config()
+            }
+            #expect(StubURLProtocol.requests.count == 3, "one request each, none to \(target)")
+        }
+
+        StubURLProtocol.installSequence([.redirect(to: URL(string: "http://192.168.1.1/alerts/json")!), .stream([Fixture.line("ntfy-event-open")])])
+        await #expect(throws: NtfyError.httpFailure(status: 302)) {
+            for try await _ in client.stream(topics: ["alerts"]) {}
+        }
+        #expect(StubURLProtocol.requests.map(\.url.host) == ["ntfy.example.com"])
+    }
+
+    // THREAT-MODEL G4
+    /// The one redirect off the origin still followed without credentials:
+    /// an `http` address the server upgrades to `https` on its own host.
+    @Test("F-6232a3b47f: an http server's upgrade to https on its own host is still followed, and nothing else off it")
+    func f_6232a3b47f_httpsUpgrade() async throws {
+        let plain = try NtfyServerURL("http://ntfy.lan")
+        let client = NtfyClient(server: plain, credentials: nil, session: StubURLProtocol.makeSession())
+        for target in ["https://ntfy.lan/alerts/json", "https://NTFY.lan.:443/alerts/json"] {
+            StubURLProtocol.installSequence([.redirect(to: URL(string: target)!, status: 301), .ok(Fixture.line("ntfy-message-full"))])
+            #expect(try await client.poll(topics: ["alerts"]).count == 1, "\(target)")
+            #expect(StubURLProtocol.requests.map(\.url.scheme) == ["http", "https"])
+        }
+        StubURLProtocol.installSequence([.redirect(to: URL(string: "https://ntfy.lan/alerts/json")!, status: 301), .stream([Fixture.line("ntfy-message-full")])])
+        var streamed = 0
+        do {
+            for try await _ in client.stream(topics: ["alerts"]) { streamed += 1 }
+        } catch {
+            #expect(error as? NtfyError == .streamEnded)
+        }
+        #expect(streamed == 1)
+        #expect(StubURLProtocol.requests.map(\.url.scheme) == ["http", "https"])
+
+        let origin = URL(string: "http://ntfy.lan")!
+        let refused = [
+            "https://evil.example/alerts/json",   // another host
+            "https://ntfy.lan:8443/alerts/json",  // another port
+            "https://ntfy.lan.evil.example/x",    // a suffix isn't the host
+            "ftp://ntfy.lan/alerts/json",
+        ]
+        for target in refused {
+            #expect(!SameOriginRedirect.allows(URL(string: target), from: origin, upgradingToHTTPS: true), "\(target)")
+        }
+        let explicit = URL(string: "http://ntfy.lan:8080")!
+        #expect(SameOriginRedirect.allows(URL(string: "https://ntfy.lan:8080/x"), from: explicit, upgradingToHTTPS: true))
+        #expect(!SameOriginRedirect.allows(URL(string: "https://ntfy.lan/x"), from: explicit, upgradingToHTTPS: true))
+        #expect(!SameOriginRedirect.allows(URL(string: "http://ntfy.example.com/x"), from: URL(string: "https://ntfy.example.com")!, upgradingToHTTPS: true), "never a downgrade")
+        #expect(!SameOriginRedirect.allows(URL(string: "https://ntfy.lan/x"), from: origin, upgradingToHTTPS: false))
+
+        // With credentials the upgrade is refused too: the system would drop
+        // `Authorization`, and the 401 would read as a wrong password.
+        StubURLProtocol.installSequence([.redirect(to: URL(string: "https://ntfy.lan/alerts/json")!, status: 301), .ok(Fixture.line("ntfy-message-full"))])
+        let signedIn = NtfyClient(server: plain, credentials: .token("tk_secret"), session: StubURLProtocol.makeSession())
+        await #expect(throws: NtfyError.httpFailure(status: 301)) {
+            try await signedIn.poll(topics: ["alerts"])
+        }
+    }
+
+    // THREAT-MODEL G4
+    /// Registration goes out with no tap, and a 307 or 308 resends the
+    /// method and body, so a relay could aim the device's PUT or DELETE at
+    /// any host, a LAN one included.
+    @Test("X-2a4bfee8b0: a relay's registration PUT and DELETE aren't redirected off the relay")
+    func x_2a4bfee8b0_relayRedirectRefused() async throws {
+        let relay = RelayClient(baseURL: URL(string: "https://relay.example.com")!, session: StubURLProtocol.makeSession())
+        let registration = RelayRegistration(token: "ab12", platform: .ios, env: .sandbox, hashes: [])
+        for status in [307, 308] {
+            let redirect = StubExchange.redirect(to: URL(string: "http://192.168.1.1/cgi-bin/reset")!, status: status)
+            StubURLProtocol.install { request in request.url.host == "relay.example.com" ? redirect : .status(204) }
+            await #expect(throws: RelayError.rejected(status: status, code: nil)) {
+                try await relay.register(registration)
+            }
+            await #expect(throws: RelayError.rejected(status: status, code: nil)) {
+                try await relay.unregister(token: "ab12")
+            }
+            #expect(StubURLProtocol.requests.map(\.url.host) == ["relay.example.com", "relay.example.com"])
+            #expect(StubURLProtocol.requests.map(\.method) == ["PUT", "DELETE"])
+        }
+
+        // On the relay's own origin a redirect is still followed.
+        StubURLProtocol.installSequence([.redirect(to: URL(string: "https://relay.example.com/v2/registrations")!, status: 308), .status(204)])
+        try await relay.register(registration)
+        #expect(StubURLProtocol.requests.map(\.url.path) == ["/v1/registrations", "/v2/registrations"])
+    }
+
+    // THREAT-MODEL G4
+    @Test("X-2a4bfee8b0: a bounded read given no redirect rule stays on the request's origin")
+    func x_2a4bfee8b0_boundedReadDefault() async throws {
+        let session = StubURLProtocol.makeSession()
+        let request = URLRequest(url: URL(string: "https://ntfy.example.com/x")!)
+
+        StubURLProtocol.installSequence([.redirect(to: URL(string: "http://192.168.1.1/x")!, status: 307), .ok("lan")])
+        let refused = try await session.boundedData(for: request, limit: 1_024, overflow: .truncate)
+        #expect((refused.response as? HTTPURLResponse)?.statusCode == 307)
+        #expect(StubURLProtocol.requests.map(\.url.host) == ["ntfy.example.com"])
+
+        StubURLProtocol.installSequence([.redirect(to: URL(string: "https://ntfy.example.com/y")!, status: 307), .ok("same")])
+        let followed = try await session.boundedData(for: request, limit: 1_024, overflow: .truncate)
+        #expect(followed.data == Data("same".utf8))
     }
 
     // MARK: - Reported base_url (#49)

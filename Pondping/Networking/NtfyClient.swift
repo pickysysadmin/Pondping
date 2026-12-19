@@ -232,7 +232,7 @@ nonisolated struct NtfyClient: Sendable {
                     var query: [(String, String)] = []
                     if since != .none { query.append(("since", since.queryValue)) }
                     let request = makeRequest(url, query: query, timeout: Self.streamIdleTimeout)
-                    let redirects = SameOriginRedirectPolicy(origin: server.url, isEnforced: credentials != nil)
+                    let redirects = SameOriginRedirectPolicy(origin: server.url, allowsHTTPSUpgrade: credentials == nil)
                     // network-rule: a stream keeps no body; each line is capped at 1 MiB below.
                     let (bytes, response) = try await session.bytes(for: request, delegate: redirects)
                     try Self.check(response)
@@ -285,8 +285,9 @@ nonisolated struct NtfyClient: Sendable {
         }
     }
 
-    /// With credentials, a redirect is followed only on the added address's
-    /// origin, the house rule for a request that carries them (#55, #54).
+    /// A redirect is followed only on the added address's origin, the house
+    /// rule for a request that carries credentials (#55, #54), and since #69
+    /// for every request.
     ///
     /// #50 left `NtfyClient` on URLSession's default, which follows anywhere.
     /// Checked on macOS 27 against two loopback ports: the system drops
@@ -294,13 +295,20 @@ nonisolated struct NtfyClient: Sendable {
     /// 308, so nothing leaked. But the answer from the other host was still
     /// read as the server's messages, and the safety rested on a system
     /// behaviour nothing here pinned. A refusal hands back the 3xx, which
-    /// `check` makes a non-retryable `httpFailure`. Without credentials
-    /// redirects are still followed, so an `http` address that a server
-    /// upgrades to `https` keeps working.
+    /// `check` makes a non-retryable `httpFailure`.
+    ///
+    /// Without credentials #55 still followed anywhere, so that an `http`
+    /// address a server upgrades to `https` kept working. That let a server
+    /// point the app's polls and stream, and the extension's poll-by-ID, at
+    /// any host, one on the reader's LAN included, with no tap (F-6232a3b47f;
+    /// W5, I8). Now only that upgrade, on the same host and port, is followed
+    /// off the origin. With credentials it isn't: the system would drop
+    /// `Authorization` on it anyway, and the 401 that followed would read as
+    /// a wrong password rather than a redirect.
     private var followsRedirect: @Sendable (URLRequest) -> Bool {
-        guard credentials != nil else { return { _ in true } }
         let origin = server.url
-        return { SameOriginRedirect.allows($0.url, from: origin) }
+        let upgrades = credentials == nil
+        return { SameOriginRedirect.allows($0.url, from: origin, upgradingToHTTPS: upgrades) }
     }
 
     /// A truncated body up to its last newline. The line cut off by the

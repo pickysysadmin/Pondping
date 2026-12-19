@@ -26,7 +26,10 @@ the 3xx back to the caller. It's shared by the app and the extension.
 | Tapped download with credentials (own server) | Refused, so `Authorization` can't follow |
 | Tapped download without credentials (usually an external link) | Followed: the reader chose the file and nothing of theirs goes with it, as a browser would |
 | Confirmed `http` action | Refused |
-| `NtfyClient` request or stream with credentials (#55) | Refused; without credentials, followed |
+| `NtfyClient` request or stream with credentials (#55) | Refused |
+| `NtfyClient` request or stream without credentials (#69) | Refused, except `http` → `https` on the same host and port |
+| Relay registration `PUT` / `DELETE` (#69) | Refused |
+| Any other `boundedData` caller that passes no rule (#69) | Refused |
 
 **Where it's applied.**
 
@@ -40,7 +43,8 @@ the 3xx back to the caller. It's shared by the app and the extension.
 - `URLSession.boundedData` gained `followsRedirect`. Its `BoundedBodyReader` is the task's
   delegate, so the rule has to live there: a session-level delegate on `actionSession` would
   be shadowed, and `boundedData` would need a session-wide rule for `NtfyClient` and
-  `RelayClient`, which keep the default (follow; #55 later gave `NtfyClient` the rule when it carries credentials). The action passes
+  `RelayClient`, which kept the default (follow; #55 later gave `NtfyClient` the rule when
+  it carries credentials, and #69 gave it to both for every request). The action passes
   `MessageDetailView.followsActionRedirect`.
 - A refused action redirect shows "<label>: the server redirected to <host>, which Pondping
   didn't follow." (`MessageDetailView.actionStatus`), so the reader learns where it pointed
@@ -52,6 +56,51 @@ that redirects within itself, or a reverse proxy in front of it that does, is un
 **Not done.** Tapped external downloads still follow redirects anywhere: the external-host
 rule is about not contacting a host without a tap, and the tap is there. Following them
 only within the first host would break ordinary download links (CDNs, signed URLs).
+
+## Requests without credentials (#69)
+
+The second security audit (2026-12-18) found two paths still following redirects
+anywhere, because nothing of the reader's went with them:
+
+- **F-6232a3b47f, `NtfyClient` without credentials.** Polls, the stream, `/v1/config` and
+  the extension's poll-by-ID followed any 3xx, so a server (P5, or P4 on an `http` LAN
+  server) could make the app and the NSE send repeated GETs to any host and path, a LAN
+  host it can't reach itself included, with no tap. The other host's answer was filed as
+  the server's. For the NSE that's W5: it fetched from a host other than the stored server
+  (I8).
+- **X-2a4bfee8b0, relay registration.** `RelayClient.send` passed no rule, so a 307 or 308
+  from the relay (P3) resent the automatic `PUT` or `DELETE /v1/registrations`, with its
+  JSON body, to any host and path, a LAN one included.
+
+Carrying no credentials only means nothing leaks. The redirect still makes the device
+contact a host nobody chose, with no tap, which is the same defect #50 fixed for
+attachments.
+
+**The rule now.** Every `NtfyClient` request and stream, and every relay request, follows
+a redirect only on its own origin. `NtfyClient` without credentials also follows one move
+off it: `http` to `https` on the same host and port
+(`SameOriginRedirect.allows(_:from:upgradingToHTTPS:)`, and
+`SameOriginRedirectPolicy(allowsHTTPSUpgrade:)` for the stream). That's the case the old
+"follow anywhere" was kept for, an `http` address whose server upgrades it, and it reaches
+only the host the reader added. The ports match when they're equal (`http://h:8080` →
+`https://h:8080`) or both are their scheme's default (`http://h` → `https://h`). A downgrade,
+another port or another host is refused. With credentials even the upgrade is refused: the
+system would drop `Authorization` on it (#55), and the 401 that followed would read as a
+wrong password rather than a redirect. The reader can add the `https` address instead.
+
+**`boundedData`'s default** was `{ _ in true }`, which is how the relay came to follow
+anywhere without anyone choosing it. It's now nil, meaning the request's own origin, so a
+caller has to ask for more. `NtfyClient` and the `http` action pass their own rule, and
+`RelayClient` passes `SameOriginRedirect.allows` explicitly.
+
+A refused redirect hands the 3xx back. In `NtfyClient` it's a non-retryable `httpFailure`,
+and at the relay it's `RelayError.rejected`, which is shown and not retried; a relay has no
+reason to redirect its registrations off its own origin.
+
+Regression tests: `HostileServerTests` `f_6232a3b47f_redirectRefusedWithoutCredentials`
+(poll, poll-by-ID, config and stream, tagged I8), `f_6232a3b47f_httpsUpgrade` (followed on
+the same host, refused with credentials, and the rule's edges), and
+`x_2a4bfee8b0_relayRedirectRefused` and `x_2a4bfee8b0_boundedReadDefault`.
 
 ## Testing redirects with the stub
 

@@ -18,7 +18,7 @@ URL, an attachment host, HTTP headers) goes through:
 |---|---|---|
 | A body kept in memory | `URLSession.boundedData(for:limit:overflow:checkResponse:)` (`Networking/BoundedRead.swift`) | `27-response-size-limits.md` |
 | A number that becomes an integer or a `Duration` | `FixedWidthInteger(clampingFloor:)` and `BinaryFloatingPoint.finiteClamped(to:)` (`Networking/NetworkNumbers.swift`), `Date.wholeUnixSeconds`, or a check of its own right next to the conversion | `26-network-numbers.md` |
-| A request with credentials, or one the reader confirmed | `SameOriginRedirect` (`Networking/SameOriginRedirect.swift`) | `30-redirects.md` |
+| Any redirect: every request to a server or the relay (#69), and anything with credentials or that the reader confirmed | `SameOriginRedirect` (`Networking/SameOriginRedirect.swift`); `boundedData` applies it by default | `30-redirects.md` |
 | Anything that decides where credentials go, what downloads without a tap, or the push hash | the added address's origin; a reported `base_url` only through `NtfyServer.acceptedBaseURL` | `29-reported-base-url.md` |
 
 Never use a bare `URLSession.data(for:)`, `.data(from:)` or `.bytes(for:)` collected with
@@ -115,6 +115,8 @@ only makes sense end to end, and its `MARK` comments point at the rest. It runs 
 | Automatic download redirected off origin, with or without credentials; tap with credentials | `AttachmentFetcherTests` `f_a5c5535d99_*`, `credentialsRefuseOtherHost`; callers' flags in `AttachmentDownloaderTests`, `PushAttachmentLoaderTests` `f_3ddd8f45bc_*` |
 | Confirmed `http` action redirected to a LAN host | `HostileServerTests` `f_c4924de193_actionRedirectEndToEnd` (the real send path); the rule in `MessageTextTests`, `NtfyClientTests` |
 | `NtfyClient` with credentials redirected off the server (poll, message, config, stream) | `HostileServerTests` `credentialedRedirectRefused`, `credentialedStreamRedirectRefused`, `redirectsStillFollowed` |
+| `NtfyClient` without credentials redirected off the server, the NSE's poll-by-ID included; the `http` → `https` upgrade still followed (#69) | `HostileServerTests` `f_6232a3b47f_*` |
+| Relay registration PUT or DELETE redirected to a LAN host; `boundedData`'s default rule (#69) | `HostileServerTests` `x_2a4bfee8b0_*` |
 | `/v1/config` reporting another host, scheme or port | `HostileServerTests` `f_3cda03bf8d_reportedBaseURLEndToEnd`; `NtfyServerTests`, `SubscriptionManagerTests` `f_3cda03bf8d_*` |
 
 **What the suite changed.**
@@ -126,7 +128,9 @@ only makes sense end to end, and its `MARK` comments point at the rest. It runs 
   server's messages, and the safety rested on system behaviour nothing pinned. Now the house
   rule applies: `boundedData(followsRedirect:)` for every read and `SameOriginRedirectPolicy`
   for the stream. A refusal is `httpFailure(3xx)`, which isn't retried. Without credentials
-  redirects are still followed, so an `http` address a server upgrades to `https` works.
+  redirects were still followed, so an `http` address a server upgrades to `https` worked.
+  **Changed in #69:** without credentials only that upgrade is followed off the origin; see
+  `30-redirects.md`.
   The stub copies every header onto a redirected request, so a test can't show what the
   system strips; the tests check that the redirect isn't followed at all.
 - **`MessageDetailView.sendHTTPAction(_:session:)`** holds the `http` action's send, out of
