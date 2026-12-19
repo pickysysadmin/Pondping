@@ -120,6 +120,16 @@ final class AppEnvironment {
     let isPushEnabled: Bool
     private var storeChangeToken: Int32?
 
+    /// The reload after the extension's Darwin signal, folded and at most
+    /// once a second (#70, F-8bc93b04f3). Any process can post that signal,
+    /// as often as it likes, and each one used to start a full reload of its
+    /// own. A real extension writes once per push, so a second is no delay a
+    /// reader sees.
+    @ObservationIgnored
+    private lazy var extensionReload = CoalescedReload(minimumInterval: .seconds(1)) { [weak self] in
+        await self?.reloadAfterExtensionWrite()
+    }
+
     /// The topics the reader opted in to critical alerts (#15). Only shown and
     /// changed in a `CRITICAL_ALERTS` build; see
     /// `docs/notes/13-critical-alerts.md` before touching it.
@@ -324,10 +334,12 @@ final class AppEnvironment {
         self.attachments = attachments
 
         // Sync's writes are when new attachments arrive, so each one queues
-        // a sweep. Not awaited: a download mustn't hold up the next message.
+        // a sweep. Not awaited: a download mustn't hold up the next message,
+        // and nothing waits on the sweep either, or a server that keeps one
+        // running would leave a task per message waiting on it (#70).
         let syncDidChange: @MainActor () async -> Void = {
             await reload()
-            Task { await attachments.downloadPending() }
+            attachments.requestSweep()
         }
         let removeFiles: @MainActor (RemovalResult) -> Void = { attachments.removeFiles($0) }
         let pruner = RetentionPruner(
@@ -489,8 +501,10 @@ final class AppEnvironment {
         guard isPushEnabled else { return }
         PushTokenBroker.shared.listen(Self.tokenHandler(push))
         if storeChangeToken == nil {
+            // Not a task per signal: a flood of them leaves nothing waiting
+            // (#70).
             storeChangeToken = StoreChangeSignal.observe { [weak self] in
-                Task { await self?.extensionDidChangeStore() }
+                self?.extensionReload.request()
             }
         }
         // The welcome asks for permission itself, after it has said what
@@ -639,15 +653,22 @@ final class AppEnvironment {
         return check
     }
 
-    /// The extension stored a message (or its image). Both panes reload, and
-    /// the download queue looks again for anything the extension left.
+    /// The extension stored a message (or its image), or might have while
+    /// the app was away. Returns once a reload that started after the call
+    /// has finished, through `extensionReload` like the signal (#70).
     func extensionDidChangeStore() async {
+        await extensionReload()
+    }
+
+    /// Both panes reload, and the download queue looks again for anything
+    /// the extension left.
+    private func reloadAfterExtensionWrite() async {
         await sidebar.load()
         await messageList.load()
         await refreshMenuBar()
         await Self.updateBadge(store: store)
         pushCheck.checkExtensionArrival()
-        Task { await attachments.downloadPending() }
+        attachments.requestSweep()
     }
 
     /// Back in front, which can be after the extension wrote while the app
@@ -693,7 +714,7 @@ final class AppEnvironment {
     /// points to, then downloads anything an earlier launch didn't finish.
     func startAttachments() async {
         await attachments.removeOrphans()
-        Task { await attachments.downloadPending() }
+        attachments.requestSweep()
     }
 
     /// A retention setting or a topic's override changed (#11). The next
@@ -701,7 +722,7 @@ final class AppEnvironment {
     /// because a longer attachment setting brings files back into it.
     func retentionDidChange() {
         pruner.rulesDidChange()
-        Task { await attachments.downloadPending() }
+        attachments.requestSweep()
     }
 
     /// The sidebar's "Delete Messages After" menu (#11). Unlike Settings' pickers,

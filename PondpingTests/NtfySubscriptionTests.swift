@@ -58,8 +58,14 @@ struct NtfySubscriptionTests {
         StubURLProtocol.requests.filter { $0.path.hasPrefix("/\(topic)/") }
     }
 
-    private func makeSubscription(since: NtfySince = .none, topic: String, log: SleepLog) -> NtfySubscription {
-        let client = NtfyClient(server: server, session: StubURLProtocol.makeSession())
+    private func makeSubscription(
+        since: NtfySince = .none,
+        topic: String,
+        log: SleepLog,
+        bufferLimit: Int = NtfyClient.maxBufferedStreamLines
+    ) -> NtfySubscription {
+        var client = NtfyClient(server: server, session: StubURLProtocol.makeSession())
+        client.streamBufferLimit = bufferLimit
         var subscription = NtfySubscription(client: client, topics: [topic], since: since)
         subscription.sleep = { log.record($0) }
         return subscription
@@ -237,6 +243,65 @@ struct NtfySubscriptionTests {
         }
         #expect(Self.requests(on: topic).count == 1)
         #expect(log.delays.isEmpty)
+    }
+
+    /// F-8460456293 (#70): a server can write lines far faster than sync
+    /// stores them, and used to fill two unbounded buffers. Now the stream
+    /// holds `streamBufferLimit` lines, and past that reconnects from the
+    /// last message the consumer took. This server writes 40 messages at
+    /// once on every connection, replaying from `since=` as ntfy does, to a
+    /// consumer that stops for a while after `open` as sync does for its
+    /// catch-up. Every message must arrive once, in order, over more than
+    /// one connection, with no backoff and no `.disconnected` in between.
+    @Test("F-8460456293: a flood faster than the consumer reconnects from the last message taken, losing none")
+    func f_8460456293_floodReconnectsFromLastTaken() async throws {
+        let topic = "flood-only"
+        let total = 40
+        Self.serve(topic) { request in
+            let since = request.queryValue("since").flatMap { Int($0.dropFirst()) } ?? 0
+            let lines = [Fixture.line("ntfy-event-open")] + (since + 1 ... total).map { Self.messageLine("m\($0)") }
+            return .stream(lines, then: .timedOut)
+        }
+        defer { StubURLProtocol.reset() }
+
+        let log = SleepLog()
+        let subscription = makeSubscription(topic: topic, log: log, bufferLimit: 4)
+        var events: [NtfySubscription.Event] = []
+        var ids: [String] = []
+        var hasPaused = false
+        for await event in subscription.events() {
+            events.append(event)
+            if case .connected = event, !hasPaused {
+                // Sync's catch-up poll: long enough for the stream to fill.
+                hasPaused = true
+                try await Task.sleep(for: .milliseconds(300))
+            }
+            if case .message(let message) = event {
+                ids.append(message.id)
+                if ids.count == total { break }
+            }
+        }
+
+        #expect(ids == (1 ... total).map { "m\($0)" })
+        let requests = Self.requests(on: topic)
+        #expect(requests.count >= 2, "the first connection should have overflowed")
+        // Each reconnect resumed from the last message handed on before it.
+        var lastTaken: String?
+        var connection = 0
+        for event in events {
+            switch event {
+            case .connected:
+                if connection < requests.count {
+                    #expect(requests[connection].queryValue("since") == lastTaken, "connection \(connection)")
+                }
+                connection += 1
+            case .message(let message):
+                lastTaken = message.id
+            default:
+                Issue.record("an overflow isn't a failure: got \(event)")
+            }
+        }
+        #expect(log.delays.isEmpty, "an overflow after progress reconnects without a backoff")
     }
 
     @Test("Cancelling the consumer closes the connection and ends the stream")

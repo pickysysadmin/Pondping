@@ -68,6 +68,10 @@ nonisolated struct NtfyClient: Sendable {
     /// at 1 MiB took over ten seconds; the tests prove it at 4 KiB instead.
     var lineLimit = NtfyClient.maxLineBytes
 
+    /// How many decoded lines `stream` holds for a consumer that hasn't
+    /// taken them yet, `maxBufferedStreamLines` everywhere but the tests.
+    var streamBufferLimit = NtfyClient.maxBufferedStreamLines
+
     /// A poll answers in one response. Thirty seconds is ntfy-ios's figure.
     static let pollTimeout: TimeInterval = 30
 
@@ -84,6 +88,17 @@ nonisolated struct NtfyClient: Sendable {
     /// by default and attachments travel separately, so 1 MB leaves plenty of
     /// room for a server configured generously, while keeping memory bounded.
     static let maxLineBytes = 1 << 20
+
+    /// The most decoded lines a stream holds before its consumer takes them
+    /// (#70, F-8460456293). Sync stores one message at a time and, when a
+    /// stream opens, waits for a catch-up poll first, while the socket is
+    /// read as fast as the server writes. Unbounded, a server sending lines
+    /// faster than that (or holding the catch-up open) grew memory until
+    /// jetsam killed the app. At the line cap this is at most 64 MiB, and
+    /// ntfy's own 4 KB messages make it about 256 KB. Past it the connection
+    /// ends with `streamOverflow` and `NtfySubscription` reconnects from the
+    /// last message sync took, so a burst costs a reconnect, not a message.
+    static let maxBufferedStreamLines = 64
 
     /// The most of a poll read into memory (#48). ntfy caches 12 hours by
     /// default, and a busy topic's backlog at 4 KB a message plus its JSON is
@@ -224,8 +239,12 @@ nonisolated struct NtfyClient: Sendable {
     /// the connection cleanly, and throws whatever `URLSession` throws when
     /// it drops. It never reconnects. Cancelling the consuming task closes
     /// the connection.
+    ///
+    /// It holds at most `streamBufferLimit` lines the consumer hasn't taken.
+    /// The line after that ends the stream with `NtfyError.streamOverflow`,
+    /// once the consumer has taken the ones held (#70).
     func stream(topics: [String], since: NtfySince = .none) -> AsyncThrowingStream<NtfyMessage, any Error> {
-        AsyncThrowingStream { continuation in
+        AsyncThrowingStream(bufferingPolicy: .bufferingOldest(streamBufferLimit)) { continuation in
             let task = Task {
                 do {
                     let url = try server.url(topics: topics, suffix: "json")
@@ -241,7 +260,7 @@ nonisolated struct NtfyClient: Sendable {
                     for try await byte in bytes {
                         if byte == 0x0A {
                             if let message = Self.decodeLine(line) {
-                                continuation.yield(message)
+                                try Self.hand(message, to: continuation)
                             }
                             line.removeAll(keepingCapacity: true)
                         } else {
@@ -252,7 +271,7 @@ nonisolated struct NtfyClient: Sendable {
                         }
                     }
                     if let message = Self.decodeLine(line) {
-                        continuation.yield(message)
+                        try Self.hand(message, to: continuation)
                     }
                     continuation.finish(throwing: NtfyError.streamEnded)
                 } catch {
@@ -260,6 +279,16 @@ nonisolated struct NtfyClient: Sendable {
                 }
             }
             continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    /// Buffers one line for the stream's consumer, or throws
+    /// `streamOverflow` when the buffer is full, which closes the connection
+    /// (#70). Dropping the line and reading on would leave a gap the
+    /// reconnect couldn't see.
+    private static func hand(_ message: NtfyMessage, to continuation: AsyncThrowingStream<NtfyMessage, any Error>.Continuation) throws {
+        if case .dropped = continuation.yield(message) {
+            throw NtfyError.streamOverflow
         }
     }
 

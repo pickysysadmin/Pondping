@@ -33,6 +33,13 @@ nonisolated enum NtfyError: Error, Equatable, Sendable {
     /// The stream ended without an error. A server restart does this.
     case streamEnded
 
+    /// The app fell behind a stream: more lines arrived than
+    /// `NtfyClient.streamBufferLimit` while sync was still storing earlier
+    /// ones (#70). The connection is closed rather than buffering without
+    /// limit, and `NtfySubscription` reconnects from the last message it
+    /// handed on, so nothing is lost.
+    case streamOverflow
+
     /// Retrying the same request can succeed. A refused credential or a 4xx
     /// can't, and retrying one would just hammer the server.
     var isRetryable: Bool {
@@ -41,7 +48,7 @@ nonisolated enum NtfyError: Error, Equatable, Sendable {
             false
         case .httpFailure(let status):
             status >= 500 || status == 408 || status == 429
-        case .malformedResponse, .streamEnded:
+        case .malformedResponse, .streamEnded, .streamOverflow:
             true
         }
     }
@@ -62,6 +69,8 @@ extension NtfyError: LocalizedError {
             "The server sent a response Pondping couldn't read: \(detail)"
         case .streamEnded:
             "The server closed the connection."
+        case .streamOverflow:
+            "The server sent messages faster than Pondping could store them."
         }
     }
 }

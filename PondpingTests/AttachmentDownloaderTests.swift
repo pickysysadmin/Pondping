@@ -396,6 +396,52 @@ struct AttachmentDownloaderTests {
         #expect(try await store.messagesAwaitingAttachment(now: clock.now).isEmpty)
     }
 
+    /// X-ed0ad5db3f (#70): sync asks for a sweep after every message, and
+    /// each request used to be a task awaiting the running sweep, which a
+    /// server can keep running as long as it likes. `requestSweep()` is
+    /// synchronous, so it can't leave anything waiting; what's left to pin
+    /// is that the requests made during a sweep still send it round once
+    /// more, and only once.
+    @Test("X-ed0ad5db3f: sweep requests during a running sweep leave nothing waiting and fold into one more pass")
+    func x_ed0ad5db3f_requestsFoldIntoTheRunningSweep() async throws {
+        let downloader = makeDownloader()
+        try await receive("a1", attachment("a.png"))
+        let (started, startedSignal) = AsyncStream.makeStream(of: Void.self)
+        let (release, releaseSignal) = AsyncStream.makeStream(of: Void.self)
+        let fetches = LockedCounter()
+        fetcher.whileDownloading {
+            // Only the first download is held, as a trickling server would.
+            guard fetches.next() == 0 else { return }
+            startedSignal.yield()
+            for await _ in release {}
+        }
+
+        downloader.requestSweep()
+        var startedIterator = started.makeAsyncIterator()
+        _ = await startedIterator.next()
+
+        // A burst of streamed messages while the sweep is held, one with a
+        // new attachment.
+        try await receive("a2", attachment("b.png"))
+        for _ in 0 ..< 500 { downloader.requestSweep() }
+        releaseSignal.finish()
+
+        // The second pass fetches a2 with no further call.
+        var polls = 0
+        while try await !store.messagesAwaitingAttachment(now: clock.now).isEmpty, polls < 400 {
+            polls += 1
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(try await store.messagesAwaitingAttachment(now: clock.now).isEmpty)
+        #expect(fetcher.requests.map(\.url.lastPathComponent) == ["a.png", "b.png"])
+
+        // The sweep has ended and cleared itself: the next request starts a
+        // new one rather than marking a finished task.
+        try await receive("a3", attachment("c.png"))
+        await downloader.downloadPending()
+        #expect(fetcher.requests.count == 3)
+    }
+
     @Test("A download whose message changed attachment meanwhile is thrown away")
     func raceWithUpdate() async throws {
         let downloader = makeDownloader()

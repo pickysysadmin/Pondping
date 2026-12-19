@@ -87,6 +87,39 @@ struct HostileServerTests {
         #expect(NtfyClient.maxLineBytes == 1 << 20)
     }
 
+    // MARK: - Floods (#70)
+    //
+    // The subscription reconnecting from the last message taken, losing
+    // none: `NtfySubscriptionTests` (`f_8460456293_*`). The sweep requests
+    // that left a task each: `AttachmentDownloaderTests`
+    // (`x_ed0ad5db3f_*`). The Darwin signal's reloads: `CoalescedReloadTests`
+    // (`f_8bc93b04f3_*`).
+
+    @Test("F-8460456293: a stream holds at most its buffer limit for a consumer that isn't taking lines, then ends")
+    func f_8460456293_streamBufferIsBounded() async throws {
+        let lines = (1 ... 200).map {
+            Self.line(#"{"id":"m\#($0)","time":1700000100,"event":"message","topic":"alerts","message":"x"}"#)
+        }
+        StubURLProtocol.install { _ in .stream(lines, then: .timedOut) }
+        var client = makeClient()
+        client.streamBufferLimit = 4
+        #expect(makeClient().streamBufferLimit == NtfyClient.maxBufferedStreamLines)
+
+        let stream = client.stream(topics: ["alerts"])
+        var iterator = stream.makeAsyncIterator()
+        // A consumer busy elsewhere, as sync is during its catch-up.
+        try await Task.sleep(for: .milliseconds(300))
+        var received: [String] = []
+        do {
+            while let message = try await iterator.next() { received.append(message.id) }
+            Issue.record("the stream should have ended with an overflow")
+        } catch {
+            #expect(error as? NtfyError == .streamOverflow)
+        }
+        #expect(received == ["m1", "m2", "m3", "m4"])
+        #expect(StubURLProtocol.requests.count == 1)
+    }
+
     // MARK: - Bad numbers (#46)
     //
     // `Retry-After` as NaN, ±infinity, ±1e30, empty and garbage: through

@@ -12,7 +12,7 @@ import Observation
 /// server stops serving the file. The local copy stays until the message
 /// itself is deleted or pruned (#11).
 ///
-/// **Every write goes through one queue.** Sync calls `downloadPending()`
+/// **Every write goes through one queue.** Sync calls `requestSweep()`
 /// after it writes messages, and the queue is whatever
 /// `messagesAwaitingAttachment` returns, so a catch-up, the live stream, a
 /// policy change and a relaunch after a failed download all take the same
@@ -136,22 +136,43 @@ final class AttachmentDownloader {
     /// that, the app is suspended mid-download, the request fails as a
     /// network error, and the file counts as failed until the next launch.
     func downloadPending() async {
-        let task: Task<Void, Never>
-        let startedHere: Bool
-        if let sweepTask {
-            needsAnotherSweep = true
-            (task, startedHere) = (sweepTask, false)
-        } else {
-            task = Task { await sweep() }
-            sweepTask = task
-            startedHere = true
-        }
+        let task = startOrExtendSweep()
         await withTaskCancellationHandler {
             await task.value
         } onCancel: {
             task.cancel()
         }
-        if startedHere { sweepTask = nil }
+    }
+
+    /// `downloadPending()` for a caller that doesn't wait for the files:
+    /// starts a sweep, or asks the running one to go round once more, and
+    /// returns at once (#70, X-ed0ad5db3f).
+    ///
+    /// Sync and the extension's signal call this after every write. They
+    /// used to start a task apiece that awaited the running sweep, and a
+    /// server can keep a sweep running for as long as it likes (trickled
+    /// bytes, new attachments that send it round again), so a live stream
+    /// left one suspended task per message until jetsam. Background refresh
+    /// still awaits `downloadPending()`, because it has to (#33).
+    func requestSweep() {
+        _ = startOrExtendSweep()
+    }
+
+    /// The running sweep, marked to go round again, or a new one. The task
+    /// clears `sweepTask` itself, in the same step as its last check of
+    /// `needsAnotherSweep`, so a request can't land between the two and be
+    /// lost.
+    private func startOrExtendSweep() -> Task<Void, Never> {
+        if let sweepTask {
+            needsAnotherSweep = true
+            return sweepTask
+        }
+        let task = Task {
+            await sweep()
+            sweepTask = nil
+        }
+        sweepTask = task
+        return task
     }
 
     /// The reader changed the policy or the size limit. Earlier failures may
@@ -183,7 +204,9 @@ final class AttachmentDownloader {
                   let pending = try? await messages.messagesAwaitingAttachment(now: now()),
                   !pending.isEmpty,
                   let servers = try? await subscriptions.servers(),
-                  let all = try? await subscriptions.subscriptions() else { return }
+                  // `continue` in a repeat-while goes to its condition, so
+                  // a request that arrived during these reads still counts.
+                  let all = try? await subscriptions.subscriptions() else { continue }
             let serverByID = Dictionary(servers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let serverBySubscription = Dictionary(
                 all.compactMap { subscription in serverByID[subscription.serverID].map { (subscription.id, $0) } },

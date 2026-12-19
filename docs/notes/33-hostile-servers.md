@@ -109,6 +109,7 @@ only makes sense end to end, and its `MARK` comments point at the rest. It runs 
 | `http` action answering 4 MB: reads 64 KiB, shows the status | `HostileServerTests` `f_8d2fa7f753_actionHugeBody`; session limits in `MessageTextTests` |
 | Download size cap while reading, tap limit, 1 GB ceiling, 30-minute timeout | `AttachmentFetcherTests`, `AttachmentPolicyTests` `f_e6931625cc_*` |
 | Stream line past its cap | `HostileServerTests` `streamLineCap` |
+| Stream lines arriving faster than sync stores them: at most 64 held, then a reconnect from the last message taken; sweep requests and Darwin signals that left a task each (#70, `38-floods.md`) | `HostileServerTests` `f_8460456293_streamBufferIsBounded`; `NtfySubscriptionTests` `f_8460456293_*`; `AttachmentDownloaderTests` `x_ed0ad5db3f_*`; `CoalescedReloadTests` `f_8bc93b04f3_*` |
 | `Retry-After` NaN, ±inf, ±1e30, 1e300, -1, empty, blank, garbage | `PushRegistrarTests` (`F-090cf8c398 / F-6e2248da43`) |
 | `open` time at `Int64.max` / `Int64.min`, then `since=` | `NtfySubscriptionTests` X-41f8b4cc49; `HostileServerTests` `x_41f8b4cc49_openTimeNearInt64Min` |
 | Message `time`, `expires`, `priority`, attachment `size`/`expires` at the ends of their types, through decode, store, marker, prune, cap, day groups, formatting, attachment decision, re-encoding | `HostileServerTests` `extremeMessageNumbers` |

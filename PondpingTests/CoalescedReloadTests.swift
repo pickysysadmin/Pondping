@@ -57,6 +57,49 @@ struct CoalescedReloadTests {
         await second.value
         #expect(state.seen == [0, 1])
     }
+
+    /// F-8bc93b04f3 (#70): any process can post the extension's Darwin
+    /// signal, and each post started a full reload of its own. Through
+    /// `request()` a flood costs the run under way plus one, and leaves no
+    /// task waiting.
+    @Test("F-8bc93b04f3: a flood of requests during a run costs one more run and leaves nothing waiting")
+    func f_8bc93b04f3_requestsFold() async {
+        let gate = Gate()
+        let reload = CoalescedReload { await gate.wait() }
+        reload.request()
+        while reload.runs == 0 { await Task.yield() }
+        for _ in 0 ..< 1_000 { reload.request() }
+        gate.open()
+        // Called before the first run has resumed, so it joins the flood;
+        // once it's back, that single run has been and gone.
+        await reload()
+        #expect(reload.runs == 2, "the first run, then one for the flood and this call together")
+    }
+
+    /// F-8bc93b04f3 (#70): folding alone still let a steady stream of posts
+    /// keep the main actor reloading back to back. With a minimum interval
+    /// each run waits out the rest of it after the last one ended.
+    @Test("F-8bc93b04f3: runs are spaced by the minimum interval, and the first isn't delayed")
+    func f_8bc93b04f3_minimumInterval() async {
+        let sleeps = SleepLog()
+        let reload = CoalescedReload(minimumInterval: .seconds(1), sleep: { sleeps.values.append($0) }) {}
+        await reload()
+        #expect(sleeps.values.isEmpty, "the first run starts at once")
+
+        for _ in 0 ..< 100 { reload.request() }
+        await reload()
+        #expect(reload.runs == 2, "the flood and the awaited call share one run")
+        #expect(sleeps.values.count == 1)
+        if let wait = sleeps.values.first {
+            #expect(wait > .milliseconds(500) && wait <= .seconds(1), "waited \(wait)")
+        }
+    }
+}
+
+/// The waits a `CoalescedReload` asked for, without waiting them out.
+@MainActor
+private final class SleepLog {
+    var values: [Duration] = []
 }
 
 /// What the store held, and what each run saw of it.
