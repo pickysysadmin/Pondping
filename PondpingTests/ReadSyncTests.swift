@@ -216,6 +216,37 @@ struct ReadSyncTests {
         #expect(try await queued().isEmpty)
     }
 
+    @Test("F-95a04306b9: one server's retryable refusal, with far-future times, doesn't hold up another server's clears")
+    func F_95a04306b9_otherServersStillSync() async throws {
+        let hostile = try await store.addServer(try NtfyServerURL("https://hostile.example.com"), authKind: .none, usesRelay: true)
+        let flood = try await store.addSubscription(topic: "flood", serverID: hostile.id)
+        // More than a batch, all newer than anything else, so they fill
+        // every fetch of a queue ordered newest first.
+        let year3000 = 32_503_680_000
+        let count = OutboxSender.batchSize + 5
+        try await store.upsert(
+            (0..<count).map { ntfyEvent("h\($0)", topic: "flood", time: year3000 + $0) },
+            subscriptionID: flood.id, advancesSyncMarker: true
+        )
+        try await store.upsert([ntfyEvent("b1", topic: "backups")], subscriptionID: backups.id, advancesSyncMarker: true)
+        try await store.markAllRead(in: .all, through: .distantFuture)
+        stub.clearHandler = { clear in
+            if clear.server == "https://hostile.example.com" { throw NtfyError.httpFailure(status: 503) }
+        }
+        let sender = makeSender()
+
+        await sender.send()
+
+        #expect(stub.clears.filter { $0.topic == "flood" }.count == 1, "one try per drain, not one per row")
+        #expect(stub.clears.contains(StubNtfyAPI.Clear(server: "https://ntfy.example.com", topic: "backups", sequenceID: "b1")))
+        #expect(try await queued().count == count, "the refusing server's clears wait")
+        #expect(sender.isRetryScheduled)
+
+        stub.clearHandler = { _ in }
+        await sender.send()
+        #expect(try await queued().isEmpty)
+    }
+
     @Test("Switched off, the queue is emptied without sending")
     func disabledPurges() async throws {
         try await store.upsert([ntfyEvent("a1")], subscriptionID: alerts.id, advancesSyncMarker: true)

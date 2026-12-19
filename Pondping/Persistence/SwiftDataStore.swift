@@ -478,9 +478,12 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         try modelContext.save()
     }
 
-    func pendingDeletes(deletedBefore cutoff: Date, limit: Int) throws -> [PendingDeleteSnapshot] {
+    func pendingDeletes(deletedBefore cutoff: Date, limit: Int, excluding skipped: Set<UUID>) throws -> [PendingDeleteSnapshot] {
+        let skipped = Array(skipped)
         var descriptor = FetchDescriptor<DeletedMessage>(
-            predicate: #Predicate { $0.awaitsServerDelete && $0.deletedAt < cutoff },
+            predicate: #Predicate {
+                $0.awaitsServerDelete && $0.deletedAt < cutoff && !skipped.contains($0.subscriptionID)
+            },
             sortBy: [SortDescriptor(\.messageTime, order: .reverse)]
         )
         descriptor.fetchLimit = limit
@@ -525,8 +528,10 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
 
     // MARK: - Read sync (#28)
 
-    func pendingClears(limit: Int) throws -> [PendingClearSnapshot] {
+    func pendingClears(limit: Int, excluding skipped: Set<UUID>) throws -> [PendingClearSnapshot] {
+        let skipped = Array(skipped)
         var descriptor = FetchDescriptor<PendingClear>(
+            predicate: #Predicate { !skipped.contains($0.subscriptionID) },
             sortBy: [SortDescriptor(\.messageTime, order: .reverse)]
         )
         descriptor.fetchLimit = limit
@@ -659,16 +664,25 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     /// Two passes. Read messages first: the boundary is the time of the
     /// oldest read message that stays, and everything read before it goes. If
     /// there weren't enough read messages, the second pass does the same over
-    /// every message, which takes the oldest unread ones. A strict `<` keeps
-    /// every message in the boundary's second, so the topic may sit a few
-    /// over the limit, never under it. The caller writes tombstones and saves.
+    /// every message, which takes the oldest unread ones. The caller writes
+    /// tombstones and saves.
+    ///
+    /// **Ties go by identity (#72).** A strict `<` keeps every message in the
+    /// boundary's second. The server picks `time`, so a flood that gives every
+    /// message the same one left the batch delete with nothing to match, and
+    /// the cap bounded nothing (audit finding F-6cd1d9c628). What's still
+    /// over after the batch delete goes by row, oldest first by
+    /// `(time, ntfyID)`: only the ids are fetched, and in sync and the
+    /// extension the leftover is at most the batch just stored.
     private func trimRows(subscriptionID: UUID, keeping limit: Int) throws -> RemovalResult {
         var result = RemovalResult()
-        for readOnly in [true, false] {
-            let count = try modelContext.fetchCount(FetchDescriptor<Message>(
+        func excessCount() throws -> Int {
+            try modelContext.fetchCount(FetchDescriptor<Message>(
                 predicate: #Predicate { $0.subscriptionID == subscriptionID }
-            ))
-            let excess = count - max(limit, 0)
+            )) - max(limit, 0)
+        }
+        for readOnly in [true, false] {
+            let excess = try excessCount()
             guard excess > 0 else { break }
             var oldestKept = FetchDescriptor<Message>(
                 predicate: #Predicate { message in
@@ -683,12 +697,28 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
             // the excess, so every one of them goes.
             let cutoff = try modelContext.fetch(oldestKept).first?.time ?? .distantFuture
             result.merge(try deleteMessages(subscriptionID: subscriptionID, olderThan: cutoff, readOnly: readOnly))
+
+            let tied = try excessCount()
+            guard tied > 0 else { break }
+            var oldest = FetchDescriptor<Message>(
+                predicate: #Predicate { message in
+                    message.subscriptionID == subscriptionID && (!readOnly || message.isRead)
+                },
+                sortBy: [SortDescriptor(\.time), SortDescriptor(\.ntfyID)]
+            )
+            oldest.fetchLimit = tied
+            oldest.propertiesToFetch = [\.ntfyID]
+            let ids = try modelContext.fetch(oldest).map(\.ntfyID)
+            if !ids.isEmpty {
+                result.merge(try deleteMessages(subscriptionID: subscriptionID, ntfyIDs: ids, readOnly: readOnly))
+            }
         }
         return result
     }
 
     /// Deletes a subscription's messages: all of them, only those older than
-    /// `cutoff`, and with `readOnly`, only read ones. Collects the attachment
+    /// `cutoff`, only those in `ntfyIDs` (the cap's ties, #72), and with
+    /// `readOnly`, only read ones. Collects the attachment
     /// paths first, because a bulk delete runs against the store and returns
     /// nothing.
     ///
@@ -704,14 +734,18 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     private func deleteMessages(
         subscriptionID: UUID,
         olderThan cutoff: Date? = nil,
+        ntfyIDs: [String]? = nil,
         readOnly: Bool = false,
         leavesTombstones: Bool = true
     ) throws -> RemovalResult {
         let anyAge = cutoff == nil
         let cutoff = cutoff ?? .distantPast
+        let anyID = ntfyIDs == nil
+        let ntfyIDs = ntfyIDs ?? []
         let predicate = #Predicate<Message> { message in
             message.subscriptionID == subscriptionID
                 && (anyAge || message.time < cutoff)
+                && (anyID || ntfyIDs.contains(message.ntfyID))
                 && (!readOnly || message.isRead)
         }
 
@@ -729,6 +763,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
             unpassed = try modelContext.fetch(FetchDescriptor<Message>(predicate: #Predicate { message in
                 message.subscriptionID == subscriptionID
                     && (anyAge || message.time < cutoff)
+                    && (anyID || ntfyIDs.contains(message.ntfyID))
                     && (!readOnly || message.isRead)
                     && (anyTime || message.time >= since)
             })).map(\.record)
@@ -737,6 +772,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         var withFiles = FetchDescriptor<Message>(predicate: #Predicate { message in
             message.subscriptionID == subscriptionID
                 && (anyAge || message.time < cutoff)
+                && (anyID || ntfyIDs.contains(message.ntfyID))
                 && (!readOnly || message.isRead)
                 && message.attachmentLocalPath != nil
         })

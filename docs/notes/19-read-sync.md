@@ -117,11 +117,12 @@ per batch, and reloads servers and subscriptions for each batch. Responses:
 | 401/403 | The row goes, and the topic is skipped **for this launch**. Read-only credentials are the server's choice, not an error to show |
 | 404/405 | The row goes, and the whole server is skipped for this launch. It's older than 2.16 |
 | Another non-retryable 4xx, or an invalid sequence id | The row goes |
-| 429, 5xx, 408, `URLError` | Everything stays, the drain stops, and a retry is scheduled after 30 s, 60 s, 2, 5, then 10 min |
+| 429, 5xx, 408, `URLError` | That server's rows stay and are skipped for the rest of the drain; once it's done, a retry is scheduled after 30 s, 60 s, 2, 5, then 10 min |
 
-**Stopping on a retryable failure** rather than moving to the next row keeps a rate limit from
-being hammered. With a second server, the first server's 429 delays the second one's clears
-too. That's acceptable at one or two servers.
+**Skipping the server on a retryable failure** rather than moving to its next row keeps a rate
+limit from being hammered. Until #72 the whole drain stopped, so one server's 429 held up every
+other server's clears, and a hostile server could keep that up for good. Now only its own rows
+wait (`40-outbox-and-cap-ties.md`).
 
 **Triggers:**
 - A change of `sidebar.totalUnread` in `RootView`, which is how every in-app read shows up.

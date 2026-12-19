@@ -165,8 +165,10 @@ nonisolated protocol MessageStore: Sendable {
     func restore(_ deleted: DeletedMessages) async throws
 
     /// Server deletes to send (#42), newest message first, for messages
-    /// deleted before `deletedBefore`: the end of the undo window.
-    func pendingDeletes(deletedBefore: Date, limit: Int) async throws -> [PendingDeleteSnapshot]
+    /// deleted before `deletedBefore`: the end of the undo window. None from
+    /// the `excluding` subscriptions: their server asked to be tried later
+    /// (#72), and the rest of the queue mustn't wait behind them.
+    func pendingDeletes(deletedBefore: Date, limit: Int, excluding: Set<UUID>) async throws -> [PendingDeleteSnapshot]
 
     /// Marks server deletes as done with: sent, refused for good, or no longer
     /// wanted. The tombstones stay until the sync marker passes them.
@@ -191,8 +193,9 @@ nonisolated protocol MessageStore: Sendable {
     /// sent after the unread, from any device, still wins.
     func markRead(sequenceIDs: [String], clearedAt: Date, subscriptionID: UUID) async throws
 
-    /// The reads still to be sent as clears (#28), for messages newest first.
-    func pendingClears(limit: Int) async throws -> [PendingClearSnapshot]
+    /// The reads still to be sent as clears (#28), for messages newest first,
+    /// none from the `excluding` subscriptions (#72, as `pendingDeletes`).
+    func pendingClears(limit: Int, excluding: Set<UUID>) async throws -> [PendingClearSnapshot]
 
     /// Forgets queued clears: sent, refused for good, or no longer wanted.
     func removePendingClears(_ clears: [PendingClearSnapshot]) async throws
@@ -260,5 +263,15 @@ extension MessageStore {
     /// Every topic in the scope, muted ones included, as Unread counts them.
     func markAllRead(in scope: MessageScope, through cutoff: Date) async throws {
         try await markAllRead(in: scope, includingMuted: true, through: cutoff)
+    }
+
+    /// The whole queue, whichever server each row is for.
+    func pendingClears(limit: Int) async throws -> [PendingClearSnapshot] {
+        try await pendingClears(limit: limit, excluding: [])
+    }
+
+    /// The whole queue, whichever server each row is for.
+    func pendingDeletes(deletedBefore cutoff: Date, limit: Int) async throws -> [PendingDeleteSnapshot] {
+        try await pendingDeletes(deletedBefore: cutoff, limit: limit, excluding: [])
     }
 }

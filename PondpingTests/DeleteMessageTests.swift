@@ -322,6 +322,33 @@ struct DeleteMessageTests {
         #expect(sender.isRetryScheduled)
     }
 
+    @Test("F-95a04306b9: one server's retryable refusal doesn't hold up another server's deletes")
+    func F_95a04306b9_otherServersStillDelete() async throws {
+        let hostile = try await store.addServer(try NtfyServerURL("https://hostile.example.com"), authKind: .none, usesRelay: true)
+        let flood = try await store.addSubscription(topic: "flood", serverID: hostile.id)
+        let year3000 = 32_503_680_000
+        let count = OutboxSender.batchSize + 5
+        try await store.upsert(
+            (0..<count).map { ntfyEvent("h\($0)", topic: "flood", time: year3000 + $0) },
+            subscriptionID: flood.id, advancesSyncMarker: true
+        )
+        try await store.upsert([ntfyEvent("b1", topic: "backups")], subscriptionID: backups.id, advancesSyncMarker: true)
+        _ = try await store.deleteMessages(
+            (0..<count).map { id("h\($0)", in: flood) } + [id("b1", in: backups)], sendsToServer: true
+        )
+        stub.deleteHandler = { delete in
+            if delete.server == "https://hostile.example.com" { throw NtfyError.httpFailure(status: 429) }
+        }
+        let sender = makeSender()
+
+        await sender.send()
+
+        #expect(stub.deletes.filter { $0.topic == "flood" }.count == 1)
+        #expect(stub.deletes.contains(StubNtfyAPI.Delete(server: "https://ntfy.example.com", topic: "backups", sequenceID: "b1")))
+        #expect(try await queued().count == count)
+        #expect(sender.isRetryScheduled)
+    }
+
     @Test("Switched off, the queue is emptied without sending, and the tombstones stay")
     func switchedOff() async throws {
         serve([ntfyEvent("a1")])

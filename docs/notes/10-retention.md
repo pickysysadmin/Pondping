@@ -121,8 +121,10 @@ That breaks Keep Unread's "nothing unread is deleted", so it's said in two place
 **How it trims.** `SwiftDataStore.trimRows` runs two passes of batch deletes by time,
 without loading rows: the boundary is the time of the oldest read message that stays,
 and everything read before it goes; if that wasn't enough, the same over every
-message. The cutoff is strict, so messages sharing the boundary's second all stay and a
-topic can sit a few over, never under. Deleted rows get tombstones like any prune, which
+message. The cutoff is strict, so messages sharing the boundary's second all survive the
+batch delete; what's still over the limit then goes by row, oldest first by
+`(time, ntfyID)`, so the topic ends at the limit exactly (#72, `40-outbox-and-cap-ties.md`).
+Deleted rows get tombstones like any prune, which
 is normally none: trimmed messages are older than the sync marker.
 
 **When it runs.**

@@ -29,9 +29,12 @@ import Foundation
 /// - 404/405: a server older than ntfy 2.16, which has neither route. The
 ///   same, for the whole server.
 /// - Any other refusal that retrying can't fix: the row is done.
-/// - 429, 5xx or no network: everything stays, and a retry is scheduled with
-///   a growing delay. The whole drain stops rather than skipping ahead, so a
-///   rate limit isn't hammered by the next row.
+/// - 429, 5xx or no network: everything for that server stays, and a retry
+///   is scheduled with a growing delay once the drain is done. The rest of
+///   that server's rows are skipped for this drain, so a rate limit isn't
+///   hammered by the next row. Other servers' rows still go: one server's
+///   refusal (or a hostile server choosing it, with a future `time` to keep
+///   its rows first) used to end the drain for every server (#72).
 ///
 /// **Switched off**, the outbox is emptied without sending, so turning it
 /// back on doesn't send a backlog.
@@ -40,8 +43,9 @@ final class OutboxSender {
 
     /// One outbox: where its rows come from and what sending one means.
     struct Outbox {
-        /// Up to `limit` rows, newest message first.
-        var pending: @MainActor (_ limit: Int) async throws -> [OutboxItem]
+        /// Up to `limit` rows, newest message first, none for the skipped
+        /// subscriptions.
+        var pending: @MainActor (_ limit: Int, _ skipping: Set<UUID>) async throws -> [OutboxItem]
         /// Rows that are done with: sent, refused for good, or unwanted.
         var finish: @MainActor ([OutboxItem]) async throws -> Void
         /// Empties the outbox unsent, for when its setting is off.
@@ -120,18 +124,24 @@ final class OutboxSender {
             try? await outbox.abandonAll()
             return
         }
+        // Servers that asked to be tried later (429, 5xx, no network). Their
+        // rows wait for the retry, and the fetch leaves them out, so the rows
+        // queued behind them still go (#72).
+        var deferredServers: Set<UUID> = []
         while true {
             // Per batch, so a topic subscribed to during a long drain is
             // found rather than taken for one that's gone.
             guard let servers = try? await subscriptions.servers(),
-                  let all = try? await subscriptions.subscriptions(),
-                  let batch = try? await outbox.pending(Self.batchSize),
-                  !batch.isEmpty
+                  let all = try? await subscriptions.subscriptions()
             else { return }
+            let skipping = Set(all.filter { deferredServers.contains($0.serverID) }.map(\.id))
+            guard let batch = try? await outbox.pending(Self.batchSize, skipping) else { return }
+            guard !batch.isEmpty else { break }
             let serversByID = Dictionary(servers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let subscriptionsByID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             var apis: [UUID: any NtfyAPI] = [:]
             var finished: [OutboxItem] = []
+            let deferredBefore = deferredServers.count
 
             for item in batch {
                 guard isEnabled() else {
@@ -148,6 +158,7 @@ final class OutboxSender {
                     continue
                 }
                 apis[server.id] = api
+                guard !deferredServers.contains(server.id) else { continue }
 
                 switch await send(item, topic: subscription.topic, with: api) {
                 case .sent, .dropped:
@@ -159,20 +170,27 @@ final class OutboxSender {
                     unsupportedServers.insert(server.id)
                     finished.append(item)
                 case .retryLater:
-                    try? await outbox.finish(finished)
-                    scheduleRetry()
-                    return
+                    deferredServers.insert(server.id)
                 }
             }
 
-            failures = 0
             // A failed removal would hand back the same batch forever, so
             // stop. The next trigger tries again.
             do {
                 try await outbox.finish(finished)
             } catch {
-                return
+                break
             }
+            // Every batch either finishes rows or defers a server whose rows
+            // the next fetch leaves out. Anything else would fetch the same
+            // batch again, so stop rather than spin.
+            guard !finished.isEmpty || deferredServers.count > deferredBefore else { break }
+        }
+
+        if deferredServers.isEmpty {
+            failures = 0
+        } else {
+            scheduleRetry()
         }
     }
 
@@ -233,7 +251,7 @@ extension OutboxSender {
             credentials: credentials,
             makeAPI: makeAPI,
             outbox: Outbox(
-                pending: { try await messages.pendingClears(limit: $0) },
+                pending: { try await messages.pendingClears(limit: $0, excluding: $1) },
                 finish: { try await messages.removePendingClears($0) },
                 abandonAll: { try await messages.removeAllPendingClears() },
                 send: { api, topic, sequenceID in try await api.clear(topic: topic, sequenceID: sequenceID) }
@@ -265,8 +283,10 @@ extension OutboxSender {
             credentials: credentials,
             makeAPI: makeAPI,
             outbox: Outbox(
-                pending: { limit in
-                    try await messages.pendingDeletes(deletedBefore: now().addingTimeInterval(-window), limit: limit)
+                pending: { limit, skipping in
+                    try await messages.pendingDeletes(
+                        deletedBefore: now().addingTimeInterval(-window), limit: limit, excluding: skipping
+                    )
                 },
                 finish: { try await messages.finishPendingDeletes($0) },
                 abandonAll: { try await messages.removeAllPendingDeletes() },

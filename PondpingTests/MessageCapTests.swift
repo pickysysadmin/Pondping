@@ -73,17 +73,36 @@ struct MessageCapTests {
         #expect(try await ids(store, sub) == names(0...4))
     }
 
-    @Test("F-018cce404b: messages sharing the boundary's second all stay: a few over, never under")
-    func F_018cce404b_ties() async throws {
+    // THREAT-MODEL G3
+    @Test("F-6cd1d9c628: messages sharing the boundary's second are trimmed by id down to the limit")
+    func F_6cd1d9c628_ties() async throws {
         let (store, sub) = try await makeStoreWithSubscription()
         let second = TestDate.reference
         let messages = (0..<6).map { Sample.message("t\($0)", at: second) }
             + [Sample.message("new", at: second.addingTimeInterval(60))]
         try await store.upsert(messages, subscriptionID: sub.id, advancesSyncMarker: true)
 
-        try await store.trim(subscriptionID: sub.id, keeping: 3)
+        let removed = try await store.trim(subscriptionID: sub.id, keeping: 3)
 
-        #expect(try await ids(store, sub).count == 7)
+        #expect(removed.messageCount == 4)
+        #expect(try await ids(store, sub) == ["t4", "t5", "new"], "oldest by (time, id) go first")
+    }
+
+    // THREAT-MODEL G3
+    @Test("F-6cd1d9c628: a flood that gives every message one time is still capped, read ones first")
+    func F_6cd1d9c628_sameTime() async throws {
+        let (store, sub) = try await makeStoreWithSubscription()
+        let flood = (0..<20).map { Sample.message(String(format: "f%02d", $0), at: TestDate.reference) }
+        try await store.upsert(flood, subscriptionID: sub.id, advancesSyncMarker: true)
+        try await store.setRead(["f15", "f16", "f17"].map { MessageID(subscriptionID: sub.id, ntfyID: $0) }, true)
+
+        let removed = try await store.trim(subscriptionID: sub.id, keeping: 15)
+
+        #expect(removed.messageCount == 5)
+        let kept = try await ids(store, sub)
+        #expect(kept.count == 15)
+        #expect(kept.isDisjoint(with: ["f15", "f16", "f17"]), "the read ones went before any unread one")
+        #expect(kept == Set((2..<20).map { String(format: "f%02d", $0) }).subtracting(["f15", "f16", "f17"]))
     }
 
     // THREAT-MODEL G3
@@ -162,5 +181,25 @@ struct MessageCapSyncTests {
         let stored = try await store.messages(matching: MessageQuery(scope: .subscription(alerts.id)))
         #expect(Set(stored.map(\.id.ntfyID)) == ["e2", "e3", "e4"])
         #expect(removed == [RemovalResult(messageCount: 2)])
+    }
+
+    // THREAT-MODEL G3
+    @Test("F-6cd1d9c628: a server that sends every message with the same time can't grow a topic past the cap")
+    func F_6cd1d9c628_syncSameTime() async throws {
+        let store = try makeTestStore()
+        let server = try await store.addServer(try NtfyServerURL("https://ntfy.example.com"), authKind: .none, usesRelay: true)
+        let alerts = try await store.addSubscription(topic: "alerts", serverID: server.id)
+        let stub = StubNtfyAPI()
+        stub.pollHandler = { poll in
+            poll.since == .all ? (0..<8).map { ntfyEvent("e\($0)", time: 1_700_000_000) } : []
+        }
+        let engine = SyncEngine(
+            subscriptions: store, messages: store, credentials: EphemeralCredentialStore(), makeAPI: stub.factory,
+            messagesPerTopic: 3
+        )
+
+        await engine.refresh()
+
+        #expect(try await store.messageCounts()[alerts.id] == 3)
     }
 }
