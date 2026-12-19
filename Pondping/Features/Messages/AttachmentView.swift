@@ -4,6 +4,7 @@
 //
 
 import ImageIO
+import os
 import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
@@ -278,13 +279,21 @@ nonisolated final class AttachmentImageCache: @unchecked Sendable {
     /// images at the cap could need several full bitmaps together.
     private let decodeQueue = DispatchQueue(label: "ca.pickysysadmin.Pondping.attachment-images", qos: .userInitiated)
 
+    /// Decodes running now, and the most that ever ran together, so a test
+    /// can hold `decodeQueue` to one at a time (I16b).
+    private let decodes = OSAllocatedUnfairLock(initialState: (running: 0, peak: 0))
+    var peakConcurrentDecodes: Int { decodes.withLock { $0.peak } }
+
     @concurrent
     func image(at url: URL, maxPixelSize: Int, maxPixels: Int = AttachmentImageCache.maxPixels) async -> CGImage? {
         let key = "\(url.path(percentEncoded: false))#\(maxPixelSize)" as NSString
         if let cached = cache.object(forKey: key) { return cached.image }
         let image: CGImage? = await withCheckedContinuation { continuation in
             decodeQueue.async {
-                continuation.resume(returning: Self.decode(url, maxPixelSize: maxPixelSize, maxPixels: maxPixels))
+                self.decodes.withLock { $0.running += 1; $0.peak = max($0.peak, $0.running) }
+                let image = Self.decode(url, maxPixelSize: maxPixelSize, maxPixels: maxPixels)
+                self.decodes.withLock { $0.running -= 1 }
+                continuation.resume(returning: image)
             }
         }
         if let image { cache.setObject(CGImageBox(image), forKey: key) }

@@ -34,6 +34,7 @@ struct DecodeLimitsTests {
         }.max() ?? 0
     }
 
+    // THREAT-MODEL I18a
     @Test("O-002: 32,000 nested quotes, the stored body's cap, show as plain text")
     func quotesAtTheBodyCap() {
         let source = String(repeating: ">", count: 32_000) + " word"
@@ -41,6 +42,7 @@ struct DecodeLimitsTests {
         #expect(MarkdownDocument.plainText(from: source).hasSuffix("word"))
     }
 
+    // THREAT-MODEL I18a
     @Test("O-002: quotes 100 deep are parsed, and drawn no deeper than maxDepth")
     func quotesFoldIntoMaxDepth() {
         let source = String(repeating: ">", count: MarkdownDocument.maxQuoteMarkers) + " word *em*"
@@ -67,6 +69,7 @@ struct DecodeLimitsTests {
         #expect(MarkdownDocument.plainText(blocks) == "one two a b")
     }
 
+    // THREAT-MODEL I18a
     @Test("O-002: the pre-parse check counts a line's leading quote markers only")
     func quoteMarkerCount() {
         let limit = MarkdownDocument.maxQuoteMarkers
@@ -130,6 +133,7 @@ struct DecodeLimitsTests {
         return url
     }
 
+    // THREAT-MODEL I16b
     @Test("F-95eaf23e0b: the pixel size comes from the header, and none means no decode")
     func pixelCountFromHeader() throws {
         let real = try #require(CGImageSourceCreateWithData(try Self.png(width: 300, height: 200) as CFData, nil))
@@ -143,6 +147,7 @@ struct DecodeLimitsTests {
         #expect(AttachmentImageCache.isRefused(url))
     }
 
+    // THREAT-MODEL I16b
     @Test("F-95eaf23e0b: an image one row over the limit is refused before it's decoded")
     func hugeImageRefused() async throws {
         // 8001×8000 grey: 64,008,000 pixels, a 64 MB bitmap to build here.
@@ -152,6 +157,7 @@ struct DecodeLimitsTests {
         #expect(await AttachmentImageCache().image(at: url, maxPixelSize: 192) == nil)
     }
 
+    // THREAT-MODEL I16b
     @Test("F-95eaf23e0b: the limit decides, through the same path the list uses")
     func limitIsInclusive() async throws {
         let url = try Self.write(try Self.png(width: 300, height: 200))
@@ -161,6 +167,21 @@ struct DecodeLimitsTests {
         #expect(refused == nil)
         let drawn = await AttachmentImageCache().image(at: url, maxPixelSize: 64, maxPixels: 60_000)
         #expect(drawn.map { max($0.width, $0.height) } == 64)
+    }
+
+    // THREAT-MODEL I16b
+    @Test("F-95eaf23e0b: a screen of thumbnails decodes one image at a time")
+    func decodesOneAtATime() async throws {
+        let url = try Self.write(try Self.png(width: 2_000, height: 2_000))
+        defer { try? FileManager.default.removeItem(at: url) }
+        let cache = AttachmentImageCache()
+        // Distinct sizes, so each is a decode and not a cache hit.
+        await withTaskGroup(of: Void.self) { group in
+            for size in 0..<12 {
+                group.addTask { _ = await cache.image(at: url, maxPixelSize: 100 + size) }
+            }
+        }
+        #expect(cache.peakConcurrentDecodes == 1)
     }
 
     @Test("F-95eaf23e0b: the limit takes a 48-megapixel iPhone photo")

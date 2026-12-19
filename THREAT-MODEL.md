@@ -199,6 +199,9 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
     overrides it (#71). Enforced: `Pondping/Attachments/AttachmentPolicy.swift` `AttachmentPolicy.decide`,
     `AttachmentStorage`; `Pondping/Attachments/AttachmentDownloader.swift` `sweep`;
     `Pondping/Push/PushAttachmentLoader.swift` `load`.
+  - I16b An attachment image is decoded only when its header gives a width × height of at most
+    `AttachmentImageCache.maxPixels` (64 megapixels), and one decode runs at a time (#74). Enforced:
+    `Pondping/Features/Messages/AttachmentView.swift` `AttachmentImageCache.isRefused`, `pixelCount`, `decodeQueue`.
   - I17 A file's path is built from the sanitised message ID and file name, and a stored relative path with an
     empty, `.` or `..` segment resolves to nothing. Files get `completeUntilFirstUserAuthentication` protection and
     are excluded from backup. Enforced: `Pondping/Attachments/AttachmentFiles.swift` `relativePath`,
@@ -217,6 +220,9 @@ SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed with the har
 - invariants:
   - I18 Markdown images are never fetched: an image run becomes a link to its URL. Enforced:
     `Pondping/Features/Messages/MarkdownDocument.swift` `neutraliseImage`.
+  - I18a A markdown body with a line opening with more than `MarkdownDocument.maxQuoteMarkers` (100) `>` is shown
+    as plain text without a parse, and the rendered block tree is at most `MarkdownDocument.maxDepth` (32) levels
+    deep (#74). Enforced: `Pondping/Features/Messages/MarkdownDocument.swift` `quotesTooDeep`, `cappedPath`.
   - I19 An `http` action is sent only after the reader confirms it, only to an `http`/`https` URL, on an
     ephemeral session without the reader's credentials and with no cookie store or cache (#73), and a redirect
     is followed only on the confirmed scheme, host and port (#50). Enforced: `Pondping/Features/Messages/MessageDetailView.swift`

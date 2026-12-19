@@ -97,8 +97,10 @@ markdown caps switched off, the 32,000-quote test crashed the test host. The ima
 the header read, a size that can't be read, one row over the limit, and the limit being
 inclusive through the same path the list uses.
 
-No invariant in `THREAT-MODEL.md` names either limit. Both fall under W6 ("unbounded memory … a
-crash"). Proposed wording is on #74 for Eric to decide.
+Both limits are invariants in `THREAT-MODEL.md`, added with Eric's approval: **I16b** (the pixel
+limit and one decode at a time) and **I18a** (the quote-marker check and the depth cut). Each rule
+was broken once (a concurrent queue, no pixel check, no depth cut, no pre-parse check), and its
+tagged tests failed. `peakConcurrentDecodes` exists so a test can see the queue.
 
 ## If it changes
 
