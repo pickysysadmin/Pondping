@@ -44,7 +44,8 @@ nonisolated final class SettingsTests: XCTestCase {
         }
 
         // A dash would mean the "Stamp Build Date" phase didn't run (#61).
-        let built = UITest.element("settings.about.built", in: app).label
+        // `text`: on the Mac a `Text`'s words are its value, not its label (#75).
+        let built = UITest.element("settings.about.built", in: app).text
         XCTAssertNotNil(built.firstMatch(of: /\d{4}-\d{2}-\d{2} \d{2}:\d{2}/),
                         "Built should show the build's date and time, not \(built)")
 

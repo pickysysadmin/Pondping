@@ -111,3 +111,37 @@ With Eric at the machine and nothing else running, on macOS 27.2.1 and Xcode 27.
 - After both fixes: two full Mac runs in a row, 39 passed, 0 failed, 6 skipped each, with
   no `app in the background` line in either log.
 - Unit tests on iPhone (435) and Mac (438), and `LinkTests` on iPhone (4), all pass.
+
+## Five failures on macOS 27.3 (#75)
+
+#64's full Mac run on 2026-12-19 (macOS 27.3, Xcode 27.3) failed five tests. None was an
+app bug.
+
+- **`AttachmentTests` (three tests): macOS 27.3.** The attachment status is an `HStack`
+  of a progress view and a `Text`, combined with `.accessibilityElement(children:
+  .combine)`. On 27.2.1 the combined element carried the words in `label`. On 27.3 they're
+  in `value` and the label is empty, and the tests read `label`. Bisected by running
+  `AttachmentTests` on 27.3 at `6589fad`, the commit whose full run was green on
+  2026-12-13: the same three failed, so the code hadn't changed, the OS had.
+- **`SettingsTests.testSettingsShowsEverySection`: since #61.** The Built row is a plain
+  `Text`, and AppKit reports a `StaticText`'s words as its value (#5). #61 read
+  `label`, so the check has failed on the Mac since it was added. #61 ran UI tests on the
+  iPhone only.
+- **`AccessibilityTests.testMainScreensPassTheAudit`: the Settings window on top.** The
+  audit reads contrast off a screenshot. Settings is its own window on the Mac, and with the
+  main window where it was that day, Settings' title bar sat over the Backups sidebar row,
+  so the row's frame was measured against Settings' pixels (the audit's screenshot shows it
+  covered). The same row, uncovered on the message-list screen of the same run, only
+  "nearly passed". Whether it's covered depends on where the windows are, which is why
+  it showed up now.
+
+**Fixes, all in the tests.** The status and Built checks read `XCUIElement.text`
+(label, else value), the helper made for this in #5. **Use `text`, never `label`, to read
+what a view says in a test that runs on the Mac.** The audit exempts an element that has
+an identifier, lies inside the Settings window's frame and isn't in that window ("behind
+the Settings window"), the Mac's counterpart to the iOS "behind the sheet". Settings'
+own text is still checked.
+
+Checked on 2026-12-19, with Eric at the machine: full Mac UI suite 49 passed, 0 failed,
+7 skipped; the new exemption fired once, on that row; unit tests on iPhone (637) and Mac
+(640), and `AttachmentTests` and `SettingsTests` on iPhone (7), pass.

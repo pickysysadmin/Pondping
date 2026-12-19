@@ -140,6 +140,7 @@ The Mac-only exemptions:
 | "Action is missing" on a menu button or pop-up button (the Add menu, the Sign-in picker) | SwiftUI doesn't expose `AXShowMenu`. `AXPress`, which is VO-Space, opens both menus, checked through the accessibility API. `.accessibilityAction(.showMenu)` makes the action appear, but nothing in SwiftUI can open a `Menu` from code, so it would do nothing. A `Menu` with a `primaryAction` became an `AXPopUpButton` with the same gap |
 | "Action is missing" on a link | The in-text link above. Its text carries the actions |
 | "Parent/Child mismatch" with no element | Nodes with no attributes at all, not even a role, in a `List`'s recycled row hosting views. Nothing VoiceOver can land on |
+| Contrast on an element outside the Settings window and inside its frame ("behind the Settings window", #75) | The audit measures the screenshot, so a sidebar row under Settings' title bar was measured against Settings. The same row uncovered only "nearly passed" in the same run. Elements with no identifier stay checked. Details in `22-mac-ui-suite.md` |
 
 One mismatch with an element remains in the tree and the audit doesn't report it: the
 message list's first row holds an empty hosting view whose parent is the scroll view.

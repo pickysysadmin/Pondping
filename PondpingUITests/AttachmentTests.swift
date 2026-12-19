@@ -27,7 +27,9 @@ nonisolated final class AttachmentTests: XCTestCase {
     private func status(in app: XCUIApplication) -> String {
         let status = UITest.element("detail.attachment.status", in: app)
         XCTAssertTrue(status.waitForExistence(timeout: 10))
-        return status.label
+        // `text`, not `label`: on the Mac the status's words are its value
+        // and the label is empty, which failed all three tests there (#75).
+        return status.text
     }
 
     /// The acceptance case: the server's copy expired a minute after the

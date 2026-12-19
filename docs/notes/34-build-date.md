@@ -46,4 +46,5 @@ The app target's last build phase, **Stamp Build Date**, is a Run Script that wr
   tz data puts `America/Vancouver` at −7 in December), plus nil, empty, blank, unparseable and
   non-string values giving `—`.
 - `SettingsTests.testSettingsShowsEverySection` checks that the row shows a date and time,
-  which catches the phase not running in a test build.
+  which catches the phase not running in a test build. It reads the row's `text`: on the Mac the words are the
+  value and the label is empty, so the check read `label` and failed there until #75.

@@ -337,6 +337,15 @@ nonisolated final class AccessibilityTests: XCTestCase {
             if let sheet, let top = sheetTop(sheet, in: app), frame.minY < top {
                 return "behind the sheet"
             }
+            // The Mac's Settings is its own window, which can open over the
+            // main one. The audit reads the screenshot's pixels, so text the
+            // window covers is measured against the window on top of it: the
+            // Backups sidebar row failed under Settings' title bar, with its
+            // own text nowhere in sight (#75). Only elements outside that
+            // window and under its frame; Settings' own text is still checked.
+            if sheet != nil, isCoveredBySettingsWindow(element, frame: frame, in: app) {
+                return "behind the Settings window"
+            }
             #if os(macOS)
             // Sampled from the audit's own screenshots on macOS 27, each of
             // these is 5.2:1 to 12.9:1: secondary text on the dark sidebar,
@@ -387,6 +396,21 @@ nonisolated final class AccessibilityTests: XCTestCase {
             return "system navigation bar"
         }
         return nil
+    }
+
+    /// Whether `element` is in another window and under the Mac's Settings
+    /// window (#75). An element with no identifier can't be told apart from
+    /// one inside Settings, so it stays checked.
+    @MainActor
+    private static func isCoveredBySettingsWindow(_ element: XCUIElement, frame: CGRect, in app: XCUIApplication) -> Bool {
+        #if os(macOS)
+        guard !element.identifier.isEmpty else { return false }
+        let settings = app.windows.containing(.any, identifier: "settings.root").firstMatch
+        guard settings.exists, settings.frame.contains(frame) else { return false }
+        return !settings.descendants(matching: .any)[element.identifier].exists
+        #else
+        false
+        #endif
     }
 
     /// An iPad, or any iOS device showing both columns.
