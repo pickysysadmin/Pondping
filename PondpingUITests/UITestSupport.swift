@@ -365,6 +365,35 @@ enum UITest {
         return element("settings.root", in: app).waitForExistence(timeout: 10)
     }
 
+    /// Pushes Usage by Topic from Settings' Usage section (#63). More swipes
+    /// than `scrollTo`'s default: at the largest text size the row is further
+    /// down than eight swipes reach.
+    @discardableResult
+    @MainActor
+    static func openUsageByTopic(in app: XCUIApplication) -> Bool {
+        guard scrollTo("settings.usage.byTopic", in: app, attempts: 24) else { return false }
+        element("settings.usage.byTopic", in: app).tapOrClick()
+        return element("settings.usage.page", in: app).waitForExistence(timeout: 10)
+    }
+
+    /// Back from Usage by Topic to Settings (#63). `goBack` is the main
+    /// window's and waits for the detail pane to go. On the Mac the button is
+    /// looked up in the Settings window, so the main window's `Back` can't
+    /// answer for it.
+    @discardableResult
+    @MainActor
+    static func leaveUsageByTopic(in app: XCUIApplication) -> Bool {
+        #if os(macOS)
+        let back = app.windows.containing(.any, identifier: "settings.usage.page").buttons["Back"].firstMatch
+        #else
+        let back = app.navigationBars.buttons["BackButton"].firstMatch
+        #endif
+        guard back.waitForExistence(timeout: 5) else { return false }
+        back.tapOrClick()
+        return element("settings.usage.page", in: app).waitForNonExistence(timeout: 10)
+            && element("settings.root", in: app).waitForExistence(timeout: 10)
+    }
+
     // MARK: - Scrolling and popovers (#9, from Pondscroll)
 
     /// One scroll gesture. `swipeUp()` on an AppKit application fails ("Unable

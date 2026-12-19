@@ -21,6 +21,9 @@ import ServiceManagement
 /// which goes through `SubscriptionManager` like the sidebar's server menu.
 /// Notifications is #12's: push status and the relay URL. Storage has #10's
 /// attachment settings, and Retention and Usage are #11's.
+///
+/// It sits in a `NavigationStack` on both platforms, `SettingsSheet`'s on iOS
+/// and the `Settings` scene's on the Mac, so Usage by Topic can be pushed (#63).
 struct SettingsView: View {
 
     @Environment(AppEnvironment.self) private var environment
@@ -30,8 +33,6 @@ struct SettingsView: View {
     @State private var pendingRemoval: SidebarModel.ServerSection?
     /// What `Attachments/` holds, measured when Settings opens.
     @State private var attachmentBytes: Int64?
-    /// Usage by topic (#11), measured when Settings opens and after a delete.
-    @State private var usage: [TopicStorageUsage] = []
     @State private var isConfirmingDeleteRead = false
     /// The relay URL being typed, saved on Return (#12).
     @State private var relayURLDraft = ""
@@ -59,7 +60,6 @@ struct SettingsView: View {
             storageSection($settings)
             retentionSection($settings)
             usageSection
-            usageByTopicSection
             aboutSection
         }
         .formStyle(.grouped)
@@ -508,6 +508,16 @@ struct SettingsView: View {
                     .accessibilityIdentifier("settings.storage.usage")
             }
 
+            // Its own page (#63), which measures itself, so a reader with
+            // thirty topics doesn't scroll past them all to reach About.
+            // Hidden with no topics, as the inline section was.
+            if environment.sidebar.sections.contains(where: { !$0.topics.isEmpty }) {
+                NavigationLink("Usage by Topic") {
+                    UsageByTopicView()
+                }
+                .accessibilityIdentifier("settings.usage.byTopic")
+            }
+
             Button("Delete All Read Now", role: .destructive) {
                 isConfirmingDeleteRead = true
             }
@@ -519,41 +529,7 @@ struct SettingsView: View {
         }
     }
 
-    /// One row per topic (#11). Its own section rather than a disclosure
-    /// group: a reader with a handful of topics sees them at once, and an
-    /// identifier on a disclosure group overrode its rows' own.
-    @ViewBuilder
-    private var usageByTopicSection: some View {
-        if !usage.isEmpty {
-            Section("Usage by Topic") {
-                ForEach(usage) { topic in
-                    LabeledContent {
-                        Text(topic.summary)
-                            .monospacedDigit()
-                            .foregroundStyle(Palette.secondaryText)
-                    } label: {
-                        Text(topic.title)
-                        Text(topic.host)
-                    }
-                    // One label with everything in it. A combined row put the
-                    // summary in `label` on iOS and dropped it on the Mac,
-                    // where the row is a plain element and AppKit doesn't
-                    // expose `accessibilityValue` on those.
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(topic.title), \(topic.host), \(topic.summary)")
-                    .accessibilityAddTraits(.isStaticText)
-                    .accessibilityIdentifier("settings.usage.topic.\(topic.title)")
-                }
-            }
-        }
-    }
-
     private func measureUsage() async {
-        usage = await TopicStorageUsage.load(
-            subscriptions: environment.store,
-            messages: environment.store,
-            files: environment.attachments.files
-        )
         attachmentBytes = environment.attachments.files?.totalSize() ?? 0
         extensionMemory = UserDefaults(suiteName: PondpingSchema.appGroupIdentifier)
             .flatMap { ExtensionMemoryReport.load(from: UserDefaultsSettingsStore(defaults: $0)) }

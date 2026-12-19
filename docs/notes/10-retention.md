@@ -84,14 +84,26 @@ because the foreground prune covers both.
 
 **Settings: Storage, Retention, Usage.** #10's Storage section keeps the download rows.
 Retention has the two pickers and the toggle. Usage has the attachment total and
-**Delete All Read Now**, and **Usage by Topic** follows as its own section: message
-count, plus attachment size when there is one. It started as a `DisclosureGroup`, but
-the group's accessibility identifier overrode its rows' own, and with a handful of
-topics there's nothing worth collapsing. That one asks first, then deletes every read message in every
+**Delete All Read Now**, and between them a **Usage by Topic** row opens a page with one
+row per topic: message count, plus attachment size when there is one. It started as a
+`DisclosureGroup`, but the group's accessibility identifier overrode its rows' own, and
+then as an inline section, which pushed About a long scroll away for someone with thirty
+topics. #63 made it a page, always, with no threshold (see below). Delete All Read Now asks first, then deletes every read message in every
 topic, whatever its age or override, along with its files. Messages are counted, not
 measured, because they share one SwiftData file and a message is a few hundred bytes. The
 #10 note had retention going under the attachment rows. One section with three footers'
 worth of text read badly, so it's split up.
+
+**Usage by Topic is pushed (#63).** It's a list you go into and back out of, so it's
+pushed, not a sheet like Acknowledgements. Settings sits in a `NavigationStack` on both
+platforms: `SettingsSheet`'s on iOS and iPadOS, and one added around `SettingsView` in
+the Mac's `Settings` scene. Pondscroll's Settings pushes nothing, so there was nothing to
+copy. `UsageByTopicView` measures in its own `.task`, every time it appears, so it's
+current after Delete All Read Now without anything passed down, and opening Settings no
+longer counts every topic's messages. The row shows when the sidebar has any topic,
+which is already loaded. UI tests reach it through `UITest.openUsageByTopic` and
+`leaveUsageByTopic`; the Mac's Back is looked up in the Settings window, not the main
+one.
 
 **Topic override:** the sidebar topic's context menu has a **Delete Messages After**
 submenu. Its "Default (…)" entry names the current app-wide value.
@@ -215,4 +227,4 @@ row, the way `bell.slash` marks a muted one.
     by hand: with `.combine` the Mac dropped the summary, because AppKit exposes no
     `accessibilityValue` on the plain element a row becomes;
   - check it with the rotor, and time `messageCounts()` and `sizeBySubscription()` with a
-    large store, since both run when Settings opens.
+    large store, since both run when Usage by Topic opens (#63; before, when Settings did).

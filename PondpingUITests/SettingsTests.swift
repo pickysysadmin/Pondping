@@ -57,6 +57,25 @@ nonisolated final class SettingsTests: XCTestCase {
         XCTAssertTrue(UITest.closeSettings(in: app), "Settings should close")
     }
 
+    /// Usage by Topic is its own page (#63): the Usage section's row pushes
+    /// it, it lists the fixture's topics, and Back returns to Settings.
+    @MainActor
+    func testUsageByTopicIsItsOwnPage() {
+        let app = UITest.launch()
+        XCTAssertTrue(UITest.openSettings(in: app), "Settings should open")
+        XCTAssertFalse(UITest.element("settings.usage.topic.\(UITest.Fixture.renamedTitle)", in: app).exists,
+                       "the topics shouldn't be listed in Settings itself")
+
+        XCTAssertTrue(UITest.openUsageByTopic(in: app), "the Usage by Topic row should open its page")
+        let row = UITest.element("settings.usage.topic.\(UITest.Fixture.renamedTitle)", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "the page should list \(UITest.Fixture.renamedTitle)")
+        XCTAssertTrue(row.text.contains("messages"), row.text)
+
+        XCTAssertTrue(UITest.leaveUsageByTopic(in: app), "Back should return to Settings")
+        XCTAssertTrue(UITest.element("settings.usage.byTopic", in: app).exists)
+        XCTAssertTrue(UITest.closeSettings(in: app), "Settings should close")
+    }
+
     /// The list's "AA" popover changes the rows while it's open, and the size
     /// is still there after a relaunch.
     @MainActor

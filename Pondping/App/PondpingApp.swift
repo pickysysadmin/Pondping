@@ -53,11 +53,15 @@ struct PondpingApp: App {
         // ⌘, and the Pondping ▸ Settings… menu item, both for free, so the
         // sidebar draws no gear on macOS (#5, as in Pondscroll). A second scene
         // doesn't inherit the `WindowGroup`'s environment, so it's handed over.
+        // The stack is for Usage by Topic, pushed from the Usage section (#63).
+        // Pondscroll's Settings pushes nothing, so there was nothing to copy.
         Settings {
-            SettingsView()
-                .environment(environment)
-                .preferredColorScheme(environment.settings.theme.colorScheme)
-                .frame(minWidth: 520, minHeight: 560)
+            NavigationStack {
+                SettingsView()
+            }
+            .environment(environment)
+            .preferredColorScheme(environment.settings.theme.colorScheme)
+            .frame(minWidth: 520, minHeight: 560)
         }
 
         // The unread count and the newest messages, when Settings turns it

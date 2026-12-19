@@ -146,6 +146,10 @@ nonisolated final class AccessibilityTests: XCTestCase {
 
         XCTAssertTrue(UITest.openSettings(in: app))
         audit("settings", in: app, sheet: "Settings", into: &issues)
+        // Its own page since #63, so the Settings audit no longer reaches it.
+        XCTAssertTrue(UITest.openUsageByTopic(in: app))
+        audit("usage by topic", in: app, sheet: "Usage by Topic", into: &issues)
+        XCTAssertTrue(UITest.leaveUsageByTopic(in: app))
         UITest.closeSettings(in: app)
 
         issues.assertEmpty()
@@ -399,13 +403,17 @@ nonisolated final class AccessibilityTests: XCTestCase {
     }
 
     /// Whether `element` is in another window and under the Mac's Settings
-    /// window (#75). An element with no identifier can't be told apart from
-    /// one inside Settings, so it stays checked.
+    /// window (#75), on its root or on Usage by Topic (#63). An element with
+    /// no identifier can't be told apart from one inside Settings, so it
+    /// stays checked.
     @MainActor
     private static func isCoveredBySettingsWindow(_ element: XCUIElement, frame: CGRect, in app: XCUIApplication) -> Bool {
         #if os(macOS)
         guard !element.identifier.isEmpty else { return false }
-        let settings = app.windows.containing(.any, identifier: "settings.root").firstMatch
+        var settings = app.windows.containing(.any, identifier: "settings.root").firstMatch
+        if !settings.exists {
+            settings = app.windows.containing(.any, identifier: "settings.usage.page").firstMatch
+        }
         guard settings.exists, settings.frame.contains(frame) else { return false }
         return !settings.descendants(matching: .any)[element.identifier].exists
         #else

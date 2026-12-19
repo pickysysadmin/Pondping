@@ -24,10 +24,14 @@ nonisolated final class RetentionTests: XCTestCase {
         return UITest.element("settings.usage.topic.\(topic)", in: app).text
     }
 
-    /// The Usage by Topic summaries for the two topics.
+    /// The Usage by Topic summaries for the two topics, read from its own
+    /// page (#63), which it opens from Settings and leaves again.
     @MainActor
     private func usage(in app: XCUIApplication) -> (backups: String, home: String) {
-        (Self.summary("Backups", in: app), Self.summary("home-alerts-k9", in: app))
+        XCTAssertTrue(UITest.openUsageByTopic(in: app), "Usage by Topic should open from Settings")
+        let counts = (Self.summary("Backups", in: app), Self.summary("home-alerts-k9", in: app))
+        XCTAssertTrue(UITest.leaveUsageByTopic(in: app), "Back should return to Settings")
+        return counts
     }
 
     /// The pickers apply when Settings closes, and Delete All Read Now takes
@@ -64,11 +68,14 @@ nonisolated final class RetentionTests: XCTestCase {
         XCTAssertTrue(confirm.waitForExistence(timeout: 10), "Delete All Read Now should ask first")
         confirm.tapOrClick()
 
-        let deleted = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in RetentionTests.summary("home-alerts-k9", in: app).contains("9 messages") }, object: nil
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [deleted], timeout: 10), .completed,
-                       "home-alerts-k9's three read messages should be gone: \(Self.summary("home-alerts-k9", in: app))")
+        // The page measures each time it opens, so it's opened again until
+        // the delete has landed.
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 10))
+        var home = ""
+        for _ in 0..<5 where !home.contains("9 messages") {
+            home = usage(in: app).home
+        }
+        XCTAssertTrue(home.contains("9 messages"), "home-alerts-k9's three read messages should be gone: \(home)")
         XCTAssertTrue(UITest.closeSettings(in: app))
 
         // Unread messages stayed: the global count is the fixture's.
