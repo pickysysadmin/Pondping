@@ -102,8 +102,10 @@ copy. `UsageByTopicView` measures in its own `.task`, every time it appears, so 
 current after Delete All Read Now without anything passed down, and opening Settings no
 longer counts every topic's messages. The row shows when the sidebar has any topic,
 which is already loaded. UI tests reach it through `UITest.openUsageByTopic` and
-`leaveUsageByTopic`; the Mac's Back is looked up in the Settings window, not the main
-one.
+`leaveUsageByTopic`. On the Mac the Settings window centres its toolbar, so the
+system's back arrow sat alone mid-title-bar. The page hides it there and draws a
+"‹ Settings" button at its top left instead (also ⌘[), which Eric preferred to a Close
+button.
 
 **Topic override:** the sidebar topic's context menu has a **Delete Messages After**
 submenu. Its "Default (…)" entry names the current app-wide value.

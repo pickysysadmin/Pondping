@@ -16,11 +16,34 @@ import SwiftUI
 struct UsageByTopicView: View {
 
     @Environment(AppEnvironment.self) private var environment
+    @Environment(\.dismiss) private var dismiss
 
     /// `nil` until the first measurement, so the page doesn't flash empty.
     @State private var usage: [TopicStorageUsage]?
 
     var body: some View {
+        #if os(macOS)
+        // The Settings window centres its toolbar, so the system's back arrow
+        // sat alone in the middle of the title bar, looking stray (#63). The
+        // page draws its own, at the top left, named for where it goes.
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                dismiss()
+            } label: {
+                Label("Settings", systemImage: "chevron.left")
+            }
+            .keyboardShortcut("[", modifiers: .command)
+            .accessibilityIdentifier("settings.usage.back")
+            .padding([.top, .horizontal], Spacing.medium)
+            form
+        }
+        .navigationBarBackButtonHidden()
+        #else
+        form
+        #endif
+    }
+
+    private var form: some View {
         Form {
             if let usage {
                 Section {

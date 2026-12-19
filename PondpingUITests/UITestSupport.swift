@@ -377,14 +377,13 @@ enum UITest {
     }
 
     /// Back from Usage by Topic to Settings (#63). `goBack` is the main
-    /// window's and waits for the detail pane to go. On the Mac the button is
-    /// looked up in the Settings window, so the main window's `Back` can't
-    /// answer for it.
+    /// window's and waits for the detail pane to go. On the Mac the page draws
+    /// its own "Settings" button in place of the toolbar's centred arrow.
     @discardableResult
     @MainActor
     static func leaveUsageByTopic(in app: XCUIApplication) -> Bool {
         #if os(macOS)
-        let back = app.windows.containing(.any, identifier: "settings.usage.page").buttons["Back"].firstMatch
+        let back = app.buttons["settings.usage.back"].firstMatch
         #else
         let back = app.navigationBars.buttons["BackButton"].firstMatch
         #endif
