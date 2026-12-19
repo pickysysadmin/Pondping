@@ -50,8 +50,25 @@ routes do (P5).
 - `THREAT-MODEL.md` I14 and I15 still say "origin". The code is now stricter than
   they promise. Changing an invariant's wording is Eric's call, so the exact change
   was proposed on #68 and not made here.
-- The deciding fact (ntfy accepts a publish by GET and keeps a self-referencing
-  `X-Attach` URL) wasn't checked against a live server. The fix doesn't depend on it.
+## Checked against a live server
+
+The test server was ntfy 2.38.3 in Docker (`binwiederhier/ntfy:latest`), with
+`auth-default-access: deny-all` and `base-url` set to its own address. `reader` could
+read and write `private` and `news`. `publisher` could write `news` only, and got a 403
+on `private`.
+
+- **The deciding fact holds.** ntfy stored a publisher's
+  `X-Attach: <base-url>/private/publish?message=…` unchanged. A GET to that URL with
+  the reader's credentials returned 200 and published to `private`.
+- **A real upload's URL** was `<base-url>/file/<12 chars>.txt`, the shape `isFileRoute`
+  accepts.
+- **End to end.** A throwaway test, not committed, polled `news` from the live server,
+  stored the messages and ran the real `AttachmentDownloader` with the real
+  `AttachmentFetcher`. With the fix, the `/file/` attachment downloaded with the
+  reader's credentials. The server denies anonymous reads, so that shows credentials
+  still go with real files. The publish links weren't fetched, and nothing reached
+  `private`. With `021ba27`'s `AttachmentPolicy.swift`, the same test failed, and the
+  sweep published the attack message to `private` as the reader, with no tap.
 
 ## Tests
 
