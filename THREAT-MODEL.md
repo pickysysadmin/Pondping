@@ -204,9 +204,11 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     overrides it (#71). Enforced: `Pondping/Attachments/AttachmentPolicy.swift` `AttachmentPolicy.decide`,
     `AttachmentStorage`; `Pondping/Attachments/AttachmentDownloader.swift` `sweep`;
     `Pondping/Push/PushAttachmentLoader.swift` `load`.
-  - I16b An attachment image is decoded only when its header gives a width × height of at most
-    `AttachmentImageCache.maxPixels` (64 megapixels), and one decode runs at a time (#74). Enforced:
-    `Pondping/Features/Messages/AttachmentView.swift` `AttachmentImageCache.isRefused`, `pixelCount`, `decodeQueue`.
+  - I16b An attachment image is decoded only when its header gives a width × height × bytes per channel
+    (1, 2 or 4, from the header's depth; 4 when there is none) of at most `AttachmentImageCache.maxPixels`
+    (64 million), and one decode runs at a time (#74, #87). Enforced:
+    `Pondping/Features/Messages/AttachmentView.swift` `AttachmentImageCache.isRefused`, `pixelCount`,
+    `bytesPerChannel`, `decodeWeight`, `decodeQueue`.
   - I17 A file's path is built from the sanitised message ID and file name, and a stored relative path with an
     empty, `.` or `..` segment resolves to nothing. Files get `completeUntilFirstUserAuthentication` protection and
     are excluded from backup. Enforced: `Pondping/Attachments/AttachmentFiles.swift` `relativePath`,

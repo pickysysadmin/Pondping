@@ -48,8 +48,7 @@ the channel CoreGraphics builds. `maxPixels` stays 64,000,000, so every format i
 `DecodeLimitsTests.depthWeighsAgainstLimit` builds 8-bit and 16-bit PNGs and a 32-bit float TIFF
 of 300×200. Each is refused one under its weight and drawn at it, through the list's own path.
 With the weighting removed (`accepts` back on `pixelCount`), the test failed.
-The test carries `// THREAT-MODEL I16b`. I16b's wording still says width × height; the code is
-stricter than the wording, so the invariant holds.
+The test carries `// THREAT-MODEL I16b`, and I16b now states the weighted count.
 
 ## The App Group container on macOS
 
@@ -82,5 +81,7 @@ test couldn't stay in the suite, since it needs a second, unentitled process to 
   starts routing an unentitled writer's group suite into the container, repeat both checks above.
   The opt-in already fails closed when it's unreadable, but a writable one would let another app
   add a topic, against rule 1 of `13-critical-alerts.md`.
-- I16b's wording still reads "width × height". If Eric rewords it to the weighted count, add
-  `decodeWeight` and `bytesPerChannel` to its "Enforced:" pointers.
+- I16b was reworded to the weighted count with Eric's approval (2026-12-20), and its "Enforced:"
+  pointers now include `bytesPerChannel` and `decodeWeight`. With the old wording a regression to
+  a plain pixel count would have broken no stated rule, so the test pinning it could have looked
+  over-strict.
