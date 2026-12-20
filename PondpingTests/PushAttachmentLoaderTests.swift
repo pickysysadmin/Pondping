@@ -77,7 +77,7 @@ struct PushAttachmentLoaderTests {
         // Six hours later the server's copy has gone, and the app has nothing
         // left to fetch: the detail shows the kept file, not Expired.
         let morning = TestDate.reference.addingTimeInterval(6 * 3_600)
-        #expect(try await store.messagesAwaitingAttachment(now: morning).isEmpty)
+        #expect(try await store.allAwaitingAttachment(now: morning).isEmpty)
         #expect(!PushAttachmentLoader.showsInNotification(try #require(kept.attachment)))
     }
 
@@ -146,7 +146,7 @@ struct PushAttachmentLoaderTests {
 
         // Over the extension's cap but under the reader's: still the app's,
         // whose sweep picks it up.
-        #expect(try await store.messagesAwaitingAttachment(now: TestDate.reference).contains { $0.id == over.id })
+        #expect(try await store.allAwaitingAttachment(now: TestDate.reference).contains { $0.id == over.id })
     }
 
     // THREAT-MODEL I14, I15
@@ -189,6 +189,6 @@ struct PushAttachmentLoaderTests {
         fetcher.respond { _ in throw AttachmentFetchError.httpFailure(status: 500) }
         let message = try await receive("t1", attachment("a.txt", type: "text/plain"))
         #expect(await loader().load(message, server: server, now: TestDate.reference) == nil)
-        #expect(try await store.messagesAwaitingAttachment(now: TestDate.reference).map(\.id) == [message.id])
+        #expect(try await store.allAwaitingAttachment(now: TestDate.reference).map(\.id) == [message.id])
     }
 }

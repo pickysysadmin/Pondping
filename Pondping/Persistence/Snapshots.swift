@@ -111,6 +111,41 @@ nonisolated struct AttachmentSnapshot: Sendable, Hashable {
     let localPath: String?
 }
 
+/// One row of the download queue: what `AttachmentDownloader` needs to
+/// decide and fetch, and nothing else (#82, F-b2f2aafcc4).
+///
+/// Not a `MessageSnapshot`, which carries a body of up to 32 KB and decodes
+/// the actions for every row. Rows with an external link never download by
+/// themselves (I14), so they stay in the queue for good, and a publisher can
+/// fill a topic with them. The queue was every such row in every topic as a
+/// full snapshot, on every sweep.
+nonisolated struct PendingAttachment: Sendable, Hashable {
+    let id: MessageID
+    let time: Date
+    let isRead: Bool
+    let attachment: AttachmentSnapshot
+
+    init(id: MessageID, time: Date, isRead: Bool, attachment: AttachmentSnapshot) {
+        self.id = id
+        self.time = time
+        self.isRead = isRead
+        self.attachment = attachment
+    }
+
+    /// For a tap, which starts from the message the detail shows.
+    init?(_ message: MessageSnapshot) {
+        guard let attachment = message.attachment else { return nil }
+        self.init(id: message.id, time: message.time, isRead: message.isRead, attachment: attachment)
+    }
+}
+
+/// One page of the download queue (#82). `fetched` counts the rows read,
+/// expired ones included, so the next page starts after them.
+nonisolated struct PendingAttachmentPage: Sendable {
+    let items: [PendingAttachment]
+    let fetched: Int
+}
+
 /// Where the reader got to in one topic (#8): `Subscription.lastReadMessageID`
 /// and the server time of that message.
 nonisolated struct LastReadMarker: Sendable, Hashable {

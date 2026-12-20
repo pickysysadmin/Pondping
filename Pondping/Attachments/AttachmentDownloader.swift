@@ -212,7 +212,7 @@ final class AttachmentDownloader {
     /// stops a little past the declared size, or at 1 GB (#48).
     func download(_ id: MessageID) async {
         guard activity[id] != .downloading,
-              let message = try? await messages.message(id: id),
+              let message = (try? await messages.message(id: id)).flatMap(PendingAttachment.init),
               let subscription = try? await subscriptions.subscription(id: id.subscriptionID),
               let server = try? await subscriptions.server(id: subscription.serverID) else { return }
         await attempt(message, server: server, storage: storage, isUserInitiated: true)
@@ -239,12 +239,13 @@ final class AttachmentDownloader {
         case none
     }
 
+    /// Rows the sweep reads from the store at a time (#82).
+    nonisolated static let sweepPageSize = 500
+
     private func sweep() async {
         repeat {
             needsAnotherSweep = false
             guard files != nil,
-                  let pending = try? await messages.messagesAwaitingAttachment(now: now()),
-                  !pending.isEmpty,
                   let servers = try? await subscriptions.servers(),
                   // `continue` in a repeat-while goes to its condition, so
                   // a request that arrived during these reads still counts.
@@ -260,30 +261,49 @@ final class AttachmentDownloader {
                 all.compactMap { subscription in serverByID[subscription.serverID].map { (subscription.id, $0) } },
                 uniquingKeysWith: { first, _ in first }
             )
-            // Newest first, but slow servers' files last (#81). A server
-            // that runs out of time sits out the rest of the pass, so its
-            // other files don't each cost the others a deadline.
+            // Newest first, but slow servers' files last (#81): a first
+            // read of the queue leaves them out, and a second takes only
+            // theirs. A server that runs out of time sits out the rest of
+            // the pass, so its other files don't each cost the others a
+            // deadline.
             let slow = slowServers
-            let isSlow = { (message: MessageSnapshot) in
-                serverBySubscription[message.subscriptionID].map { slow.contains($0.id) } ?? false
-            }
-            let ordered = pending.filter { !isSlow($0) } + pending.filter(isSlow)
             var timedOutThisPass: Set<UUID> = []
-            for message in ordered {
-                if Task.isCancelled { return }
-                guard !failedAutomatically.contains(message.id),
-                      activity[message.id] != .downloading,
-                      let server = serverBySubscription[message.subscriptionID],
-                      !timedOutThisPass.contains(server.id) else { continue }
-                switch await attempt(message, server: server, storage: room, isUserInitiated: false) {
-                case .kept(let kept):
-                    room = room.adding(kept)
-                    storage = room
-                case .timedOut:
-                    timedOutThisPass.insert(server.id)
-                    slowServers.insert(server.id)
-                case .none:
-                    break
+            for takesSlow in slow.isEmpty ? [false] : [false, true] {
+                // In pages (#82, F-b2f2aafcc4): external links stay in the
+                // queue for good, so reading it whole held every one of them
+                // in memory on every pass.
+                var offset = 0
+                while true {
+                    if Task.isCancelled { return }
+                    guard let page = try? await messages.messagesAwaitingAttachment(
+                        now: now(), offset: offset, limit: Self.sweepPageSize
+                    ) else { break }
+                    var recorded = 0
+                    for pending in page.items {
+                        if Task.isCancelled { return }
+                        guard let server = serverBySubscription[pending.id.subscriptionID],
+                              slow.contains(server.id) == takesSlow,
+                              !failedAutomatically.contains(pending.id),
+                              activity[pending.id] != .downloading,
+                              !timedOutThisPass.contains(server.id) else { continue }
+                        switch await attempt(pending, server: server, storage: room, isUserInitiated: false) {
+                        case .kept(let kept):
+                            recorded += 1
+                            room = room.adding(kept)
+                            storage = room
+                        case .timedOut:
+                            timedOutThisPass.insert(server.id)
+                            slowServers.insert(server.id)
+                        case .none:
+                            break
+                        }
+                    }
+                    guard page.fetched == Self.sweepPageSize else { break }
+                    // A recorded file takes its row out of the queue, so the
+                    // rows after it move up. Other changes in the meantime
+                    // (a delete, the extension's download) can make a page
+                    // skip a row; the next pass takes it.
+                    offset += page.fetched - recorded
                 }
             }
         } while needsAnotherSweep
@@ -292,14 +312,15 @@ final class AttachmentDownloader {
     /// Downloads one file if the policy allows, and says how it went.
     @discardableResult
     private func attempt(
-        _ message: MessageSnapshot,
+        _ message: PendingAttachment,
         server: ServerSnapshot,
         storage: AttachmentStorage,
         isUserInitiated: Bool
     ) async -> Outcome {
-        guard let files, let attachment = message.attachment,
-              let url = URL(string: attachment.url),
+        guard let files,
+              let url = URL(string: message.attachment.url),
               ["https", "http"].contains(url.scheme?.lowercased() ?? "") else { return .none }
+        let attachment = message.attachment
         let origin = AttachmentOrigin.of(url, serverAddresses: server.serverAddresses)
         let decision = AttachmentPolicy.decide(
             attachment,
@@ -309,7 +330,7 @@ final class AttachmentDownloader {
             storage: storage,
             now: now(),
             isUserInitiated: isUserInitiated,
-            isAgedOut: isAgedOut(message)
+            isAgedOut: isAgedOut(time: message.time, isRead: message.isRead)
         )
         guard case .download(let allowsExpensiveNetwork, let maxBytes) = decision else { return .none }
 
@@ -381,20 +402,39 @@ final class AttachmentDownloader {
         files?.remove(result.attachmentLocalPaths)
     }
 
-    /// Deletes files no message points to. Run once at launch, before the
-    /// first sweep.
+    /// Deletes files no message points to, and lets the queue take again
+    /// any row whose file is missing. Run once at launch, before the first
+    /// sweep.
     ///
     /// Skipped if a download is running or finished while the store's paths
     /// were being read, since its file could be on disk before its path is
     /// recorded. The next launch catches anything this skips.
+    ///
+    /// The extension's downloads don't go through `installCount` (#82,
+    /// X-1eaebd1f08): it installs a file, then records it, in its own
+    /// process, so a file could land after the paths were read and be
+    /// deleted while its row kept the path. A file installed less than
+    /// `orphanGrace` before this started is left for the next launch, which
+    /// covers the extension's whole run. And a row whose file is missing has
+    /// its path cleared, so the queue (path is nil) fetches it again while
+    /// the server still has it, instead of it saying Expired by morning.
     func removeOrphans() async {
         guard let files else { return }
+        // The device's clock, not `now`: file dates are on it.
+        let cutoff = Date.now.addingTimeInterval(-Self.orphanGrace)
         let before = installCount
         guard let kept = try? await messages.attachmentLocalPaths(),
               installCount == before,
               !activity.values.contains(.downloading) else { return }
-        files.removeFiles(notIn: kept)
+        files.removeFiles(notIn: kept, installedBefore: cutoff)
+        let missing = kept.filter { files.existingFile(for: $0) == nil }
+        try? await messages.clearAttachmentLocalPaths(missing)
     }
+
+    /// How recent a file the orphan sweep leaves alone (#82): longer than
+    /// the extension lives, about 30 seconds, between installing a file and
+    /// recording it.
+    nonisolated static let orphanGrace: TimeInterval = 5 * 60
 
     // MARK: - Helpers
 
@@ -404,7 +444,11 @@ final class AttachmentDownloader {
     }
 
     private func isAgedOut(_ message: MessageSnapshot) -> Bool {
-        retention().attachmentHasAgedOut(messageTime: message.time, isRead: message.isRead, now: now())
+        isAgedOut(time: message.time, isRead: message.isRead)
+    }
+
+    private func isAgedOut(time: Date, isRead: Bool) -> Bool {
+        retention().attachmentHasAgedOut(messageTime: time, isRead: isRead, now: now())
     }
 
     /// - Parameter isUserInitiated: a tap ignores the reader's limit, so a

@@ -580,23 +580,63 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         return true
     }
 
-    func messagesAwaitingAttachment(now: Date) throws -> [MessageSnapshot] {
+    func messagesAwaitingAttachment(now: Date, offset: Int, limit: Int) throws -> PendingAttachmentPage {
         // Expiry is checked after the fetch. An optional date compared inside
         // `#Predicate` is the kind of expression SwiftData has failed to
         // translate at run time (see `messages(matching:)`).
-        let descriptor = FetchDescriptor<Message>(
+        //
+        // Rows the policy never downloads by itself aren't left out here
+        // (#82): I14's origin rule (host case, default ports, a trailing dot,
+        // the file route) can't be written as a predicate, and a stored flag
+        // would go stale when a server's accepted `base_url` changes. A page
+        // of these fields is what each of them costs instead. The id breaks
+        // ties in time, so pages can't overlap or skip.
+        var descriptor = FetchDescriptor<Message>(
             predicate: #Predicate { $0.attachmentURL != nil && $0.attachmentLocalPath == nil },
-            sortBy: [SortDescriptor(\.time, order: .reverse)]
+            sortBy: [SortDescriptor(\.time, order: .reverse), SortDescriptor(\.ntfyID)]
         )
-        return try modelContext.fetch(descriptor)
-            .filter { $0.attachmentExpires.map { $0 > now } ?? true }
-            .map(\.snapshot)
+        descriptor.fetchOffset = max(offset, 0)
+        descriptor.fetchLimit = max(limit, 1)
+        descriptor.propertiesToFetch = [
+            \.subscriptionID, \.ntfyID, \.time, \.isRead,
+            \.attachmentName, \.attachmentType, \.attachmentSize, \.attachmentExpires, \.attachmentURL,
+        ]
+        let rows = try modelContext.fetch(descriptor)
+        let items = rows.compactMap { row -> PendingAttachment? in
+            guard let url = row.attachmentURL, row.attachmentExpires.map({ $0 > now }) ?? true else { return nil }
+            return PendingAttachment(
+                id: row.messageID,
+                time: row.time,
+                isRead: row.isRead,
+                attachment: AttachmentSnapshot(
+                    name: row.attachmentName ?? "attachment",
+                    type: row.attachmentType,
+                    size: row.attachmentSize,
+                    expires: row.attachmentExpires,
+                    url: url,
+                    localPath: nil
+                )
+            )
+        }
+        return PendingAttachmentPage(items: items, fetched: rows.count)
     }
 
     func attachmentLocalPaths() throws -> Set<String> {
         var descriptor = FetchDescriptor<Message>(predicate: #Predicate { $0.attachmentLocalPath != nil })
         descriptor.propertiesToFetch = [\.attachmentLocalPath]
         return Set(try modelContext.fetch(descriptor).compactMap(\.attachmentLocalPath))
+    }
+
+    func clearAttachmentLocalPaths(_ paths: Set<String>) throws {
+        guard !paths.isEmpty else { return }
+        // Matched after the fetch: a `contains` through an optional is the
+        // kind of predicate SwiftData has failed to translate at run time.
+        var descriptor = FetchDescriptor<Message>(predicate: #Predicate { $0.attachmentLocalPath != nil })
+        descriptor.propertiesToFetch = [\.attachmentLocalPath]
+        let rows = try modelContext.fetch(descriptor).filter { $0.attachmentLocalPath.map(paths.contains) ?? false }
+        guard !rows.isEmpty else { return }
+        for row in rows { row.attachmentLocalPath = nil }
+        try modelContext.save()
     }
 
     func lastMessageID(for subscriptionID: UUID) throws -> String? {

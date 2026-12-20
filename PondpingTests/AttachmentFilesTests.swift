@@ -133,4 +133,22 @@ struct AttachmentFilesTests {
         #expect(files.existingFile(for: orphan) == nil)
         #expect(files.totalSize() > 0)
     }
+
+    @Test("X-1eaebd1f08: install dates a file by when it landed, and the orphan walk leaves recent files (#82)")
+    func x_1eaebd1f08_installDateAndCutoff() throws {
+        // A download that began long ago: a move would keep this date.
+        let scratch = try scratchFile()
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 0)], ofItemAtPath: scratch.path(percentEncoded: false))
+        let before = Date.now.addingTimeInterval(-1)
+        let installed = try files.install(scratch, at: path("new"))
+        let modified = try #require(try installed.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+        #expect(modified >= before)
+
+        let old = try files.install(try scratchFile(), at: path("old"))
+        try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-3_600)], ofItemAtPath: old.path(percentEncoded: false))
+
+        #expect(files.removeFiles(notIn: [], installedBefore: Date.now.addingTimeInterval(-60)) == 1)
+        #expect(files.existingFile(for: path("new")) != nil, "installed after the cutoff: the extension may not have recorded it yet")
+        #expect(files.existingFile(for: path("old")) == nil)
+    }
 }

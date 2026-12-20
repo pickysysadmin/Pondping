@@ -56,9 +56,14 @@ nonisolated struct AttachmentFetcher: AttachmentFetching {
 
     let session: URLSession
 
-    /// Ephemeral: no cookies or cache shared with anything else, so an
-    /// external host learns nothing about the reader beyond the request, the
-    /// same rule as action buttons (#7).
+    /// No cookies and no cache, so an external host learns nothing about the
+    /// reader beyond the request, the same rule as action buttons (#7, #73).
+    /// Ephemeral alone isn't that (#82, F-09f65ca46c): an ephemeral session
+    /// keeps its own in-memory cookie store and cache for as long as it
+    /// lives, and this one lives for the whole app run. A host's `Set-Cookie`
+    /// came back on every later download from it, from any message, topic or
+    /// server, and a cookie set for a parent domain rode along with
+    /// credentialed downloads from the reader's server under it.
     ///
     /// The request timeout only counts idle time, and the default resource
     /// timeout is seven days, so a server trickling bytes kept a download
@@ -69,6 +74,9 @@ nonisolated struct AttachmentFetcher: AttachmentFetching {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 60
         configuration.timeoutIntervalForResource = resourceTimeout
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.urlCache = nil
         return URLSession(configuration: configuration)
     }()
 

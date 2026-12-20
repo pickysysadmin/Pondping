@@ -120,10 +120,11 @@ can't see: an update that changed the URL (upsert clears the path without report
 and a crash between install and record. It's skipped if a download ran while it was
 reading the paths.
 
-**A stored path whose file is missing counts as not downloaded.** The detail offers
-Download again. It isn't queued automatically, because the queue is "path is nil".
-Nothing in the app deletes a file without clearing its row, so this needs an outside
-hand.
+**A stored path whose file is missing is fetched again** (#82, which replaced the
+original rule here). The launch-time orphan sweep clears the path of every row whose file
+is gone, so the queue ("path is nil") takes it while the server still has it. The sweep
+also leaves any file installed in the five minutes before it started, because the
+extension installs and records without telling the app. See `48-attachment-queue.md`.
 
 **What the detail shows** (`AttachmentState.resolve`, in this order):
 

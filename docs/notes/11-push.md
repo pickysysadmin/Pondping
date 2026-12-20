@@ -161,9 +161,11 @@ NSE: store the message, rewrite the notification, set the badge
 - **Memory (#24):** 4–6 MB without a debugger, flat with the store's size. Each push
   saves a per-step report to the App Group (`MemoryProbe`), and Settings → About shows
   its peak. Keep the extension to lookups by key and counts. See `17-extension-memory.md`.
-- **Known race:** the app's launch-time orphan sweep (#10) could delete an image the
-  extension has installed but not yet recorded. The window is a few milliseconds, and the
-  next sweep downloads it again.
+- **The orphan sweep and the extension:** the app's launch-time orphan sweep (#10) could
+  delete a file the extension had installed but not yet recorded. The window ran until
+  the folder walk ended, and the row kept its path, so it was never fetched again. Since
+  #82 the sweep leaves files installed in the five minutes before it started, and queues
+  again any row whose file is missing. See `48-attachment-queue.md`.
 
 ## Settings
 

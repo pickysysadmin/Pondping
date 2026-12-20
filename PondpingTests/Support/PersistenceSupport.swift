@@ -12,6 +12,21 @@ nonisolated func makeTestStore() throws -> SwiftDataStore {
     SwiftDataStore(modelContainer: try PondpingSchema.container(.inMemory))
 }
 
+extension SwiftDataStore {
+    /// The whole download queue, page by page, for tests that check what's
+    /// in it. The app never reads it whole (#82).
+    func allAwaitingAttachment(now: Date) throws -> [PendingAttachment] {
+        var items: [PendingAttachment] = []
+        var offset = 0
+        while true {
+            let page = try messagesAwaitingAttachment(now: now, offset: offset, limit: 100)
+            items += page.items
+            guard page.fetched == 100 else { return items }
+            offset += page.fetched
+        }
+    }
+}
+
 /// A store with one server and one subscription on it, which is what most
 /// message tests start from.
 nonisolated func makeStoreWithSubscription(

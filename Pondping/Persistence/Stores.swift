@@ -221,13 +221,22 @@ nonisolated protocol MessageStore: Sendable {
     @discardableResult
     func setAttachmentLocalPath(_ path: String?, id: MessageID, attachmentURL: String) async throws -> Bool
 
-    /// Messages with an attachment that isn't downloaded and hasn't expired
-    /// on the server, newest first: the queue for `AttachmentDownloader`.
-    func messagesAwaitingAttachment(now: Date) async throws -> [MessageSnapshot]
+    /// One page of the messages with an attachment that isn't downloaded and
+    /// hasn't expired on the server, newest first: the queue for
+    /// `AttachmentDownloader`. Read `limit` rows from `offset` (#82): the
+    /// queue keeps every external link for good, so it has no useful bound
+    /// to read it whole by.
+    func messagesAwaitingAttachment(now: Date, offset: Int, limit: Int) async throws -> PendingAttachmentPage
 
     /// Every stored `attachmentLocalPath`, so files nothing points to can be
     /// found and deleted.
     func attachmentLocalPaths() async throws -> Set<String>
+
+    /// Clears these stored paths, from every row that still has one, so the
+    /// download queue takes those rows again (#82, X-1eaebd1f08). For paths
+    /// whose file is missing: the queue is "path is nil", so a row that kept
+    /// the path of a lost file was never fetched again.
+    func clearAttachmentLocalPaths(_ paths: Set<String>) async throws
 
     /// The id to resume `since=` polling from: the newest message ever received
     /// for the subscription, whether or not it's still stored.

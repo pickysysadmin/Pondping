@@ -160,7 +160,7 @@ struct AttachmentDownloaderTests {
         #expect(downloader.state(for: later, server: server) == .local(file))
         #expect(AttachmentSection.statusText(for: .local(file), attachment: try #require(later.attachment), origin: .server, now: clock.now)
                 == "Kept on this device. The server's copy has expired.")
-        #expect(try await store.messagesAwaitingAttachment(now: clock.now).isEmpty)
+        #expect(try await store.allAwaitingAttachment(now: clock.now).isEmpty)
     }
 
     @Test("Without a local copy, an expired attachment says Expired and isn't fetched")
@@ -395,13 +395,13 @@ struct AttachmentDownloaderTests {
         await refresh.value
 
         #expect(fetcher.requests.count == 1)
-        #expect(try await store.messagesAwaitingAttachment(now: clock.now).count == 2)
+        #expect(try await store.allAwaitingAttachment(now: clock.now).count == 2)
 
         // The next sweep (the app opened) fetches both, the cut-off one too.
         fetcher.whileDownloading {}
         await downloader.downloadPending()
         #expect(fetcher.requests.count == 3)
-        #expect(try await store.messagesAwaitingAttachment(now: clock.now).isEmpty)
+        #expect(try await store.allAwaitingAttachment(now: clock.now).isEmpty)
     }
 
     /// X-ed0ad5db3f (#70): sync asks for a sweep after every message, and
@@ -436,11 +436,11 @@ struct AttachmentDownloaderTests {
 
         // The second pass fetches a2 with no further call.
         var polls = 0
-        while try await !store.messagesAwaitingAttachment(now: clock.now).isEmpty, polls < 400 {
+        while try await !store.allAwaitingAttachment(now: clock.now).isEmpty, polls < 400 {
             polls += 1
             try await Task.sleep(for: .milliseconds(5))
         }
-        #expect(try await store.messagesAwaitingAttachment(now: clock.now).isEmpty)
+        #expect(try await store.allAwaitingAttachment(now: clock.now).isEmpty)
         #expect(fetcher.requests.map(\.url.lastPathComponent) == ["a.png", "b.png"])
 
         // The sweep has ended and cleared itself: the next request starts a
@@ -540,7 +540,8 @@ struct AttachmentDownloaderTests {
         let stray = AttachmentFiles.relativePath(for: MessageID(subscriptionID: subscription.id, ntfyID: "stray"), name: "x.png", type: nil)
         let scratch = FileManager.default.temporaryDirectory.appending(path: "stray-\(UUID().uuidString)")
         try Data("x".utf8).write(to: scratch)
-        try files.install(scratch, at: stray)
+        let strayFile = try files.install(scratch, at: stray)
+        try backdate(strayFile)
 
         await downloader.removeOrphans()
         #expect(files.existingFile(for: stray) == nil)
@@ -548,5 +549,99 @@ struct AttachmentDownloaderTests {
 
         downloader.removeFiles(try await store.deleteSubscription(id: subscription.id))
         #expect(files.removeFiles(notIn: []) == 0, "nothing left behind")
+    }
+
+    /// Dates a file before the orphan sweep's grace (#82).
+    private func backdate(_ file: URL) throws {
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date.now.addingTimeInterval(-2 * AttachmentDownloader.orphanGrace)],
+            ofItemAtPath: file.path(percentEncoded: false)
+        )
+    }
+
+    // MARK: The queue in pages (#82)
+
+    @Test("F-b2f2aafcc4: the store reads the download queue a page at a time, light rows only, without overlap or gaps")
+    func f_b2f2aafcc4_queuePages() async throws {
+        let messages = (0..<250).map { index in
+            Sample.message(
+                "m\(index)",
+                // Pairs share a time, so only the id orders them.
+                at: TestDate.reference.addingTimeInterval(Double(index / 2)),
+                body: String(repeating: "x", count: 4_000),
+                attachment: attachment("m\(index).png", url: "https://elsewhere.example/m\(index).png")
+            )
+        }
+        try await store.upsert(messages, subscriptionID: subscription.id, advancesSyncMarker: true)
+
+        var seen: [MessageID] = []
+        var offset = 0
+        while true {
+            let page = try await store.messagesAwaitingAttachment(now: clock.now, offset: offset, limit: 100)
+            #expect(page.fetched <= 100)
+            seen += page.items.map(\.id)
+            guard page.fetched == 100 else { break }
+            offset += page.fetched
+        }
+        #expect(seen.count == 250)
+        #expect(Set(seen).count == 250)
+        let times = try await store.allAwaitingAttachment(now: clock.now).map(\.time)
+        #expect(times == times.sorted(by: >), "newest first")
+    }
+
+    @Test("F-b2f2aafcc4: a sweep finds the server's files across pages of external links that never leave the queue",
+          .timeLimit(.minutes(1)))
+    func f_b2f2aafcc4_sweepPagesPastExternalLinks() async throws {
+        // Three pages: external links, with one of the server's files every
+        // hundred rows. A recorded file leaves the queue, so a page that
+        // didn't step back by it would skip the next page's first file.
+        let count = 2 * AttachmentDownloader.sweepPageSize + 200
+        let messages = (0..<count).map { index in
+            let name = "m\(index).png"
+            let url = index % 100 == 0 ? "https://ntfy.example.com/file/\(name)" : "https://elsewhere.example/\(name)"
+            return Sample.message("m\(index)", at: TestDate.reference.addingTimeInterval(Double(-index)), attachment: attachment(name, url: url))
+        }
+        try await store.upsert(messages, subscriptionID: subscription.id, advancesSyncMarker: true)
+        let downloader = makeDownloader()
+
+        await downloader.downloadPending()
+
+        let serverFiles = count / 100
+        #expect(fetcher.requests.count == serverFiles, "only the server's files, each once")
+        #expect(fetcher.requests.allSatisfy { $0.url.host() == "ntfy.example.com" })
+        #expect(try await store.attachmentLocalPaths().count == serverFiles)
+        #expect(try await store.allAwaitingAttachment(now: clock.now).count == count - serverFiles,
+                "the external links stay queued for a tap")
+    }
+
+    // MARK: The orphan sweep and the extension (#82)
+
+    @Test("X-1eaebd1f08: the orphan sweep leaves a file installed while it ran, and queues again a row whose file is gone")
+    func x_1eaebd1f08_orphanSweepAndExtension() async throws {
+        let downloader = makeDownloader()
+        // The extension's file: installed, not yet recorded when the app
+        // read the paths, so not in them.
+        let pushed = try await receive("p1", attachment("pushed.png"))
+        let pushedPath = AttachmentFiles.relativePath(for: pushed, name: "pushed.png", type: "image/png")
+        let scratch = FileManager.default.temporaryDirectory.appending(path: "pushed-\(UUID().uuidString)")
+        try Data("p".utf8).write(to: scratch)
+        try files.install(scratch, at: pushedPath)
+
+        // A row that kept the path of a file that's gone, as the old sweep
+        // left one.
+        let lost = try await receive("l1", attachment("lost.png"))
+        let lostPath = AttachmentFiles.relativePath(for: lost, name: "lost.png", type: "image/png")
+        try await store.setAttachmentLocalPath(lostPath, id: lost, attachmentURL: "https://ntfy.example.com/file/lost.png")
+
+        await downloader.removeOrphans()
+
+        #expect(files.existingFile(for: pushedPath) != nil, "the extension records it next")
+        #expect(try await snapshot(lost).attachment?.localPath == nil)
+        #expect(try await store.allAwaitingAttachment(now: clock.now).map(\.id).contains(lost))
+
+        try await store.setAttachmentLocalPath(pushedPath, id: pushed, attachmentURL: "https://ntfy.example.com/file/pushed.png")
+        await downloader.downloadPending()
+        #expect(files.existingFile(for: try await snapshot(lost).attachment?.localPath) != nil, "fetched again")
+        #expect(fetcher.requests.map(\.url.lastPathComponent) == ["lost.png"])
     }
 }

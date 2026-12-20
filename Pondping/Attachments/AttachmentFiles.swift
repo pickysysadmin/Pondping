@@ -98,9 +98,12 @@ nonisolated struct AttachmentFiles: Sendable {
             try manager.removeItem(at: destination)
         }
         try manager.moveItem(at: temporaryFile, to: destination)
-        if let protection = Self.protection {
-            try manager.setAttributes(protection, ofItemAtPath: destination.path(percentEncoded: false))
-        }
+        // The modification date says when the file was installed, not when
+        // its download began (a move keeps the old one), so the orphan sweep
+        // can leave a file that arrived while it ran (#82, X-1eaebd1f08).
+        var attributes = Self.protection ?? [:]
+        attributes[.modificationDate] = Date.now
+        try manager.setAttributes(attributes, ofItemAtPath: destination.path(percentEncoded: false))
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         var excluded = destination
@@ -124,12 +127,19 @@ nonisolated struct AttachmentFiles: Sendable {
     /// Catches what the per-delete cleanup can't: an update that changed the
     /// attachment URL (the store clears the path without reporting it), a
     /// download whose store write failed, and a crash between the two.
+    ///
+    /// - Parameter installedBefore: only files installed before this go
+    ///   (#82, X-1eaebd1f08). The extension installs and records files
+    ///   without telling the app, so a file it installed after `kept` was
+    ///   read, or before but recorded after, looked like an orphan and went,
+    ///   while its row kept the path. Nil checks no date, for tests and
+    ///   callers that hold every writer off.
     @discardableResult
-    func removeFiles(notIn kept: Set<String>) -> Int {
+    func removeFiles(notIn kept: Set<String>, installedBefore cutoff: Date? = nil) -> Int {
         let manager = FileManager.default
         guard let enumerator = manager.enumerator(
             at: directory,
-            includingPropertiesForKeys: [.isRegularFileKey],
+            includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey],
             options: [.skipsPackageDescendants]
         ) else { return 0 }
 
@@ -146,6 +156,12 @@ nonisolated struct AttachmentFiles: Sendable {
             guard fullPath.hasPrefix(rootPath) else { continue }
             let relative = String(fullPath.dropFirst(rootPath.count)).trimmingPrefix("/")
             if !kept.contains(String(relative)) {
+                if let cutoff {
+                    // A file whose date can't be read is left too: when in
+                    // doubt, keep. The next launch looks again.
+                    guard let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                          modified < cutoff else { continue }
+                }
                 try? manager.removeItem(at: url)
                 removed += 1
             }
