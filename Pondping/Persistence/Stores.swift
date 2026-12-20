@@ -116,29 +116,35 @@ nonisolated protocol MessageStore: Sendable {
     /// (#26), rather than one lookup each.
     func readStates(of ids: Set<MessageID>) async throws -> [MessageID: Bool]
 
-    /// Marks every unread message in `scope` up to and including `cutoff` read,
-    /// and moves each affected subscription's last-read marker forward to its
-    /// newest message at or before the cutoff.
+    /// Each topic's newest message in `scope`, as Mark All as Read's cutoffs
+    /// (#83). `includingMuted: false` leaves muted topics out, as a priority
+    /// inbox that doesn't list them does. A topic with nothing in scope has
+    /// no entry.
     ///
-    /// The cutoff is the newest message the reader could see when they asked,
-    /// never `.now`, for the reason Pondscroll found: a message that arrives
-    /// between the list drawing and the tap would be marked read unseen.
+    /// Read when the reader could see the list, never at the mark: the
+    /// cutoff is never `.now`, for the reason Pondscroll found, that a
+    /// message arriving between the list drawing and the tap would be marked
+    /// read unseen. For a server's menu (#62), merge each of its topics'
+    /// `.subscription` cutoffs: `MessageScope` has no server case, and adding
+    /// one would reach every switch over it for one menu item.
+    func readCutoffs(in scope: MessageScope, includingMuted: Bool) async throws -> ReadCutoffs
+
+    /// Marks every unread message in each topic of `cutoffs`, up to and
+    /// including that topic's cutoff, read, and moves the topic's last-read
+    /// marker forward to its newest message at or before it.
     ///
     /// Queues a clear for each message it marks (#28), as `setRead` does.
     ///
-    /// In a priority inbox (#41) a marker only moves as far as the newest
-    /// message *of that priority*. Moving it to the topic's newest would put
-    /// the topic's unread messages at other priorities behind the marker,
-    /// as if read. `includingMuted: false` leaves muted topics alone, as the
-    /// inbox the reader is looking at does.
-    func markAllRead(in scope: MessageScope, includingMuted: Bool, through cutoff: Date) async throws
-
-    /// `markAllRead(in:)` for a set of topics: a server's, from its menu in
-    /// the sidebar (#62). `MessageScope` has no server case, and adding one
-    /// would reach every switch over it for one menu item. One save rather
-    /// than one per topic, so the counts and the badge move once. Muted
-    /// topics in the set are marked like any other.
-    func markAllRead(inSubscriptions ids: Set<UUID>, through cutoff: Date) async throws
+    /// In pages of light rows, saved page by page (#83): All Topics or a
+    /// whole server can hold every topic's 10,000 messages, and one fetch of
+    /// whole rows put all of them in memory (X-af035b97cf). A failure part
+    /// way leaves the pages before it marked, each with its clears.
+    ///
+    /// In a priority inbox (#41) only that priority is marked, and a marker
+    /// only moves as far as the newest message *of that priority*. Moving it
+    /// to the topic's newest would put the topic's unread messages at other
+    /// priorities behind the marker, as if read.
+    func markAllRead(through cutoffs: ReadCutoffs) async throws
 
     /// The topic's last-read marker (#8), or nil if the reader has never
     /// reached anything in it.
@@ -274,11 +280,6 @@ nonisolated protocol MessageStore: Sendable {
 extension MessageStore {
     func setRead(_ id: MessageID, _ isRead: Bool) async throws {
         try await setRead([id], isRead)
-    }
-
-    /// Every topic in the scope, muted ones included, as Unread counts them.
-    func markAllRead(in scope: MessageScope, through cutoff: Date) async throws {
-        try await markAllRead(in: scope, includingMuted: true, through: cutoff)
     }
 
     /// The whole queue, whichever server each row is for.

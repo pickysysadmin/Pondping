@@ -56,24 +56,29 @@ The bar's mark uses the newest message the list had *loaded*, since that's
 what the reader saw. The sidebar has no list open on the scope, so the cutoff
 is the scope's newest message **in the store at the moment of the tap**, read
 with the scope's own muted rule. A message that lands between that read and
-the write stays unread. For a server, the cutoff is the newest message across
-its topics.
+the write stays unread.
+
+Since #83 there's a cutoff **for each topic** (`ReadCutoffs`), not one for the
+scope or the server: one server's future `time` made a single cutoff reach
+past other servers' unseen messages. See `50-mark-all-read-bounds.md`.
 
 ## The server in the store
 
 `MessageScope` has no server case (`.all`, `.subscription`, `.priority`).
 Adding one would reach every `switch` over it, the list's queries and the
-reading session's restore, for one menu item. Instead the store has
-`markAllRead(inSubscriptions:through:)`, which marks a set of topics in **one
-save**, so the counts and the badge move once. Both store methods share
-`markRead(_:markerPriority:through:)` after their fetch, so they can't differ
-in what they queue for read sync or where the marker lands.
+reading session's restore, for one menu item. Instead the store had
+`markAllRead(inSubscriptions:through:)`, which marked a set of topics in one
+save. Since #83 there's one store method, `markAllRead(through:)`, taking a
+cutoff for each topic: a server's mark is its topics' cutoffs merged, so the
+server, a topic and an inbox can't differ in what they queue for read sync or
+where the marker lands. It saves page by page (`50-mark-all-read-bounds.md`);
+the counts and the badge still move once, after the sidebar's reload.
 
 ## Tests
 
 - `PondpingTests/SidebarMarkAllReadTests.swift`: a topic (muted, from its own
   row), a server (muted included, the other server untouched, markers), the
-  store's server cutoff, Unread, a priority inbox with and without muted
+  store's server cutoff (per topic since #83), Unread, a priority inbox with and without muted
   topics, the open list covered and not, and Pane 2's path reloading the
   sidebar.
 - `PondpingUITests/SidebarMarkAllReadTests.swift`: touch-and-hold a topic and

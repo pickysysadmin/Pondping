@@ -55,9 +55,10 @@ final class AllReadMarker {
     /// The sidebar's, with no confirmation: it's only reached through a
     /// deliberate touch-and-hold or right-click (#62).
     ///
-    /// No list is open on the scope, so the cutoff is its newest message in
-    /// the store *now*. A message that lands after this read stays unread,
-    /// as with the bar's.
+    /// No list is open on the scope, so the cutoffs are each topic's newest
+    /// message in the store *now*. A message that lands after this read
+    /// stays unread, as with the bar's. Per topic, so one server's future
+    /// `time` can't mark another server's messages (#83).
     func markAllRead(_ target: MarkAllReadTarget) async {
         let coversOpenList: Bool
         do {
@@ -67,8 +68,9 @@ final class AllReadMarker {
                 // out unless the reader asked for them, as its list does. A
                 // topic's own row marks it whether or not it's muted.
                 let includingMuted = MessageListModel.includesMutedTopics(in: scope, settings: settings)
-                guard let cutoff = try await newestTime(in: scope, includingMuted: includingMuted) else { return }
-                try await messages.markAllRead(in: scope, includingMuted: includingMuted, through: cutoff)
+                let cutoffs = try await messages.readCutoffs(in: scope, includingMuted: includingMuted)
+                guard !cutoffs.isEmpty else { return }
+                try await messages.markAllRead(through: cutoffs)
                 coversOpenList = messageList.scope == scope
 
             case .server(let serverID):
@@ -76,14 +78,13 @@ final class AllReadMarker {
                 // server, so "this server" means every topic the reader sees
                 // under its header.
                 let ids = Set(try await subscriptions.subscriptions().filter { $0.serverID == serverID }.map(\.id))
-                var cutoff: Date?
+                var cutoffs = ReadCutoffs()
                 for id in ids {
-                    if let newest = try await newestTime(in: .subscription(id), includingMuted: true) {
-                        cutoff = max(cutoff ?? newest, newest)
-                    }
+                    let topic = try await messages.readCutoffs(in: .subscription(id), includingMuted: true)
+                    cutoffs.bySubscription.merge(topic.bySubscription) { $1 }
                 }
-                guard let cutoff else { return }
-                try await messages.markAllRead(inSubscriptions: ids, through: cutoff)
+                guard !cutoffs.isEmpty else { return }
+                try await messages.markAllRead(through: cutoffs)
                 coversOpenList = if case .subscription(let open) = messageList.scope { ids.contains(open) } else { false }
             }
         } catch {
@@ -93,11 +94,5 @@ final class AllReadMarker {
         }
         await messageList.didMarkAllRead(coveringScope: coversOpenList)
         await sidebar.load()
-    }
-
-    private func newestTime(in scope: MessageScope, includingMuted: Bool) async throws -> Date? {
-        try await messages.messages(
-            matching: MessageQuery(scope: scope, includesMutedTopics: includingMuted, limit: 1)
-        ).first?.time
     }
 }

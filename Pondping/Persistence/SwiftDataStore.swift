@@ -58,14 +58,24 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     /// Read. Tests lower it.
     nonisolated let tombstonesPerTopic: Int
 
+    /// The most rows one page of Mark All as Read holds (#83), as search's
+    /// chunk (#52). Tests lower it.
+    nonisolated let markReadPageSize: Int
+
+    /// The most rows any page of the last Mark All as Read held, so a test
+    /// fails if the pages go (#83).
+    private(set) var largestMarkReadPage = 0
+
     init(
         modelContainer: ModelContainer,
         now: @escaping @Sendable () -> Date = { .now },
-        tombstonesPerTopic: Int = RetentionRules.defaultMessagesPerTopic
+        tombstonesPerTopic: Int = RetentionRules.defaultMessagesPerTopic,
+        markReadPageSize: Int = 1_000
     ) {
         self.modelContainer = modelContainer
         self.now = now
         self.tombstonesPerTopic = tombstonesPerTopic
+        self.markReadPageSize = max(markReadPageSize, 1)
     }
 
     /// What a tombstone needs from a deleted row (#84). The bulk deletes read
@@ -410,61 +420,100 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         return states
     }
 
-    func markAllRead(in scope: MessageScope, includingMuted: Bool, through cutoff: Date) throws {
-        let unread = try modelContext.fetch(FetchDescriptor<Message>(predicate: messagePredicate(
-            scope,
-            unreadOnly: true,
-            through: cutoff,
-            excluding: includingMuted ? [] : try mutedSubscriptionIDs()
-        )))
+    func readCutoffs(in scope: MessageScope, includingMuted: Bool) throws -> ReadCutoffs {
         let priority: Int? = if case .priority(let priority) = scope { priority } else { nil }
-        try markRead(unread, markerPriority: priority, through: cutoff)
-    }
-
-    func markAllRead(inSubscriptions ids: Set<UUID>, through cutoff: Date) throws {
-        let ids = Array(ids)
-        let unread = try modelContext.fetch(FetchDescriptor<Message>(predicate: #Predicate { message in
-            ids.contains(message.subscriptionID) && !message.isRead && message.time <= cutoff
-        }))
-        try markRead(unread, markerPriority: nil, through: cutoff)
-    }
-
-    /// Both mark-all-reads after their fetch, so a server's and a topic's
-    /// can't differ in what they queue or where the marker lands.
-    private func markRead(_ unread: [Message], markerPriority: Int?, through cutoff: Date) throws {
-        guard !unread.isEmpty else { return }
-
-        let now = Date.now
-        for row in unread {
-            row.isRead = true
-            row.readAt = now
+        let ids: [UUID] = switch scope {
+        case .subscription(let id): [id]
+        case .all, .priority: try fetchSubscriptions().map(\.id)
         }
-        try enqueueClears(for: unread)
+        let muted = includingMuted ? [] : Set(try mutedSubscriptionIDs())
+        var cutoffs = ReadCutoffs(priority: priority)
+        for id in ids where !muted.contains(id) {
+            cutoffs.bySubscription[id] = try newestTime(subscriptionID: id, priority: priority, through: nil)
+        }
+        return cutoffs
+    }
 
-        // The marker goes to the newest message the reader saw, read or not,
-        // so a message they'd already opened individually still counts as
-        // where they got to. In a priority inbox, only as far as that
-        // priority's newest (see the protocol).
-        let affected = Set(unread.map(\.subscriptionID))
-        for subscription in try fetchSubscriptions() where affected.contains(subscription.id) {
-            let id = subscription.id
-            let predicate: Predicate<Message>
-            if let priority = markerPriority {
-                predicate = #Predicate { $0.subscriptionID == id && $0.time <= cutoff && $0.priority == priority }
-            } else {
-                predicate = #Predicate { $0.subscriptionID == id && $0.time <= cutoff }
+    func markAllRead(through cutoffs: ReadCutoffs) throws {
+        let now = Date.now
+        let anyPriority = cutoffs.priority == nil
+        let priority = cutoffs.priority ?? 0
+        var unsaved = 0
+        largestMarkReadPage = 0
+        for (id, cutoff) in cutoffs.bySubscription {
+            let unread = #Predicate<Message> { message in
+                message.subscriptionID == id && !message.isRead && message.time <= cutoff
+                    && (anyPriority || message.priority == priority)
             }
-            var newest = FetchDescriptor<Message>(
-                predicate: predicate,
-                sortBy: [SortDescriptor(\.time, order: .reverse)]
-            )
-            newest.fetchLimit = 1
-            if let marker = try modelContext.fetch(newest).first {
+            // Counted first, so the pages are a fixed number however a save
+            // behaves: a row that somehow stayed unread can't loop forever.
+            let count = try modelContext.fetchCount(FetchDescriptor(predicate: unread))
+            guard count > 0 else { continue }
+            // No offset: a page marked and saved drops out of the predicate,
+            // so the next fetch starts at the rows still unread. The fields
+            // a clear needs, not the body (up to 32 KB) or the rest (#83).
+            var page = FetchDescriptor(predicate: unread)
+            page.fetchLimit = markReadPageSize
+            page.propertiesToFetch = [\.subscriptionID, \.sequenceID, \.time, \.isRead, \.readAt]
+            for _ in stride(from: 0, to: count, by: markReadPageSize) {
+                let rows = try modelContext.fetch(page)
+                guard !rows.isEmpty else { break }
+                largestMarkReadPage = max(largestMarkReadPage, rows.count)
+                for row in rows {
+                    row.isRead = true
+                    row.readAt = now
+                }
+                // In the same save as the read state, so a read is never
+                // stored without its clear.
+                try enqueueClears(for: rows)
+                unsaved += rows.count
+                // Saved before the next fetch, which has to see these as
+                // read; small topics share a save.
+                if unsaved >= markReadPageSize || rows.count == markReadPageSize {
+                    try modelContext.save()
+                    unsaved = 0
+                }
+            }
+
+            // The marker goes to the newest message the reader saw, read or
+            // not, so a message they'd already opened individually still
+            // counts as where they got to. In a priority inbox, only as far
+            // as that priority's newest (see the protocol).
+            if let subscription = try fetchSubscription(id),
+               let marker = try newestMessage(subscriptionID: id, priority: cutoffs.priority, through: cutoff) {
                 subscription.advanceLastRead(to: marker)
             }
         }
-
         try modelContext.save()
+    }
+
+    /// The topic's newest message, at one priority if given, and no later
+    /// than `cutoff` if given.
+    private func newestMessage(subscriptionID id: UUID, priority: Int?, through cutoff: Date?) throws -> Message? {
+        try modelContext.fetch(newestDescriptor(subscriptionID: id, priority: priority, through: cutoff)).first
+    }
+
+    /// Only the time: a list load reads one for every topic in All Topics
+    /// or an inbox (#83).
+    private func newestTime(subscriptionID id: UUID, priority: Int?, through cutoff: Date?) throws -> Date? {
+        var descriptor = newestDescriptor(subscriptionID: id, priority: priority, through: cutoff)
+        descriptor.propertiesToFetch = [\.time]
+        return try modelContext.fetch(descriptor).first?.time
+    }
+
+    private func newestDescriptor(subscriptionID id: UUID, priority: Int?, through cutoff: Date?) -> FetchDescriptor<Message> {
+        let anyPriority = priority == nil
+        let priority = priority ?? 0
+        let until = cutoff ?? .distantFuture
+        var newest = FetchDescriptor<Message>(
+            predicate: #Predicate { message in
+                message.subscriptionID == id && message.time <= until
+                    && (anyPriority || message.priority == priority)
+            },
+            sortBy: [SortDescriptor(\.time, order: .reverse)]
+        )
+        newest.fetchLimit = 1
+        return newest
     }
 
     func lastReadMarker(for subscriptionID: UUID) throws -> LastReadMarker? {

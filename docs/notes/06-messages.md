@@ -166,7 +166,7 @@ columns land anywhere. `AlignedText` handles it:
   `RootView`'s state into `MessageListModel`, which reads it from the session at init,
   so the first load already uses it (Pondscroll's reason).
 - **Mark all read** asks first. Its cutoff is the newest message in the scope when the
-  list last loaded, never `.now` (#4). It also **clears the sticky message**: the
+  list last loaded, never `.now` (#4), taken for each topic since #83. It also **clears the sticky message**: the
   sticky row is a last chance to mark one message unread, and "mark everything read"
   means the reader is done, so Unread should be empty.
 - **The confirmation hangs off the bar's mark-all button** (#35, 2026-12-04). It was on

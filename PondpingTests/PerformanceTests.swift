@@ -55,6 +55,11 @@ struct PerformanceTests {
         try await results.measure("newest message") {
             _ = try await store.messages(matching: MessageQuery(scope: topic, limit: 1))
         }
+        // Every list load's Mark All as Read cutoffs: one fetch per topic in
+        // All Topics (#83).
+        try await results.measure("read cutoffs, all topics") {
+            _ = try await store.readCutoffs(in: .all, includingMuted: true)
+        }
         try await results.measure("search a topic") {
             _ = try await store.messages(matching: MessageQuery(scope: topic, searchText: "pump", limit: page))
         }
@@ -204,6 +209,8 @@ nonisolated enum Budget {
         "priority inbox counts (5)": .milliseconds(4.1),
         "urgent inbox page (500)": .milliseconds(11.4),
         "urgent inbox page, muted left out (500)": .milliseconds(11.5),
+        // Added on 2026-12-20 with per-topic cutoffs (#83).
+        "read cutoffs, all topics": .milliseconds(2.1),
     ]
     static let mac: [String: Duration] = [
         "seed 10,000 messages": .milliseconds(1_750),
@@ -224,6 +231,8 @@ nonisolated enum Budget {
         "priority inbox counts (5)": .milliseconds(2.1),
         "urgent inbox page (500)": .milliseconds(15.4),
         "urgent inbox page, muted left out (500)": .milliseconds(15.4),
+        // Added on 2026-12-20 with per-topic cutoffs (#83).
+        "read cutoffs, all topics": .milliseconds(1.4),
     ]
 }
 

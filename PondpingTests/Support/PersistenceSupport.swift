@@ -27,6 +27,18 @@ extension SwiftDataStore {
     }
 }
 
+extension MessageStore {
+    /// Every topic in `scope` marked up to one `cutoff`, for tests that
+    /// don't care where each topic's own cutoff falls. The app never uses
+    /// one cutoff across topics: a server's future `time` would carry it
+    /// past another server's messages (#83).
+    func markAllRead(in scope: MessageScope, includingMuted: Bool = true, through cutoff: Date) async throws {
+        var cutoffs = try await readCutoffs(in: scope, includingMuted: includingMuted)
+        cutoffs.bySubscription = cutoffs.bySubscription.mapValues { _ in cutoff }
+        try await markAllRead(through: cutoffs)
+    }
+}
+
 /// A store with one server and one subscription on it, which is what most
 /// message tests start from.
 nonisolated func makeStoreWithSubscription(

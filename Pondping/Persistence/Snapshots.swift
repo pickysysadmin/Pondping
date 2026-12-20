@@ -183,6 +183,33 @@ nonisolated enum MessageScope: Sendable, Hashable {
     }
 }
 
+/// How far a Mark All as Read goes: each topic's newest message in the scope
+/// when the reader asked (#83).
+///
+/// One cutoff per topic, not one for the scope. A server picks its messages'
+/// `time`, so one future-dated message made the newest in All Topics or a
+/// priority inbox a cutoff years ahead, and every other server's messages
+/// that arrived after the list loaded were marked read unseen
+/// (X-91994487c7). Per topic, a server's times decide only how far its own
+/// topic is marked, as they already did for its own list (N7). Clamping the
+/// cutoff to the device clock was the alternative, but it left a message
+/// unread after Mark All whenever its server's clock ran a little ahead.
+nonisolated struct ReadCutoffs: Sendable, Hashable {
+    /// The newest message time in scope, by subscription. A subscription
+    /// that isn't here is left alone.
+    var bySubscription: [UUID: Date]
+    /// A priority inbox's priority (#41): only its messages are marked, and a
+    /// marker moves only as far as that priority's newest.
+    var priority: Int?
+
+    init(bySubscription: [UUID: Date] = [:], priority: Int? = nil) {
+        self.bySubscription = bySubscription
+        self.priority = priority
+    }
+
+    var isEmpty: Bool { bySubscription.isEmpty }
+}
+
 nonisolated struct MessageQuery: Sendable, Hashable {
     var scope: MessageScope = .all
     var unreadOnly: Bool = false

@@ -70,7 +70,8 @@ Otherwise the raw base64 is kept, so the store doesn't carry the encoding flag.
 **Actions** are stored as JSON in the server's own format (`actionsJSON`) and decoded
 in the snapshot. Attachment metadata is flattened into optional columns.
 
-**Mark all read** marks unread messages with `time <= cutoff`. It moves each affected
+**Mark all read** marks unread messages with `time <= cutoff`, with a cutoff for each
+topic since #83 (`50-mark-all-read-bounds.md`). It moves each affected
 subscription's `lastReadMessageID` to its newest message at or before the cutoff,
 whether that message was read or not, and sets `lastReadAt`. With nothing unread, it
 changes nothing.

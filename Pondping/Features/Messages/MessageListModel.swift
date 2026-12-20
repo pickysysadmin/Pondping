@@ -223,10 +223,12 @@ final class MessageListModel {
     /// Pondscroll's `stickyArticleID`.
     private(set) var stickyMessageID: MessageID?
 
-    /// Newest message in the scope when the list last loaded. Mark-all-read's
-    /// cutoff, never `.now`, so a message arriving between the draw and the
-    /// tap isn't marked read unseen (#4).
-    private var scopeNewestTime: Date?
+    /// Each topic's newest message in the scope when the list last loaded.
+    /// Mark-all-read's cutoffs, never `.now`, so a message arriving between
+    /// the draw and the tap isn't marked read unseen (#4). Per topic, so one
+    /// server's future `time` can't carry the cutoff past another server's
+    /// unseen messages (#83).
+    private var scopeCutoffs: ReadCutoffs?
     private var loadToken = 0
     private(set) var pendingSearch: Task<Void, Never>?
 
@@ -560,9 +562,7 @@ final class MessageListModel {
             case .priority(let priority):
                 try await messages.unreadCount(priority: priority, includingMuted: query.includesMutedTopics)
             }
-            let newest = try await messages.messages(
-                matching: MessageQuery(scope: query.scope, includesMutedTopics: query.includesMutedTopics, limit: 1)
-            ).first?.time
+            let cutoffs = try await messages.readCutoffs(in: query.scope, includingMuted: query.includesMutedTopics)
 
             if let sticky = try await stickyMessage(missingFrom: results, query: query) {
                 results = Self.splice(sticky, into: results)
@@ -621,7 +621,7 @@ final class MessageListModel {
             }
             matchCount = rows.count
             scopeUnreadCount = scopeUnread
-            scopeNewestTime = newest
+            scopeCutoffs = cutoffs
             groups = MessageGrouping.groups(for: rows, now: now(), calendar: calendar)
             failure = nil
         } catch {
@@ -669,7 +669,8 @@ final class MessageListModel {
         await load()
     }
 
-    /// Marks the scope read up to the newest message the list had loaded.
+    /// Marks the scope read up to the newest message the list had loaded, in
+    /// each topic (#83).
     /// The scope, not the query: the search field doesn't narrow it, and the
     /// confirmation says so.
     ///
@@ -679,9 +680,9 @@ final class MessageListModel {
     ///
     /// Through `AllReadMarker`, which reloads the sidebar after (#62).
     func markAllRead() async {
-        guard let cutoff = scopeNewestTime else { return }
+        guard let cutoffs = scopeCutoffs, !cutoffs.isEmpty else { return }
         do {
-            try await messages.markAllRead(in: scope, includingMuted: includesMutedTopics, through: cutoff)
+            try await messages.markAllRead(through: cutoffs)
         } catch {
             failure = error.localizedDescription
             return

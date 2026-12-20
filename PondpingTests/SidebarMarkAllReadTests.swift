@@ -127,7 +127,7 @@ struct SidebarMarkAllReadTests {
         let setup = try await makeSetup()
         let cutoff = TestDate.reference.addingTimeInterval(3 * 60)
 
-        try await setup.store.markAllRead(inSubscriptions: [setup.quiet.id, setup.noisy.id], through: cutoff)
+        try await setup.store.markAllRead(through: ReadCutoffs(bySubscription: [setup.quiet.id: cutoff, setup.noisy.id: cutoff]))
 
         #expect(try await setup.isRead(setup.quiet, "q1"))
         #expect(try await setup.isRead(setup.quiet, "q2"))
