@@ -590,6 +590,8 @@ struct SettingsView: View {
             }
             Link("Website", destination: AppContact.website)
                 .accessibilityIdentifier("settings.about.website")
+            Link("Privacy Policy", destination: AppContact.privacyPolicy)
+                .accessibilityIdentifier("settings.about.privacy")
             Button("Acknowledgements") { isShowingAcknowledgements = true }
                 .accessibilityIdentifier("settings.about.acknowledgements")
         } header: {

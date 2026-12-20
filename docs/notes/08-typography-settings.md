@@ -77,7 +77,7 @@ body**, so nothing about the reader's servers or topics leaves the app unless th
 it. The row is a `Link` around `LabeledContent` so the address stays on screen for
 anyone with no mail app set up. A SwiftUI `Link` isn't one of the calls
 `check-threat-model.sh` matches, and it only opens on a tap, so it carries no
-`tap-rule`. The privacy policy URL joins `AppContact` with its own issue.
+`tap-rule`.
 
 **Website** (#77) is a plain `Link` to `AppContact.website`
 (`https://pondping.pickysysadmin.ca/`), after Support Pondping and before
@@ -85,6 +85,15 @@ Acknowledgements (Privacy Policy will go between them). Like Send Feedback it ne
 `tap-rule`. The UI test checks the row is there but never taps it, since that would
 leave the app for the browser. The page wasn't up when the row landed (the host served
 another name's certificate), so #18 carries a reminder to publish it before v1 ships.
+
+**Privacy Policy** (#78) is a plain `Link` to `AppContact.privacyPolicy`
+(`https://pondping.pickysysadmin.ca/privacy/`), between Website and Acknowledgements.
+App Review guideline 5.1.1 wants the policy reachable inside the app as well as in App
+Store Connect. The URL keeps the **trailing slash**: Pondscroll's host 301s `/privacy`
+to `/privacy/`, and Pondscroll's App Store listing uses the slashed form. App Store
+Connect's privacy policy field (#18) must carry exactly this URL. Like the other links
+it needs no `tap-rule`, and the UI test checks the row without tapping it. When it
+landed the host answered but `/privacy/` was a 404; #18 owns writing the page.
 
 ## Tests
 
@@ -94,7 +103,7 @@ another name's certificate), so #18 carries a reminder to publish it before v1 s
   the server row's detail and `AppVersion`.
 - `AppContactTests` covers the feedback `mailto:`: address, versioned subject, no body.
 - `SettingsTests` (UI):
-  - every section's controls (Website included, untapped), Send Feedback showing the
+  - every section's controls (Website and Privacy Policy included, untapped), Send Feedback showing the
     address, and the
     Acknowledgements sheet
   - the list's popover growing the list title live, and the size surviving a relaunch
