@@ -91,7 +91,8 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   an unbounded stream on the same connection, so it gains no new cost to impose. Source: audit 1 (F-8e8978a00d),
   owner review (#45).
 - N7 A server or publisher changing its own topic's history: a future `time` from a compromised server drops
-  that subscription's tombstones, and `sequence_id` updates replace an earlier message. Reason: P5 is trusted for
+  that subscription's tombstones and turns off I6c's check until real time catches up (#84), and
+  `sequence_id` updates replace an earlier message. Reason: P5 is trusted for
   its own topics' content and `sequence_id` updates are ntfy's design; both stay within one subscription (I5).
   Source: audit 1, owner review (#45).
 - N8 Plain http to a local-network server the reader added, and a relay URL the reader set to any host. Reason:
@@ -157,6 +158,11 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     `Pondping/Networking/Deadline.swift` `withDeadline`; `Pondping/Sync/SyncEngine.swift`
     `catchUpWithinDeadline`; `Pondping/Sync/OutboxSender.swift` `send`; `Pondping/Push/PushHealthCheck.swift`
     `perform`; `Pondping/Attachments/AttachmentDownloader.swift` `sweep`.
+  - I6c A message that isn't stored, has no stored row in its sequence, and is strictly older than its
+    subscription's sync marker is not stored again, whichever path returns it: a poll, the stream resuming from
+    its own cursor, or the NSE's fetch by id. A message the reader deleted, retention pruned, the cap trimmed or
+    the server deleted stays gone after its tombstone expires. The check is off only while the marker is in the
+    future (N7) (#84). Enforced: `Pondping/Persistence/SwiftDataStore.swift` `upsert`.
 - sinks: SwiftData upserts, deletes and read marks; `PUT` clear, `DELETE` and `POST` publish to the server.
 
 ### S2 Push payload, Notification Service Extension and loudness
@@ -316,9 +322,12 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   oldest unread ones; sync trims after each write and every prune trims every topic. Search fetches in chunks and
   stops at its limit (#52). The attachment download queue is read in pages of id, time and attachment fields only
   (#82). Each stored message keeps at most `StoredMessageLimits` of every field, and a
-  message whose id or sequence id is over 64 bytes isn't stored (#71). Enforced:
+  message whose id or sequence id is over 64 bytes isn't stored (#71). The cap's trims leave no tombstones,
+  and a topic keeps at most 10,000 tombstones without a queued server delete, the oldest going first (#84).
+  Enforced:
   `Pondping/Persistence/SwiftDataStore.swift` `trim`, `trimRows`, `prune`, `messages(matching:)`, `upsert`,
-  `messagesAwaitingAttachment`; `Pondping/Attachments/AttachmentDownloader.swift` `sweep`;
+  `messagesAwaitingAttachment`, `tombstonesPerTopic`, `dropTombstonesOverLimit`;
+  `Pondping/Attachments/AttachmentDownloader.swift` `sweep`;
   `Pondping/Sync/SyncEngine.swift` `apply`; `Pondping/Persistence/Retention.swift`
   `RetentionRules.defaultMessagesPerTopic`; `Pondping/Persistence/Snapshots.swift` `Message.apply`,
   `StoredMessageLimits`.

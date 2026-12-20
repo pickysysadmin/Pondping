@@ -119,8 +119,12 @@ that date, and turned on after it.
 
 ## Threat model
 
-No change to what it promises. The new rule protects A2 (the reader's choice to delete
-stays made). Nothing in THREAT-MODEL.md states it yet. If Eric wants it pinned, the candidate
-is an invariant under S1/S2 saying that a message not stored and strictly older than a
-marker that isn't in the future is never stored again, enforced by `SwiftDataStore.upsert`
-and tagged on the `X_*` tests.
+Eric approved these on 2026-12-20, after the fix:
+
+- **I6c** (S1): a message that isn't stored, has no row in its sequence and is strictly older
+  than the marker isn't stored again, on any path, unless the marker is in the future. It's
+  tagged on `X_614c0b6824_streamReplay`, `X_614c0b6824_wholeCache` and
+  `X_c4b55f3bb4_fetchByID`, which fail with the check off.
+- **G3** gains the tombstone bounds: the cap's trims leave none, and a topic keeps at most
+  10,000 without a queued server delete (`tombstonesPerTopic`, `dropTombstonesOverLimit`).
+- **N7** says a future `time` also turns off I6c's check until real time catches up.

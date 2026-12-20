@@ -112,6 +112,7 @@ struct TombstoneLifecycleTests {
 
     // MARK: - X-614c0b6824: the stream's own cursor
 
+    // THREAT-MODEL I6c
     @Test("X-614c0b6824: a deleted message the stream replays after its tombstone expired stays deleted")
     func X_614c0b6824_streamReplay() async throws {
         try await sync([ntfyEvent("a1"), ntfyEvent("a2", time: 1_700_000_100)])
@@ -128,6 +129,7 @@ struct TombstoneLifecycleTests {
         #expect(try await store.unreadCounts().count(for: alerts.id) == 2)
     }
 
+    // THREAT-MODEL I6c
     @Test("X-614c0b6824: a poll that falls back to the whole cache doesn't bring back what retention removed")
     func X_614c0b6824_wholeCache() async throws {
         let cache = [ntfyEvent("a1"), ntfyEvent("a2", time: 1_700_000_100), ntfyEvent("a3", time: 1_700_000_200)]
@@ -145,6 +147,7 @@ struct TombstoneLifecycleTests {
 
     // MARK: - X-c4b55f3bb4: the extension's fetch by id
 
+    // THREAT-MODEL I6c
     @Test("X-c4b55f3bb4: the extension's fetch doesn't bring back a message deleted, cleared or deleted on the server")
     func X_c4b55f3bb4_fetchByID() async throws {
         try await sync([
