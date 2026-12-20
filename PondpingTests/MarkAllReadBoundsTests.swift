@@ -46,6 +46,7 @@ struct MarkAllReadBoundsTests {
 
     // MARK: - X-af035b97cf: pages
 
+    // THREAT-MODEL G3
     @Test("Mark all read works in pages, and still marks, clears and moves markers for every row")
     func X_af035b97cf_marksInPages() async throws {
         let setup = try await makeSetup(markReadPageSize: 3)
@@ -85,6 +86,7 @@ struct MarkAllReadBoundsTests {
 
     // MARK: - X-91994487c7: a cutoff for each topic
 
+    // THREAT-MODEL I5
     @Test("One server's future time doesn't mark another server's message that arrived after the list loaded")
     func X_91994487c7_listCutoffPerTopic() async throws {
         let setup = try await makeSetup()
@@ -110,6 +112,7 @@ struct MarkAllReadBoundsTests {
         #expect(try await setup.store.pendingClears(limit: 100).count == 2, "no clear for the unseen message")
     }
 
+    // THREAT-MODEL I5
     @Test("The sidebar's All Topics and inbox marks take each topic's own newest")
     func X_91994487c7_sidebarCutoffPerTopic() async throws {
         let setup = try await makeSetup()

@@ -142,8 +142,12 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   - I4 A line that does not decode is skipped rather than failing the response, and control events are dropped
     from polls. Enforced: `Pondping/Networking/NtfyClient.swift` `decodeLines`, `poll`.
   - I5 A streamed message is filed only under the subscription on that server whose topic it names, and a
-    server's `message_delete` or `message_clear` touches only that subscription's rows. Enforced:
-    `Pondping/Sync/SyncEngine.swift` `runStream` (`byTopic`), `apply(_:to:)`.
+    server's `message_delete` or `message_clear` touches only that subscription's rows. A server's message
+    times decide how far Mark All as Read marks only that subscription: each topic has its own cutoff (#83).
+    Enforced: `Pondping/Sync/SyncEngine.swift` `runStream` (`byTopic`), `apply(_:to:)`;
+    `Pondping/Persistence/SwiftDataStore.swift` `readCutoffs`, `markAllRead`;
+    `Pondping/Features/Messages/MessageListModel.swift` `load`;
+    `Pondping/Features/Messages/AllReadMarker.swift` `markAllRead`.
   - I6 The `Authorization` header carries only the credentials of the client's own server. Enforced:
     `Pondping/Networking/NtfyClient.swift` `makeRequest`.
   - I6a A server's retryable refusal (429, 5xx, 408, no network) of a read clear or a server delete
@@ -320,13 +324,13 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   or Package.resolved in the repository.
 - G3 A topic keeps about its newest 10,000 messages whatever its retention, oldest read ones going first, then
   oldest unread ones; sync trims after each write and every prune trims every topic. Search fetches in chunks and
-  stops at its limit (#52). The attachment download queue is read in pages of id, time and attachment fields only
-  (#82). Each stored message keeps at most `StoredMessageLimits` of every field, and a
+  stops at its limit (#52). Mark All as Read marks each topic in pages of light rows (#83). The attachment
+  download queue is read in pages of id, time and attachment fields only (#82). Each stored message keeps at most `StoredMessageLimits` of every field, and a
   message whose id or sequence id is over 64 bytes isn't stored (#71). The cap's trims leave no tombstones,
   and a topic keeps at most 10,000 tombstones without a queued server delete, the oldest going first (#84).
   Enforced:
   `Pondping/Persistence/SwiftDataStore.swift` `trim`, `trimRows`, `prune`, `messages(matching:)`, `upsert`,
-  `messagesAwaitingAttachment`, `tombstonesPerTopic`, `dropTombstonesOverLimit`;
+  `messagesAwaitingAttachment`, `tombstonesPerTopic`, `dropTombstonesOverLimit`, `markAllRead`;
   `Pondping/Attachments/AttachmentDownloader.swift` `sweep`;
   `Pondping/Sync/SyncEngine.swift` `apply`; `Pondping/Persistence/Retention.swift`
   `RetentionRules.defaultMessagesPerTopic`; `Pondping/Persistence/Snapshots.swift` `Message.apply`,

@@ -96,5 +96,7 @@ can't use one cutoff across topics.
 
 ## Threat model
 
-G3 and N7 don't yet say any of this. The wording is proposed on #83 for Eric; the tests
-get their `// THREAT-MODEL` tags with that change.
+Approved by Eric on 2026-12-20. G3 says Mark All as Read marks each topic in pages of
+light rows, and I5 says a server's message times decide how far it marks only that
+subscription, each topic having its own cutoff. `X_af035b97cf_marksInPages` is tagged
+G3, and both `X_91994487c7_*` tests are tagged I5.
