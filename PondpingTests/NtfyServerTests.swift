@@ -142,6 +142,21 @@ struct NtfyServerTests {
         #expect(!NtfyServer(baseURL: try NtfyServerURL("ntfy.example.com")).isNtfySH)
     }
 
+    // THREAT-MODEL I26
+    @Test("F-60e4618721: ntfy.sh is recognised in any spelling, so its topics never go to the relay (#85)",
+          arguments: ["https://ntfy.sh:443", "ntfy.sh.", "https://ntfy.sh.:443/", "NTFY.SH", "http://ntfy.sh", "ntfy.sh:8443"])
+    func ntfySHSpellings(_ address: String) throws {
+        let url = try NtfyServerURL(address)
+        #expect(url.isNtfySH)
+        #expect(NtfyServer(baseURL: url).isNtfySH)
+    }
+
+    @Test("F-60e4618721: a host that only contains ntfy.sh isn't ntfy.sh (#85)",
+          arguments: ["ntfy.sh.example.com", "my-ntfy.sh", "ntfy.shop", "ntfy.example.com"])
+    func notNtfySH(_ address: String) throws {
+        #expect(!(try NtfyServerURL(address)).isNtfySH)
+    }
+
     // MARK: Topics
 
     // THREAT-MODEL I2

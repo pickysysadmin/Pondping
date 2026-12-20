@@ -75,7 +75,10 @@ NSE: store the message, rewrite the notification, set the badge
   also resets the relay's 60-day expiry.
 - **Unregistering is an empty set.** Unsubscribing from the last relay topic sends
   `hashes: []`, which the relay treats as `DELETE`. Changing the relay URL sends
-  `DELETE` to the old relay first, then `PUT` to the new one.
+  `DELETE` to the old relay first, then `PUT` to the new one. Since #85 the `DELETE` is
+  queued and saved until the old relay answers 2xx, a `PUT` waiting to retry stops when
+  the URL moves, and a `PUT` the old relay accepts after the move is followed by a
+  `DELETE` (`51-relay-moves.md`).
 - **Retries.** `429` and `5xx` are retried after 5 s, 30 s and 120 s, or after
   `Retry-After` when it's longer (capped at 300 s). Any other `4xx` isn't retried and
   shows in Settings, since the relay says it's a bug.

@@ -147,7 +147,7 @@ final class SubscriptionManager {
                 url: url,
                 auth: auth,
                 reportedBaseURL: config?.baseURL,
-                isNtfySH: url == NtfyServer.ntfySH
+                isNtfySH: url.isNtfySH
             )
         } catch {
             throw SyncProblem(error)

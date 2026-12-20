@@ -64,6 +64,20 @@ nonisolated struct NtfyServerURL: Sendable, Hashable, Codable, CustomStringConve
         Origin(self) == Origin(other)
     }
 
+    /// Whether this is ntfy.sh in any spelling: by host, ignoring the scheme,
+    /// the port and a rooted name's trailing dot (#85, F-60e4618721). An exact
+    /// match against `https://ntfy.sh` let `https://ntfy.sh:443` or
+    /// `ntfy.sh.` through as a self-hosted server, so its topics' hashes went
+    /// to the relay, which I26 rules out. The host alone rather than
+    /// `hasSameOrigin`, so `http://ntfy.sh` and an odd port count too: ntfy.sh
+    /// never forwards to the relay on any of them, so their hashes would only
+    /// tell it which topics the device follows.
+    var isNtfySH: Bool {
+        guard var host = URLComponents(string: string)?.percentEncodedHost else { return false }
+        if host.hasSuffix(".") { host.removeLast() }
+        return host == "ntfy.sh"
+    }
+
     private struct Origin: Equatable {
         let scheme: String?
         let host: String?
@@ -419,5 +433,5 @@ nonisolated struct NtfyServer: Sendable, Equatable {
 
     /// ntfy.sh only wakes the official app, so its topics never get instant
     /// push in Pondping (#20). The UI labels them.
-    var isNtfySH: Bool { baseURL == Self.ntfySH }
+    var isNtfySH: Bool { baseURL.isNtfySH }
 }

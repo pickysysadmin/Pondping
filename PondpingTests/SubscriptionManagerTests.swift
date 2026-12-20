@@ -38,6 +38,14 @@ struct SubscriptionManagerTests {
         #expect(!check.isNtfySH)
     }
 
+    @Test("F-60e4618721: ntfy.sh added as ntfy.sh:443 doesn't use the relay (#85)")
+    func ntfySHWithPortSkipsRelay() async throws {
+        let check = try await manager.testConnection(address: "https://ntfy.sh:443", auth: .none)
+        #expect(check.isNtfySH)
+        let server = try await manager.addServer(check)
+        #expect(!server.usesRelay)
+    }
+
     @Test("Credentials are checked only when given")
     func credentialCheck() async throws {
         stub.verifyHandler = { credentials in

@@ -438,6 +438,204 @@ struct PushRegistrarTests {
         ])
     }
 
+    // MARK: Old relays (#85)
+
+    static let newRelay = URL(string: "https://own-relay.example.org")!
+
+    private func log() -> [String] {
+        StubURLProtocol.requests.map { "\($0.method) \($0.url.host() ?? "")" }
+    }
+
+    /// The relay URL setting, which a test moves, and the registrar it
+    /// belongs to, for a `sleep` that moves it mid-retry.
+    @MainActor private final class Setting {
+        var url = PushRegistrarTests.relay
+        weak var registrar: PushRegistrar?
+        var moved = false
+
+        /// What Settings does: save the new URL, then tell the registrar.
+        func move(to url: URL) async {
+            let old = self.url
+            self.url = url
+            await registrar?.relayURLDidChange(from: old)
+        }
+    }
+
+    private func registrar(_ setting: Setting, storage: InMemorySettingsStore? = nil,
+                           sleep: @escaping @Sendable (Duration) async throws -> Void = { _ in },
+                           now: @escaping () -> Date = Date.init) -> PushRegistrar {
+        let session = StubURLProtocol.makeSession()
+        let registrar = PushRegistrar(
+            subscriptions: store,
+            relayURL: { setting.url },
+            makeClient: { RelayClient(baseURL: $0, session: session) },
+            sleep: sleep,
+            storage: storage,
+            now: now
+        )
+        setting.registrar = registrar
+        return registrar
+    }
+
+    /// Answers from the old relay with `old` and from the new one with 204.
+    private static func answering(old: @escaping @Sendable (RecordedRequest) -> StubExchange) {
+        let oldHost = relay.host()
+        StubURLProtocol.install { request in
+            request.url.host() == oldHost ? old(request) : .status(204)
+        }
+    }
+
+    @Test("X-068b3e2c25: a failed DELETE to the old relay is kept and sent again on the next launch (#85)")
+    func failedUnregisterIsRetried() async {
+        let deletes = LockedCounter()
+        Self.answering { request in
+            request.method == "DELETE" && deletes.next() == 0 ? .status(503, "<html>down</html>") : .status(204)
+        }
+        let storage = InMemorySettingsStore()
+        let setting = Setting()
+        let first = registrar(setting, storage: storage)
+        await first.didRegister(deviceToken: Self.token)
+        await setting.move(to: Self.newRelay)
+        #expect(log() == ["PUT relay.example.com", "DELETE relay.example.com", "PUT own-relay.example.org"])
+        #expect(storage.string(forKey: PushRegistrar.pendingUnregistersKey) != nil)
+
+        // A store change inside the retry delay doesn't send it again.
+        _ = try? await store.addSubscription(topic: "backups", serverID: server.id)
+        await first.storeDidChange()
+        #expect(log().filter { $0.hasPrefix("DELETE") }.count == 1)
+
+        // The next launch, with the same saved settings.
+        let second = registrar(setting, storage: storage)
+        await second.didRegister(deviceToken: Self.token)
+        #expect(log().suffix(2) == ["DELETE relay.example.com", "PUT own-relay.example.org"])
+        #expect(storage.string(forKey: PushRegistrar.pendingUnregistersKey) == nil, "forgotten after a 2xx")
+
+        // And the one after sends no DELETE at all.
+        let third = registrar(setting, storage: storage)
+        await third.didRegister(deviceToken: Self.token)
+        #expect(log().last == "PUT own-relay.example.org")
+        #expect(log().filter { $0.hasPrefix("DELETE") }.count == 2)
+    }
+
+    @Test("X-068b3e2c25: a failed DELETE is sent again when the app comes to the front after the delay (#85)")
+    func failedUnregisterRetriedWhenDue() async {
+        let deletes = LockedCounter()
+        Self.answering { request in
+            request.method == "DELETE" && deletes.next() == 0 ? StubExchange(failure: .cannotConnectToHost) : .status(204)
+        }
+        let clock = Clock()
+        let setting = Setting()
+        let registrar = registrar(setting, now: { clock.now })
+        await registrar.didRegister(deviceToken: Self.token)
+        await setting.move(to: Self.newRelay)
+        #expect(await !registrar.retryIfDue(), "not due yet")
+        #expect(log().filter { $0.hasPrefix("DELETE") }.count == 1)
+
+        clock.now = clock.now.addingTimeInterval(PushRegistrar.unregisterRetryDelay + 1)
+        #expect(await !registrar.retryIfDue(), "a DELETE doesn't count as registering")
+        #expect(log().last == "DELETE relay.example.com")
+        #expect(log().filter { $0.hasPrefix("DELETE") }.count == 2)
+    }
+
+    @Test("X-068b3e2c25: moving relay before APNs gives a token still unregisters from the old one once it comes (#85)")
+    func unregisterWaitsForToken() async {
+        StubURLProtocol.install { _ in .status(204) }
+        let storage = InMemorySettingsStore()
+        let setting = Setting()
+        // Registered with the old relay in an earlier launch.
+        let registrar = registrar(setting, storage: storage)
+        await setting.move(to: Self.newRelay)
+        #expect(StubURLProtocol.requests.isEmpty)
+
+        await registrar.didRegister(deviceToken: Self.token)
+        #expect(log() == ["DELETE relay.example.com", "PUT own-relay.example.org"])
+    }
+
+    @Test("X-068b3e2c25: moving back to a relay never sends it a DELETE (#85)")
+    func movingBackKeepsRelay() async {
+        Self.answering { request in request.method == "DELETE" ? .status(503, "down") : .status(204) }
+        let setting = Setting()
+        let registrar = registrar(setting, storage: InMemorySettingsStore())
+        await registrar.didRegister(deviceToken: Self.token)
+        await setting.move(to: Self.newRelay)
+        await setting.move(to: Self.relay)
+        #expect(log() == [
+            "PUT relay.example.com",
+            "DELETE relay.example.com",
+            "PUT own-relay.example.org",
+            "DELETE own-relay.example.org",
+            "PUT relay.example.com",
+        ])
+        await registrar.didRegister(deviceToken: Self.token)
+        #expect(log().last == "PUT relay.example.com")
+        #expect(!log().dropFirst(5).contains("DELETE relay.example.com"))
+    }
+
+    @Test("X-068b3e2c25: an old relay past its 60-day expiry, or one that calls the DELETE a bug, is dropped (#85)")
+    func unregisterGivesUp() async {
+        Self.answering { request in request.method == "DELETE" ? .status(400, #"{"error":"invalid_token"}"#) : .status(204) }
+        let clock = Clock()
+        let storage = InMemorySettingsStore()
+        let setting = Setting()
+        let first = registrar(setting, storage: storage, now: { clock.now })
+        await first.didRegister(deviceToken: Self.token)
+        await setting.move(to: Self.newRelay)
+        #expect(storage.string(forKey: PushRegistrar.pendingUnregistersKey) == nil, "a 400 isn't retried")
+
+        // Queued with no token, then the token comes after the old relay
+        // forgot the device on its own.
+        StubURLProtocol.install { _ in .status(204) }
+        let later = registrar(setting, storage: storage, now: { clock.now })
+        await setting.move(to: Self.relay)
+        clock.now = clock.now.addingTimeInterval(PushRegistrar.relayExpiry + 1)
+        await later.didRegister(deviceToken: Self.token)
+        #expect(log() == ["PUT relay.example.com"])
+        #expect(storage.string(forKey: PushRegistrar.pendingUnregistersKey) == nil)
+    }
+
+    @Test("X-8b8de2daa5: a PUT waiting to retry isn't sent to the old relay after the move (#85)")
+    func retryStopsAfterMove() async {
+        let puts = LockedCounter()
+        Self.answering { request in
+            request.method == "PUT" && puts.next() == 0 ? .status(503, "<html>down</html>") : .status(204)
+        }
+        let setting = Setting()
+        // The move happens while the pass sleeps before its retry.
+        let registrar = registrar(setting, sleep: { _ in
+            await Self.moveOnce(setting)
+        })
+        await registrar.didRegister(deviceToken: Self.token)
+        #expect(log() == ["PUT relay.example.com", "DELETE relay.example.com", "PUT own-relay.example.org"])
+        #expect(registrar.status == .registered(topicCount: 1))
+    }
+
+    private static func moveOnce(_ setting: Setting) async {
+        guard !setting.moved else { return }
+        setting.moved = true
+        await setting.move(to: newRelay)
+    }
+
+    @Test("X-8b8de2daa5: a PUT the old relay accepts after the move is followed by a DELETE (#85)")
+    func acceptedAfterMoveIsUnregistered() async {
+        // The stub answers the old relay's PUT, then the setting moves before
+        // the registrar reads the answer: the move landed mid-request.
+        let moved = LockedCounter()
+        let oldHost = Self.relay.host()
+        StubURLProtocol.install { request in
+            if request.method == "PUT", request.url.host() == oldHost { _ = moved.next() }
+            return .status(204)
+        }
+        let session = StubURLProtocol.makeSession()
+        let registrar = PushRegistrar(
+            subscriptions: store,
+            relayURL: { moved.count > 0 ? Self.newRelay : Self.relay },
+            makeClient: { RelayClient(baseURL: $0, session: session) },
+            sleep: { _ in }
+        )
+        await registrar.didRegister(deviceToken: Self.token)
+        #expect(log() == ["PUT relay.example.com", "DELETE relay.example.com", "PUT own-relay.example.org"])
+    }
+
     // THREAT-MODEL I27
     @Test("Relay URLs are checked before they're saved",
           arguments: [

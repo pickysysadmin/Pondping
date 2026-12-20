@@ -68,6 +68,15 @@ struct RelayTargetsTests {
     }
 
     // THREAT-MODEL I26
+    @Test("F-60e4618721: ntfy.sh spelled with :443 or a trailing dot isn't registered, even marked as using the relay (#85)",
+          arguments: ["https://ntfy.sh:443", "https://ntfy.sh."])
+    func skipsNtfySHSpellings(_ address: String) {
+        let ntfySH = PushSample.server(address, id: UUID(), usesRelay: true)
+        let targets = RelayTargets(servers: [ntfySH], subscriptions: [PushSample.subscription("one", serverID: ntfySH.id)])
+        #expect(targets.hashes.isEmpty)
+    }
+
+    // THREAT-MODEL I26
     @Test("A muted topic isn't registered, but a push already sent for it still matches")
     func mutedMatchesButIsNotRegistered() {
         let muted = PushSample.subscription("alerts", isMuted: true)

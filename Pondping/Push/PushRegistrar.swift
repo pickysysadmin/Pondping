@@ -83,6 +83,16 @@ final class PushRegistrar {
     /// the relay would refuse it and the refusal still costs it a request.
     /// In memory only, because a relaunch sends anyway, and costs one request.
     private var capacityWait: (url: URL, date: Date)?
+    /// Relays the reader moved away from that haven't yet answered a
+    /// `DELETE` with a 2xx (#85, X-068b3e2c25), oldest first, mirrored to
+    /// `storage`. Saved so a failed `DELETE`, or one there was no token for,
+    /// is sent again on a later pass or launch instead of leaving the old
+    /// relay holding the token and hashes until its 60-day expiry.
+    private var pendingUnregisters: [PendingUnregister]
+    /// No `DELETE` to a relay before this, after a failed one: a store
+    /// change runs a pass, and a dead relay shouldn't get a request per
+    /// message. In memory only, so a launch tries at once.
+    private var unregisterNotBefore: [URL: Date] = [:]
 
     /// Delays between attempts after a retryable failure.
     static let retryDelays: [Duration] = [.seconds(5), .seconds(30), .seconds(120)]
@@ -101,9 +111,17 @@ final class PushRegistrar {
         self.sleep = sleep
         self.storage = storage
         self.now = now
+        self.pendingUnregisters = PendingUnregister.load(from: storage)
     }
 
     static let lastRegisteredKey = "ca.pickysysadmin.Pondping.push.lastRegisteredAt"
+    static let pendingUnregistersKey = "ca.pickysysadmin.Pondping.push.pendingUnregisters"
+    /// The most old relays remembered. A reader moving between more relays
+    /// than this before any of them answers is unlikely, and the oldest is
+    /// the one closest to forgetting the device on its own.
+    static let maxPendingUnregisters = 8
+    /// How long a failed `DELETE` waits before a store change sends it again.
+    static let unregisterRetryDelay: TimeInterval = 15 * 60
     /// Well inside the relay's 60-day expiry, and rare enough that background
     /// refreshes don't spend the shared relay's request budget (#20).
     static let staleAfter: TimeInterval = 7 * 24 * 60 * 60
@@ -193,9 +211,16 @@ final class PushRegistrar {
     /// doesn't have to relaunch. Called when the app comes to the front and
     /// from background refresh, the moments the app is running anyway: no
     /// timer is kept for a reset hours away. True if it sent.
+    /// An old relay's `DELETE` that's due goes too (#85), but doesn't count as
+    /// having sent, so background refresh still checks the registration.
     @discardableResult
     func retryIfDue() async -> Bool {
-        guard let wait = capacityWait, now() >= wait.date else { return false }
+        guard let wait = capacityWait, now() >= wait.date else {
+            if token != nil, pendingUnregisters.contains(where: { isUnregisterDue($0.url) }) {
+                await sync(force: false)
+            }
+            return false
+        }
         capacityWait = nil
         await sync(force: true)
         return true
@@ -213,10 +238,15 @@ final class PushRegistrar {
     /// The relay URL setting changed. The old relay is told to forget this
     /// device first, so it stops pushing to a token the reader moved away
     /// from, then the new one gets the full set.
+    ///
+    /// The `DELETE` is queued, not sent here (#85, X-068b3e2c25,
+    /// X-8b8de2daa5). Sent from here, it was skipped with no token yet, a
+    /// failure was dropped, and it could land while a pass to the old relay
+    /// was waiting to retry its `PUT`, which then registered the device there
+    /// again. In the queue it's saved until a 2xx, and it goes out from
+    /// `pass`, one send at a time, after any `PUT` already under way.
     func relayURLDidChange(from oldURL: URL) async {
-        if let token, oldURL != relayURL() {
-            try? await makeClient(oldURL).unregister(token: token)
-        }
+        if oldURL != relayURL() { queueUnregister(oldURL) }
         accepted = nil
         await sync(force: true)
     }
@@ -276,6 +306,7 @@ final class PushRegistrar {
             status = .waitingForToken
             return
         }
+        await sendPendingUnregisters(token: token)
         guard let servers = try? await subscriptions.servers(),
               let stored = try? await subscriptions.subscriptions() else { return }
         // The check's hash goes first, so the 200-hash cut can't drop it.
@@ -303,8 +334,20 @@ final class PushRegistrar {
         let client = makeClient(url)
         var attempt = 0
         while true {
+            // The reader moved to another relay while this pass waited to
+            // retry (#85, X-8b8de2daa5). Sending anyway would register the
+            // device again with the relay just told to forget it.
+            // `relayURLDidChange` has already asked for the pass that follows.
+            guard relayURL() == url else { return }
             do {
                 try await client.register(registration)
+                // The move came while the `PUT` was on its way, so the old
+                // relay holds the device again: forget it there as well.
+                guard relayURL() == url else {
+                    queueUnregister(url)
+                    needsAnotherPass = true
+                    return
+                }
                 accepted = (token, url, hashes)
                 storage?.setDouble(now().timeIntervalSince1970, forKey: Self.lastRegisteredKey)
                 status = .registered(topicCount: hashes.count - temporaryHashes.count)
@@ -342,6 +385,88 @@ final class PushRegistrar {
         }
         guard let last = storage?.double(forKey: Self.lastRegisteredKey) else { return false }
         return now().timeIntervalSince1970 - last < Self.relayExpiry
+    }
+
+    // MARK: - Old relays (#85)
+
+    /// A relay the reader moved away from, and when this device was last
+    /// registered there, as far as Pondping knows.
+    struct PendingUnregister: Codable, Equatable {
+        let url: URL
+        let since: Date
+
+        /// Reads the queue back. A value that doesn't decode is dropped: it's
+        /// the app's own, and an old relay forgets the device in 60 days
+        /// anyway.
+        static func load(from storage: (any SettingsStoring)?) -> [PendingUnregister] {
+            guard let text = storage?.string(forKey: PushRegistrar.pendingUnregistersKey),
+                  let entries = try? JSONDecoder().decode([PendingUnregister].self, from: Data(text.utf8))
+            else { return [] }
+            return Array(entries.suffix(PushRegistrar.maxPendingUnregisters))
+        }
+    }
+
+    /// Remembers that `url` should forget this device. Moving back to a relay
+    /// takes it off the list: a `DELETE` there now would unregister the
+    /// relay in use.
+    private func queueUnregister(_ url: URL) {
+        let current = relayURL()
+        pendingUnregisters.removeAll { $0.url == url || $0.url == current }
+        if url != current {
+            pendingUnregisters.append(PendingUnregister(url: url, since: now()))
+        }
+        unregisterNotBefore[url] = nil
+        pendingUnregisters = Array(pendingUnregisters.suffix(Self.maxPendingUnregisters))
+        savePendingUnregisters()
+    }
+
+    private func savePendingUnregisters() {
+        guard let storage else { return }
+        guard !pendingUnregisters.isEmpty,
+              let data = try? JSONEncoder().encode(pendingUnregisters)
+        else {
+            storage.setString(nil, forKey: Self.pendingUnregistersKey)
+            return
+        }
+        storage.setString(String(decoding: data, as: UTF8.self), forKey: Self.pendingUnregistersKey)
+    }
+
+    private func isUnregisterDue(_ url: URL) -> Bool {
+        unregisterNotBefore[url].map { now() >= $0 } ?? true
+    }
+
+    /// Sends each old relay its `DELETE`, once per pass, and keeps every one
+    /// that doesn't answer with a 2xx for a later pass, launch or token. A
+    /// relay past its 60-day expiry has forgotten the device by itself, and
+    /// one that calls the request a bug (another `4xx`) won't take it later
+    /// either, so both are dropped.
+    private func sendPendingUnregisters(token: String) async {
+        let current = relayURL()
+        for entry in pendingUnregisters {
+            if entry.url == current || now().timeIntervalSince(entry.since) > Self.relayExpiry {
+                pendingUnregisters.removeAll { $0 == entry }
+                savePendingUnregisters()
+                continue
+            }
+            guard isUnregisterDue(entry.url) else { continue }
+            do {
+                try await makeClient(entry.url).unregister(token: token)
+            } catch {
+                switch error {
+                case .rejected, .invalidRelayURL:
+                    break
+                case .overCapacity(let retryAfter):
+                    unregisterNotBefore[entry.url] = Self.capacityRetryDate(retryAfter: retryAfter, now: now())
+                    continue
+                case .rateLimited, .unavailable, .transport:
+                    unregisterNotBefore[entry.url] = now().addingTimeInterval(Self.unregisterRetryDelay)
+                    continue
+                }
+            }
+            unregisterNotBefore[entry.url] = nil
+            pendingUnregisters.removeAll { $0 == entry }
+            savePendingUnregisters()
+        }
     }
 
     /// The wait after a `429`: `Retry-After` capped at five minutes, and never

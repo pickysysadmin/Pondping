@@ -146,8 +146,8 @@ enum UITestFixture {
                 let url = try NtfyServerURL(fixture.server)
                 let server = try await store.addServer(
                     url,
-                    authKind: url == NtfyServer.ntfySH ? .none : .token,
-                    usesRelay: url != NtfyServer.ntfySH
+                    authKind: url.isNtfySH ? .none : .token,
+                    usesRelay: !url.isNtfySH
                 )
                 let subscription = try await store.addSubscription(topic: fixture.topic, serverID: server.id)
                 if let name = fixture.displayName {
