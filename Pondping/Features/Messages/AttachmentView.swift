@@ -272,6 +272,13 @@ nonisolated final class AttachmentImageCache: @unchecked Sendable {
     ///
     /// 64 megapixels takes a 48-megapixel iPhone photo and most panoramas,
     /// and caps a full decode near 256 MB at 8 bits a channel.
+    ///
+    /// **Deeper channels count more (#87).** The full bitmap keeps the
+    /// file's channel depth, so an 8000×8000 interlaced 16-bit PNG peaked at
+    /// 493 MB and a 32-bit float TIFF or EXR at about 1 GB, both under 64
+    /// megapixels. So the limit is on 8-bit-equivalent pixels: width ×
+    /// height × bytes per channel (`decodeWeight`), which keeps every format
+    /// near the same 256 MB.
     static let maxPixels = 64_000_000
 
     /// One decode at a time (#74). The list asks for every visible row's
@@ -324,8 +331,40 @@ nonisolated final class AttachmentImageCache: @unchecked Sendable {
     }
 
     private static func accepts(_ source: CGImageSource, maxPixels: Int) -> Bool {
-        guard let pixels = pixelCount(of: source) else { return false }
-        return pixels <= maxPixels
+        guard let weight = decodeWeight(of: source) else { return false }
+        return weight <= maxPixels
+    }
+
+    /// The pixel count scaled by bytes per channel, so a 16-bit image counts
+    /// twice and a 32-bit float one four times (#87). Nil, so no decode,
+    /// when the size can't be read, the depth is past 32 bits or the product
+    /// overflows.
+    static func decodeWeight(of source: CGImageSource) -> Int? {
+        guard let pixels = pixelCount(of: source),
+              let bytes = bytesPerChannel(of: source)
+        else { return nil }
+        let (weight, overflow) = pixels.multipliedReportingOverflow(by: bytes)
+        return overflow ? nil : weight
+    }
+
+    /// The bytes ImageIO keeps per channel when it builds the bitmap, from
+    /// the header's bits per component (#87). Measured on macOS 27.3, the
+    /// peak follows the depth: 16-bit PNG and half-float EXR took twice the
+    /// 8-bit peak, 32-bit float TIFF and EXR four times. A header with no
+    /// depth gets the deepest that measured, 4, since a guess has to be the
+    /// costly one. Every common format reports it (JPEG, HEIC, GIF, BMP:
+    /// 8). In-between depths round up to the channel CoreGraphics builds,
+    /// and past 32 bits nothing is decoded.
+    static func bytesPerChannel(of source: CGImageSource) -> Int? {
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let depth = properties[kCGImagePropertyDepth] as? Int
+        else { return 4 }
+        switch depth {
+        case 1...8: return 1
+        case 9...16: return 2
+        case 17...32: return 4
+        default: return nil
+        }
     }
 
     /// The first image's width times height, read from its header without

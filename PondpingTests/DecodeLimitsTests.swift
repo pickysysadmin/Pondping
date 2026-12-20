@@ -189,4 +189,47 @@ struct DecodeLimitsTests {
         #expect(8_064 * 6_048 <= AttachmentImageCache.maxPixels)
         #expect(AttachmentImageCache.maxPixels < 100_000_000)
     }
+
+    // MARK: - O-001: channel depth (#87)
+
+    /// A 300×200 RGBA image at `bitsPerComponent` (8, 16, or 32 as float),
+    /// written as `type`. ImageIO keeps that depth in the bitmap it builds.
+    private static func deepImage(bitsPerComponent: Int, type: UTType) throws -> Data {
+        var info = CGImageAlphaInfo.premultipliedLast.rawValue
+        if bitsPerComponent == 16 { info |= CGBitmapInfo.byteOrder16Little.rawValue }
+        if bitsPerComponent == 32 { info |= CGBitmapInfo.floatComponents.rawValue | CGBitmapInfo.byteOrder32Little.rawValue }
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let context = try #require(CGContext(
+            data: nil, width: 300, height: 200, bitsPerComponent: bitsPerComponent, bytesPerRow: 0,
+            space: space, bitmapInfo: info
+        ))
+        context.setFillColor(CGColor(gray: 0.5, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 300, height: 200))
+        let image = try #require(context.makeImage())
+        let data = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, nil)
+        #expect(CGImageDestinationFinalize(destination))
+        return data as Data
+    }
+
+    // THREAT-MODEL I16b
+    @Test("O-001: a deeper channel counts more against the limit", arguments: [
+        (8, UTType.png, 1), (16, UTType.png, 2), (32, UTType.tiff, 4),
+    ])
+    func depthWeighsAgainstLimit(bitsPerComponent: Int, type: UTType, bytes: Int) async throws {
+        let data = try Self.deepImage(bitsPerComponent: bitsPerComponent, type: type)
+        let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+        #expect(AttachmentImageCache.pixelCount(of: source) == 60_000)
+        #expect(AttachmentImageCache.bytesPerChannel(of: source) == bytes)
+        #expect(AttachmentImageCache.decodeWeight(of: source) == 60_000 * bytes)
+
+        let url = try Self.write(data)
+        defer { try? FileManager.default.removeItem(at: url) }
+        // Through the list's own path: refused one under the weight, drawn at it.
+        let refused = await AttachmentImageCache().image(at: url, maxPixelSize: 64, maxPixels: 60_000 * bytes - 1)
+        #expect(refused == nil)
+        let drawn = await AttachmentImageCache().image(at: url, maxPixelSize: 64, maxPixels: 60_000 * bytes)
+        #expect(drawn != nil)
+    }
 }
