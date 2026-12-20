@@ -150,6 +150,7 @@ struct PushHealthCheckTests {
         #expect(result.detail == "The relay answered 503.")
     }
 
+    // THREAT-MODEL I6b
     @Test("X-910520f363: a server that never answers the publish frees the check for other servers",
           .timeLimit(.minutes(1)))
     func x_910520f363_slowPublishFreesTheSlot() async {

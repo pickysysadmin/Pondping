@@ -150,6 +150,13 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     other servers' rows are still sent; a message's server-chosen `time` orders the queue but can't
     hold back another server's rows (#72). Enforced: `Pondping/Sync/OutboxSender.swift` `drain`;
     `Pondping/Persistence/SwiftDataStore.swift` `pendingClears`, `pendingDeletes`.
+  - I6b One server's slow answers delay only its own work. Every bounded read has a wall-clock deadline
+    (`boundedData`'s `deadline`). Catch-up, the outbox drain, the push check and automatic attachment
+    downloads give each server, send or step a deadline (`withDeadline`), and a server that runs out goes
+    after the others (#81). Enforced: `Pondping/Networking/BoundedRead.swift` `boundedData`;
+    `Pondping/Networking/Deadline.swift` `withDeadline`; `Pondping/Sync/SyncEngine.swift`
+    `catchUpWithinDeadline`; `Pondping/Sync/OutboxSender.swift` `send`; `Pondping/Push/PushHealthCheck.swift`
+    `perform`; `Pondping/Attachments/AttachmentDownloader.swift` `sweep`.
 - sinks: SwiftData upserts, deletes and read marks; `PUT` clear, `DELETE` and `POST` publish to the server.
 
 ### S2 Push payload, Notification Service Extension and loudness

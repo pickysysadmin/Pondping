@@ -216,6 +216,7 @@ struct ReadSyncTests {
         #expect(try await queued().isEmpty)
     }
 
+    // THREAT-MODEL I6b
     @Test("F-975d6dd6ed: a server that never finishes answering a clear is deferred, and the others' clears still go",
           .timeLimit(.minutes(1)))
     func f_975d6dd6ed_slowServerDoesNotStallDrain() async throws {

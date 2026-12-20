@@ -118,6 +118,7 @@ struct SyncEngineTests {
         #expect(backupRows.allSatisfy { !$0.isRead }, "nor did the clear")
     }
 
+    // THREAT-MODEL I6b
     @Test("F-a865219ce5: a server that never finishes its poll doesn't hold up the others' catch-up",
           .timeLimit(.minutes(1)))
     func f_a865219ce5_slowServerDoesNotStallRefresh() async throws {

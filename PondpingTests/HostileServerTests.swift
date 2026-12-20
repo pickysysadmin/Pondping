@@ -130,6 +130,7 @@ struct HostileServerTests {
     // in their own suites (`f_a865219ce5_*`, `f_975d6dd6ed_*`, `x_910520f363_*`,
     // `f_ba47405925_*`).
 
+    // THREAT-MODEL I6b
     @Test("F-a865219ce5: a bounded read that must arrive whole times out at its deadline", .timeLimit(.minutes(1)))
     func f_a865219ce5_boundedReadFails() async throws {
         StubURLProtocol.install { _ in StubExchange(chunks: [Data("{".utf8)], holdsOpen: true) }
@@ -144,6 +145,7 @@ struct HostileServerTests {
         #expect(ContinuousClock.now - started < .seconds(10))
     }
 
+    // THREAT-MODEL I6b
     @Test("F-a865219ce5: a truncating read keeps what arrived by its deadline", .timeLimit(.minutes(1)))
     func f_a865219ce5_boundedReadTruncates() async throws {
         // With a Content-Type, as ntfy sends: without one URLSession holds
@@ -163,6 +165,7 @@ struct HostileServerTests {
         #expect((result.response as? HTTPURLResponse)?.statusCode == 200, "the status is all a clear needs")
     }
 
+    // THREAT-MODEL I6b
     @Test("F-a865219ce5: a poll trickled past the deadline keeps its complete lines", .timeLimit(.minutes(1)))
     func f_a865219ce5_pollKeepsCompleteLines() async throws {
         let first = Self.line(#"{"id":"m1","time":1700000000,"event":"message","topic":"alerts","message":"one"}"#)
@@ -182,6 +185,7 @@ struct HostileServerTests {
         #expect(messages.map(\.id) == ["m1", "m2"])
     }
 
+    // THREAT-MODEL I6b
     @Test("X-910520f363: a publish whose answer never finishes times out", .timeLimit(.minutes(1)))
     func x_910520f363_publishTimesOut() async throws {
         StubURLProtocol.install { _ in StubExchange(chunks: [Data(#"{"id":"#.utf8)], holdsOpen: true) }

@@ -475,6 +475,7 @@ struct AttachmentDownloaderTests {
 
     // MARK: Slow servers (#81)
 
+    // THREAT-MODEL I6b
     @Test("F-ba47405925: a server trickling its files doesn't hold up another server's automatic downloads",
           .timeLimit(.minutes(1)))
     func f_ba47405925_slowServerDoesNotStallSweep() async throws {

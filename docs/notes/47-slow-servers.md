@@ -99,7 +99,8 @@ gates in the tests sleep, which throws on cancel.
 | X-910520f363 | `HostileServerTests.x_910520f363_publishTimesOut`; `PushHealthCheckTests.x_910520f363_slowPublishFreesTheSlot` |
 | F-975d6dd6ed | `ReadSyncTests.f_975d6dd6ed_slowServerDoesNotStallDrain` |
 
-None is tagged `// THREAT-MODEL`. I6a promises that one server's *refusal* can't hold
-back another's rows, and no invariant yet promises anything about a server that doesn't
-finish. Extending I6a, or adding an invariant for "one server's slow answers delay only
-its own work", is Eric's call. It's proposed on #81.
+The tests that fail when the rule breaks are tagged `// THREAT-MODEL I6b`, the
+invariant Eric approved for #81: one server's slow answers delay only its own work.
+`_deadlineScales` isn't tagged, because it only checks the arithmetic. The tags were
+proved by making `withDeadline` and `boundedData`'s timer never fire, which turned every
+tagged test red.
