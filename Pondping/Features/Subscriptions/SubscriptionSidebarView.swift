@@ -325,6 +325,13 @@ struct SubscriptionSidebarView: View {
             sheet = .subscribe(serverID: section.id)
         }
         .accessibilityIdentifier("sidebar.serverSubscribe")
+        // Only with a sign-in: an anonymous request has no account (#79).
+        if section.signsIn {
+            Button("Import from Account…", systemImage: "person.crop.circle.badge.plus") {
+                sheet = .importTopics(serverID: section.id)
+            }
+            .accessibilityIdentifier("sidebar.importTopics")
+        }
         Button("Remove Server…", systemImage: "trash", role: .destructive) {
             pendingRemoval = .server(id: section.id, host: section.host)
         }

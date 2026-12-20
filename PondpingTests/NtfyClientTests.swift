@@ -294,6 +294,57 @@ struct NtfyClientTests {
         try await client.verifyCredentials()
     }
 
+    // MARK: Account (#79)
+
+    @Test("The account is read from /v1/account with the credentials; a 404 is nil")
+    func account() async throws {
+        let body = #"{"username":"eric","role":"user","subscriptions":[{"base_url":"https://ntfy.example.com","topic":"alerts","display_name":null}]}"#
+        StubURLProtocol.installSequence([.ok(body), .status(404), .status(401)])
+        defer { StubURLProtocol.reset() }
+        let client = makeClient(.token("tk_abc"))
+
+        let account = try #require(try await client.account())
+        let request = try #require(StubURLProtocol.requests.first)
+        #expect(request.path == "/v1/account")
+        #expect(request.authorization == "Bearer tk_abc")
+        #expect(account.isSignedIn)
+        #expect(account.entries == [NtfyAccount.Entry(baseURL: "https://ntfy.example.com", topic: "alerts")])
+
+        #expect(try await client.account() == nil, "a server too old for the endpoint")
+        await #expect(throws: NtfyError.unauthorized(status: 401)) {
+            try await client.account()
+        }
+    }
+
+    @Test("An account body that isn't an account, or is over the cap, is refused")
+    func accountMalformed() async throws {
+        let oversized = Data(repeating: 0x20, count: NtfyClient.singleBodyLimit + 1)
+        StubURLProtocol.installSequence([.ok("<html>not ntfy</html>"), .ok(oversized)])
+        defer { StubURLProtocol.reset() }
+        let client = makeClient(.token("tk_abc"))
+
+        await #expect(throws: NtfyError.malformedResponse("not an ntfy account")) {
+            try await client.account()
+        }
+        await #expect(throws: NtfyError.self) {
+            try await client.account()
+        }
+    }
+
+    @Test("The account request isn't redirected off the server")
+    func accountRedirect() async throws {
+        StubURLProtocol.installSequence([
+            .redirect(to: URL(string: "https://evil.example/v1/account")!),
+            .ok(#"{"role":"user","subscriptions":[{"base_url":"https://evil.example","topic":"x"}]}"#),
+        ])
+        defer { StubURLProtocol.reset() }
+
+        await #expect(throws: NtfyError.self) {
+            try await makeClient(.token("tk_abc")).account()
+        }
+        #expect(StubURLProtocol.requests.count == 1, "the redirect isn't followed")
+    }
+
     // MARK: Single stream
 
     @Test("A stream yields every line, control events included, then ends")

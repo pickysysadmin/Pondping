@@ -82,6 +82,9 @@ final class SidebarModel {
         /// section says so, because otherwise the reader waits for pushes
         /// that will never come.
         let lacksInstantPush: Bool
+        /// Added with a sign-in, so it has an ntfy account whose saved
+        /// topics can be imported (#79).
+        var signsIn = false
         let topics: [TopicRow]
 
         /// Muted topics included, like the server's Mark All as Read (#62),
@@ -236,6 +239,7 @@ final class SidebarModel {
                 id: server.id,
                 host: (try? NtfyServerURL(server.baseURL))?.displayName ?? server.baseURL,
                 lacksInstantPush: !server.usesRelay || server.ntfyServer?.isNtfySH == true,
+                signsIn: server.authKind != .none,
                 topics: byServer[server.id] ?? []
             )
         }
@@ -265,6 +269,7 @@ final class SidebarModel {
                 id: section.id,
                 host: section.host,
                 lacksInstantPush: section.lacksInstantPush,
+                signsIn: section.signsIn,
                 topics: sorted(topics, by: sort)
             )
         }

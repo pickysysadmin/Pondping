@@ -237,6 +237,7 @@ struct RootView: View {
         case .link(let link, nil):
             AddServerView(link: link)
         case .rename(let subscriptionID): RenameTopicView(subscriptionID: subscriptionID)
+        case .importTopics(let serverID): ImportTopicsView(serverID: serverID)
         case .welcome:
             WelcomeView { addsServer in
                 Task {
@@ -392,6 +393,8 @@ enum RootSheet: Identifiable, Hashable {
     /// Subscribe, with a server preselected when opened from its section.
     case subscribe(serverID: UUID?)
     case rename(subscriptionID: UUID)
+    /// The topics saved in a server's ntfy account (#79).
+    case importTopics(serverID: UUID)
     /// The first launch's welcome (#13).
     case welcome
     /// A topic link (#14): Subscribe on the server it names, or Add Server
@@ -405,6 +408,7 @@ enum RootSheet: Identifiable, Hashable {
         case .addServer: "addServer"
         case .subscribe(let id): "subscribe.\(id?.uuidString ?? "")"
         case .rename(let id): "rename.\(id.uuidString)"
+        case .importTopics(let id): "importTopics.\(id.uuidString)"
         case .link(let link, let serverID): "link.\(link.id).\(serverID?.uuidString ?? "")"
         }
     }

@@ -251,6 +251,12 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     `http`, with no user info or fragment. Enforced: `Pondping/Networking/NtfyLink.swift` `NtfyLink.init(parsing:)`.
   - I22 Opening a link only records `linkRequest`; nothing is added or contacted until the reader taps. Enforced:
     `Pondping/App/AppEnvironment.swift` `openLink`; `Pondping/App/RootView.swift` (`onOpenURL`).
+  - I28 Topics from the server's account (`GET /v1/account`) are offered only when their `base_url` has the
+    added address's scheme, host and port; at most 500 entries are read, each topic passes I2, a display name
+    is cut to 128 characters, nothing in an entry creates a server or chooses a host, and none is subscribed
+    without the reader's tap (#79). Enforced: `Pondping/Networking/NtfyServer.swift` `NtfyAccount.topics(on:)`,
+    `NtfyAccount.init(from:)`, `boundedName`; `Pondping/Features/Subscriptions/SubscriptionManager.swift`
+    `accountImport`, `importTopics`.
 - sinks: server and subscription creation, the requests Test, Add and Subscribe make.
 
 ### S6 Credentials, shared container and platform boundary

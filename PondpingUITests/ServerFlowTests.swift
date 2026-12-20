@@ -49,6 +49,75 @@ nonisolated final class ServerFlowTests: XCTestCase {
                        "a self-hosted server isn't labelled as lacking push")
     }
 
+    /// Adding a server with a sign-in offers the account's saved topics on
+    /// that server (#79), all ticked, leaving out one on another server.
+    /// Only what's still ticked is subscribed, and the server's menu offers
+    /// the rest later.
+    @MainActor
+    func testImportFromAccount() {
+        let app = UITest.launch(UITest.base, extra: [UITest.account])
+
+        let addServer = UITest.element("sidebar.empty.addServer", in: app)
+        XCTAssertTrue(addServer.waitForExistence(timeout: 10))
+        addServer.tapOrClick()
+        let address = UITest.element("addServer.address", in: app)
+        XCTAssertTrue(address.waitForExistence(timeout: 5))
+        UITest.type("ntfy.example.com", into: address)
+        UITest.choose("Access Token", in: "addServer.auth", app: app)
+        UITest.type("tk_test", into: UITest.element("addServer.token", in: app))
+        UITest.element("addServer.add", in: app).tapOrClick()
+
+        let backups = UITest.element("importTopics.row.backups", in: app)
+        XCTAssertTrue(backups.waitForExistence(timeout: 10), "a signed-in add offers the account's topics")
+        XCTAssertTrue(UITest.element("importTopics.row.alerts", in: app).exists)
+        XCTAssertTrue(UITest.element("importTopics.row.deploys", in: app).exists)
+        XCTAssertFalse(UITest.element("importTopics.row.elsewhere", in: app).exists,
+                       "a topic on another server isn't offered")
+        XCTAssertTrue(UITest.element("importTopics.elsewhere", in: app).exists, "and the sheet says one was left out")
+        XCTAssertTrue(backups.isSelected, "every topic starts ticked")
+
+        backups.tapOrClick()
+        XCTAssertFalse(backups.isSelected)
+        UITest.element("importTopics.submit", in: app).tapOrClick()
+
+        let pushDone = UITest.element("pushSetup.done", in: app)
+        XCTAssertTrue(pushDone.waitForExistence(timeout: 10), "then Instant Push, as for any self-hosted server")
+        #if os(iOS)
+        // iOS offers to save the token, from its secure field, once the
+        // form has gone, and the offer covers the sheet: a sheet on iPhone,
+        // an alert on iPad.
+        let notNow = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == 'Save Password?'")).firstMatch
+            .buttons["Not Now"]
+        if notNow.waitForExistence(timeout: 5) { notNow.tapOrClick() }
+        #endif
+        // Hittable, not only there: it exists while the push to it is still
+        // animating, and a tap then has no point to land on.
+        XCTAssertTrue(UITest.waitForHittable(pushDone), "Done can be tapped")
+        pushDone.tapOrClick()
+        XCTAssertTrue(UITest.waitForGone(pushDone), "Done closes the sheet")
+
+        XCTAssertTrue(UITest.element("sidebar.topic.alerts", in: app).waitForExistence(timeout: 10))
+        XCTAssertTrue(UITest.element("sidebar.topic.deploys", in: app).exists)
+        XCTAssertFalse(UITest.element("sidebar.topic.backups", in: app).exists, "an unticked topic isn't subscribed")
+
+        UITest.showSidebar(in: app)
+        #if os(macOS)
+        UITest.element("sidebar.server.ntfy.example.com", in: app).rightClick()
+        #else
+        let menu = UITest.element("sidebar.serverMenu.ntfy.example.com", in: app)
+        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        menu.tapOrClick()
+        #endif
+        let importItem = UITest.element("sidebar.importTopics", in: app)
+        XCTAssertTrue(importItem.waitForExistence(timeout: 5), "a signed-in server's menu offers the import")
+        importItem.tapOrClick()
+
+        XCTAssertTrue(backups.waitForExistence(timeout: 10), "the topic left out is still offered")
+        XCTAssertFalse(UITest.element("importTopics.row.alerts", in: app).exists, "a subscribed one isn't")
+        UITest.element("importTopics.cancel", in: app).tapOrClick()
+    }
+
     /// The random-name button fills a valid topic in.
     @MainActor
     func testSuggestRandomTopicName() {

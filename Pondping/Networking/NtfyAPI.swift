@@ -15,6 +15,8 @@ nonisolated protocol NtfyAPI: Sendable {
     func poll(topics: [String], since: NtfySince) async throws -> [NtfyMessage]
     func config() async throws -> NtfyServerConfig?
     func verifyCredentials() async throws
+    /// The signed-in account's saved topics (#79). See `NtfyClient.account`.
+    func account() async throws -> NtfyAccount?
     /// A live subscription that reconnects by itself (`NtfySubscription`).
     func events(topics: [String]) -> AsyncStream<NtfySubscription.Event>
     /// Marks a sequence read on the server (#28). See `NtfyClient.clear`.
@@ -53,6 +55,25 @@ nonisolated struct OfflineNtfyAPI: NtfyAPI {
     }
 
     func verifyCredentials() async throws {}
+
+    /// Signed in with no saved topics, unless the launch asks for an
+    /// account (#79). Then it lists three topics on this server and one on
+    /// another, which the import sheet must leave out. Credentials aren't
+    /// checked: the sheet only asks a server that has them.
+    func account() async throws -> NtfyAccount? {
+        guard ProcessInfo.processInfo.arguments.contains(Self.accountArgument) else {
+            return NtfyAccount(username: "reader", role: "user")
+        }
+        return NtfyAccount(username: "reader", role: "user", entries: [
+            .init(baseURL: server.string, topic: "alerts", displayName: "Alerts"),
+            .init(baseURL: server.string, topic: "backups"),
+            .init(baseURL: "https://elsewhere.example.com", topic: "elsewhere"),
+            .init(baseURL: server.string, topic: "deploys", displayName: "Deploys"),
+        ])
+    }
+
+    /// Gives every server's account saved topics, for the import tests.
+    static let accountArgument = "-PondpingUITestAccount"
 
     func clear(topic: String, sequenceID: String) async throws {}
 

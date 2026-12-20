@@ -200,6 +200,168 @@ nonisolated struct NtfyServerConfig: Decodable, Sendable, Equatable {
     }
 }
 
+/// What a server says about the signed-in account at `GET /v1/account`,
+/// reduced to the topics the account has saved (#79).
+///
+/// ntfy's web app has kept a signed-in user's subscriptions on the server
+/// since v2.0.0, so subscribing there once makes each Pondping device one
+/// tap away from the same list, with no iCloud (#66, Principle 1).
+///
+/// **Everything here is untrusted** (#54). Checked on the dev instance on
+/// 2026-12-19:
+/// - An anonymous request also gets 200, with `role: "anonymous"` and no
+///   `subscriptions`, so a 200 isn't proof of a sign-in: `isSignedIn` is.
+/// - `subscriptions` is left out when the list is empty, and `display_name`
+///   can be null.
+/// - Each entry carries its own `base_url`, which the server reports. It
+///   decides nothing until `topics(on:)` holds it to the added origin.
+///
+/// Decoding is lossy per entry, like `NtfyClient.decodeLines`: one entry
+/// that doesn't decode is skipped rather than hiding the rest. At most
+/// `maxEntries` are kept, and a display name is cut to
+/// `maxDisplayNameLength`.
+nonisolated struct NtfyAccount: Decodable, Sendable, Equatable {
+
+    /// One saved subscription as the server sent it.
+    struct Entry: Decodable, Sendable, Hashable {
+        /// Which server the web app subscribed on. Reported, not trusted.
+        var baseURL: String
+        var topic: String
+        var displayName: String?
+
+        init(baseURL: String, topic: String, displayName: String? = nil) {
+            self.baseURL = baseURL
+            self.topic = topic
+            self.displayName = NtfyAccount.boundedName(displayName)
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case baseURL = "base_url"
+            case topic
+            case displayName = "display_name"
+        }
+
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            let baseURL = try c.decode(String.self, forKey: .baseURL)
+            let topic = try c.decode(String.self, forKey: .topic)
+            // A long `base_url` or topic can't be valid, so it isn't kept to
+            // be checked later.
+            guard baseURL.utf8.count <= NtfyAccount.maxBaseURLBytes, topic.utf8.count <= 64 else {
+                throw DecodingError.dataCorruptedError(forKey: .topic, in: c, debugDescription: "too long")
+            }
+            self.init(
+                baseURL: baseURL,
+                topic: topic,
+                displayName: try? c.decodeIfPresent(String.self, forKey: .displayName)
+            )
+        }
+    }
+
+    /// The most entries kept from one answer. A reader with more saved
+    /// topics than this is far past what a sidebar is for, and the cap keeps
+    /// a hostile list from filling the import sheet and the store (#54).
+    static let maxEntries = 500
+
+    /// A display name longer than this is cut. It's shown in the sidebar,
+    /// on one or two lines, so nothing past it would be read anyway.
+    static let maxDisplayNameLength = 128
+
+    /// Longer than any server address a reader would type.
+    static let maxBaseURLBytes = 2048
+
+    var username: String?
+    var role: String?
+    var entries: [Entry]
+
+    init(username: String? = nil, role: String? = nil, entries: [Entry] = []) {
+        self.username = username
+        self.role = role
+        self.entries = Array(entries.prefix(Self.maxEntries))
+    }
+
+    /// Whether the request was signed in. ntfy answers an anonymous one with
+    /// `role: "anonymous"` and a 200, and a server too old to send a role
+    /// has no saved subscriptions to offer either.
+    var isSignedIn: Bool {
+        guard let role else { return false }
+        return role != "anonymous"
+    }
+
+    /// The saved topics that belong to the server at `added`, and how many
+    /// were left out because their `base_url` names another one.
+    ///
+    /// **Only the added origin counts** (#79, #49). The account's list is
+    /// the server's word about where each topic lives. Taking another
+    /// host's entry would subscribe on this server to a topic the reader
+    /// meant elsewhere at best, and a server never gets to create a server
+    /// or point the reader's credentials somewhere new. So an entry is kept
+    /// only when `NtfyServer.acceptedBaseURL` accepts its `base_url` for
+    /// this server: the same scheme, host and port. Topics are checked with
+    /// the rule a typed one meets, and a topic listed twice is kept once,
+    /// with the first name given.
+    func topics(on added: NtfyServerURL) -> (topics: [Entry], elsewhere: Int) {
+        guard isSignedIn else { return ([], 0) }
+        var kept: [Entry] = []
+        var seen: Set<String> = []
+        var elsewhere = 0
+        for entry in entries {
+            guard NtfyServer.acceptedBaseURL(entry.baseURL, addedAs: added) != nil else {
+                elsewhere += 1
+                continue
+            }
+            guard NtfyTopic.isValid(entry.topic), seen.insert(entry.topic).inserted else { continue }
+            kept.append(entry)
+        }
+        return (kept, elsewhere)
+    }
+
+    /// Trimmed, on one line, with control characters gone, and cut to
+    /// `maxDisplayNameLength` characters. Empty becomes nil, so the topic
+    /// is shown, as for a typed name.
+    static func boundedName(_ name: String?) -> String? {
+        guard let name else { return nil }
+        var scalars = String.UnicodeScalarView()
+        for scalar in name.unicodeScalars {
+            if scalar.properties.generalCategory == .control || CharacterSet.newlines.contains(scalar) {
+                scalars.append(" ")
+            } else {
+                scalars.append(scalar)
+            }
+        }
+        let trimmed = String(scalars).trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return nil }
+        return String(trimmed.prefix(maxDisplayNameLength))
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case username, role, subscriptions
+    }
+
+    /// Accepts anything that's a JSON value, so a bad entry can be stepped
+    /// over in an unkeyed container.
+    private struct Skipped: Decodable {
+        init(from decoder: any Decoder) throws {}
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        username = try? c.decodeIfPresent(String.self, forKey: .username)
+        role = try? c.decodeIfPresent(String.self, forKey: .role)
+        var entries: [Entry] = []
+        if var list = try? c.nestedUnkeyedContainer(forKey: .subscriptions) {
+            while !list.isAtEnd, entries.count < Self.maxEntries {
+                if let entry = try? list.decode(Entry.self) {
+                    entries.append(entry)
+                } else if (try? list.decode(Skipped.self)) == nil {
+                    break
+                }
+            }
+        }
+        self.entries = entries
+    }
+}
+
 /// A server the user has added: its address and what it reported about
 /// itself (#3). The SwiftData model in #4 stores these fields, and the
 /// credentials stay in the Keychain (`NtfyCredentialStore`).

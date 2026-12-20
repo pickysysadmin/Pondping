@@ -70,6 +70,25 @@ nonisolated struct ConnectionCheck: Sendable, Equatable {
     }
 }
 
+/// What a server's account offers to import (#79).
+nonisolated struct AccountImport: Sendable, Hashable {
+    /// Saved topics on this server that this device isn't subscribed to,
+    /// in the account's order.
+    let topics: [NtfyAccount.Entry]
+    /// Saved topics this device already has.
+    let alreadyHere: Int
+    /// Saved topics whose `base_url` names another server, left out.
+    let elsewhere: Int
+
+    static let none = AccountImport(topics: [], alreadyHere: 0, elsewhere: 0)
+}
+
+/// A topic an import couldn't subscribe to, and why.
+nonisolated struct ImportFailure: Sendable, Equatable {
+    let topic: String
+    let problem: SyncProblem
+}
+
 /// Adds and removes servers and subscriptions (#6). The sheets call this; the
 /// store, the Keychain and the sync engine stay out of the views, as
 /// Pondscroll keeps `signIn` out of `AccountView`.
@@ -237,6 +256,76 @@ final class SubscriptionManager {
     func setMuted(_ isMuted: Bool, subscriptionID: UUID) async throws {
         try await subscriptions.setMuted(isMuted, subscriptionID: subscriptionID)
         await didChangeStore()
+    }
+
+    // MARK: - Importing from the account (#79)
+
+    /// The topics saved in the server's ntfy account that this device isn't
+    /// subscribed to yet, for the import sheet.
+    ///
+    /// Read only when asked: from the server's menu, and once after Add
+    /// Server with a sign-in. Never on a refresh or a timer, and nothing is
+    /// subscribed from here: each device's reader picks, so retention, mute
+    /// and critical alerts stay per device (`docs/notes/45-account-import.md`).
+    ///
+    /// A server added without a sign-in has no account to read (ntfy answers
+    /// anonymously with no topics), so no request is made for it. Only the
+    /// added origin's entries are offered (`NtfyAccount.topics(on:)`).
+    func accountImport(serverID: UUID) async throws(SyncProblem) -> AccountImport {
+        do {
+            guard let server = try await subscriptions.server(id: serverID),
+                  let url = try? NtfyServerURL(server.baseURL) else {
+                throw PersistenceError.serverNotFound(serverID)
+            }
+            guard server.authKind != .none, let stored = try credentials.load(for: url) else { return .none }
+            guard let account = try await makeAPI(url, stored).account() else { return .none }
+            let (topics, elsewhere) = account.topics(on: url)
+            let here = Set(try await subscriptions.subscriptions().filter { $0.serverID == serverID }.map(\.topic))
+            let fresh = topics.filter { !here.contains($0.topic) }
+            return AccountImport(topics: fresh, alreadyHere: topics.count - fresh.count, elsewhere: elsewhere)
+        } catch let problem as SyncProblem {
+            throw problem
+        } catch {
+            throw SyncProblem(error)
+        }
+    }
+
+    /// Subscribes to the topics the reader ticked, each the way a typed one
+    /// is: the topic rule, the access check (a 401 or 403 skips that topic
+    /// and is reported), and the account's display name as the local name.
+    /// They catch up together and the server's stream reconnects once.
+    ///
+    /// Topics only ever come from `accountImport`, already held to the added
+    /// origin, so this takes the server's ID and nothing from the entry
+    /// decides where a request goes.
+    func importTopics(_ entries: [NtfyAccount.Entry], serverID: UUID) async throws -> [ImportFailure] {
+        guard let server = try await subscriptions.server(id: serverID),
+              let url = try? NtfyServerURL(server.baseURL) else {
+            throw PersistenceError.serverNotFound(serverID)
+        }
+        let stored = server.authKind == .none ? nil : (try? credentials.load(for: url)) ?? nil
+        var added: [SubscriptionSnapshot] = []
+        var failures: [ImportFailure] = []
+        for entry in entries {
+            guard NtfyTopic.isValid(entry.topic) else {
+                failures.append(ImportFailure(topic: entry.topic, problem: .other("Not a valid topic name.")))
+                continue
+            }
+            do {
+                try await checkAccess(to: entry.topic, on: url, credentials: stored)
+                let subscription = try await subscriptions.addSubscription(topic: entry.topic, serverID: serverID)
+                if let name = NtfyAccount.boundedName(entry.displayName) {
+                    try await subscriptions.rename(subscriptionID: subscription.id, to: name)
+                }
+                added.append(subscription)
+            } catch {
+                failures.append(ImportFailure(topic: entry.topic, problem: SyncProblem(error)))
+            }
+        }
+        if !added.isEmpty {
+            await sync.didSubscribe(added)
+        }
+        return failures
     }
 
     // MARK: - Topic names

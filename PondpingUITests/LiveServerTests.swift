@@ -163,6 +163,11 @@ nonisolated final class LiveServerTests: XCTestCase {
         }
         UITest.element("addServer.add", in: app).tapOrClick()
 
+        // An account with saved topics offers them first (#79). This test
+        // subscribes by hand, so it skips the offer.
+        let skipImport = UITest.element("importTopics.cancel", in: app)
+        if skipImport.waitForExistence(timeout: 5) { skipImport.tapOrClick() }
+
         // A self-hosted server goes on to Instant Push (#13).
         let pushDone = UITest.element("pushSetup.done", in: app)
         if pushDone.waitForExistence(timeout: 20) { pushDone.tapOrClick() }

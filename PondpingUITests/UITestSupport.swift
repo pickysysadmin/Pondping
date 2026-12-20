@@ -23,6 +23,9 @@ enum UITest {
     static let seeded = base + ["-PondpingUITestFixture"]
     /// The second launch of a restore test: keeps what the first one wrote.
     static let keepSettings = "-PondpingUITestKeepSettings"
+    /// Gives every offline server's account saved topics (#79,
+    /// `OfflineNtfyAPI.accountArgument`).
+    static let account = "-PondpingUITestAccount"
     /// Gives the fake tip store something to sell (#65).
     static let tipOffers = "-PondpingUITestTipOffers"
     /// AX5, the largest Dynamic Type size, for this launch only (#17). A

@@ -174,6 +174,29 @@ nonisolated struct NtfyClient: Sendable {
         }
     }
 
+    /// The signed-in account's saved topics (`GET /v1/account`, #79), or
+    /// nil when the server is too old to have the endpoint.
+    ///
+    /// The same request `verifyCredentials` makes for Test Connection, so the
+    /// server learns nothing new from it; this one reads the body. It's read
+    /// through the client's bounded, same-origin path like every other
+    /// (`read`, `followsRedirect`), capped at a single response's size, and
+    /// a body that isn't an account is `malformedResponse`. What the
+    /// answer's entries may do is `NtfyAccount.topics(on:)`'s business.
+    func account() async throws -> NtfyAccount? {
+        let data: Data
+        do {
+            data = try await fetch(server.url.appending(path: "v1/account"), query: [], limit: Self.singleBodyLimit)
+        } catch NtfyError.httpFailure(let status) where status == 404 {
+            return nil
+        }
+        do {
+            return try JSONDecoder().decode(NtfyAccount.self, from: data)
+        } catch {
+            throw NtfyError.malformedResponse("not an ntfy account")
+        }
+    }
+
     /// Tells the server a message was read (#28):
     /// `PUT <base>/<topic>/<sequence_id>/clear`. ntfy 2.16+ publishes a
     /// `message_clear` for the sequence, which the web app, the Android app

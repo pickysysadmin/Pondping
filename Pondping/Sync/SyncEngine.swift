@@ -203,8 +203,17 @@ final class SyncEngine {
     /// for it, then a fresh stream for its server so it joins the live
     /// connection.
     func didSubscribe(_ subscription: SubscriptionSnapshot) async {
-        guard let server = try? await subscriptions.server(id: subscription.serverID) else { return }
-        if let problem = await catchUp(server, [subscription]), state(for: server.id) != .live {
+        await didSubscribe([subscription])
+    }
+
+    /// Several topics on one server, subscribed together by an import from
+    /// the account (#79): each catches up in turn, and the server's stream
+    /// reconnects once, not once a topic.
+    func didSubscribe(_ added: [SubscriptionSnapshot]) async {
+        guard let first = added.first,
+              let server = try? await subscriptions.server(id: first.serverID) else { return }
+        let topics = added.filter { $0.serverID == server.id }
+        if let problem = await catchUp(server, topics), state(for: server.id) != .live {
             serverStates[server.id] = .failed(problem)
         }
         await didChangeStore()

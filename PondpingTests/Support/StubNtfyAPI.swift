@@ -48,6 +48,10 @@ nonisolated final class StubNtfyAPI: @unchecked Sendable {
     var pollHandler: @Sendable (Poll) throws -> [NtfyMessage] = { _ in [] }
     var configHandler: @Sendable (String) throws -> NtfyServerConfig? = { NtfyServerConfig(baseURL: $0) }
     var verifyHandler: @Sendable (NtfyCredentials?) throws -> Void = { _ in }
+    /// Answers `/v1/account` (#79). Defaults to an anonymous account.
+    var accountHandler: @Sendable (String, NtfyCredentials?) throws -> NtfyAccount? = { _, _ in
+        NtfyAccount(username: "*", role: "anonymous")
+    }
     /// Answers a clear. Defaults to success.
     var clearHandler: @Sendable (Clear) throws -> Void = { _ in }
     /// Answers a delete. Defaults to success.
@@ -108,6 +112,10 @@ nonisolated final class StubNtfyAPI: @unchecked Sendable {
 
         func verifyCredentials() async throws {
             try stub.verifyHandler(credentials)
+        }
+
+        func account() async throws -> NtfyAccount? {
+            try stub.accountHandler(server, credentials)
         }
 
         func events(topics: [String]) -> AsyncStream<NtfySubscription.Event> {

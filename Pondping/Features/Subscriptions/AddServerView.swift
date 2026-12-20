@@ -22,6 +22,11 @@ import SwiftUI
 /// Subscribe with the topic filled in. Instant Push is skipped on that path:
 /// whoever was sent a link is rarely the server's admin, and it's one tap
 /// away in Settings.
+///
+/// Added with a sign-in, and with topics saved in that ntfy account that
+/// aren't on this device, it goes to Import from Account first (#79): the
+/// "set up a new Mac" case. That list is read once, here, and never
+/// subscribed to without the reader's tap.
 struct AddServerView: View {
 
     @Environment(AppEnvironment.self) private var environment
@@ -50,8 +55,14 @@ struct AddServerView: View {
     @State private var isWorking = false
     @State private var check: ConnectionCheck?
     @State private var problem: SyncProblem?
-    /// The self-hosted server just added, which pushes Instant Push.
-    @State private var addedServer: ServerSnapshot?
+    /// The steps after the server is saved.
+    @State private var path: [Step] = []
+
+    enum Step: Hashable {
+        case subscribe(ServerSnapshot)
+        case importTopics(ServerSnapshot, AccountImport)
+        case pushSetup(ServerSnapshot)
+    }
 
     init(link: NtfyLink? = nil) {
         _link = State(initialValue: link)
@@ -76,7 +87,7 @@ struct AddServerView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             Form {
                 if let link {
                     Section {
@@ -204,13 +215,19 @@ struct AddServerView: View {
             .onChange(of: username) { check = nil; problem = nil }
             .onChange(of: password) { check = nil; problem = nil }
             .onChange(of: token) { check = nil; problem = nil }
-            .navigationDestination(item: $addedServer) { server in
+            .navigationDestination(for: Step.self) { step in
                 // The server is saved; going back to its form would suggest
-                // it isn't, so neither step has a back button.
-                if let link {
+                // it isn't, so no step has a back button.
+                switch step {
+                case .subscribe(let server):
                     SubscribeView(initialServerID: server.id, link: link, close: { dismiss() })
                         .navigationBarBackButtonHidden()
-                } else {
+                case .importTopics(let server, let found):
+                    ImportTopicsView(serverID: server.id, preloaded: found) {
+                        afterImport(server)
+                    }
+                    .navigationBarBackButtonHidden()
+                case .pushSetup(let server):
                     PushSetupView(server: server)
                         .navigationBarBackButtonHidden()
                         .toolbar {
@@ -303,11 +320,34 @@ struct AddServerView: View {
         }
         isWorking = true
         defer { isWorking = false }
+        let added: ServerSnapshot
         do {
-            let added = try await environment.subscriptionManager.addServer(tested)
-            if link == nil, tested.isNtfySH { dismiss() } else { addedServer = added }
+            added = try await environment.subscriptionManager.addServer(tested)
         } catch {
             problem = SyncProblem(error)
+            return
+        }
+        if link != nil {
+            path = [.subscribe(added)]
+            return
+        }
+        // A failed read only skips the offer: the server is saved, and the
+        // same list is in its menu.
+        if tested.auth != .none,
+           let found = try? await environment.subscriptionManager.accountImport(serverID: added.id),
+           !found.topics.isEmpty {
+            path = [.importTopics(added, found)]
+        } else {
+            afterImport(added)
+        }
+    }
+
+    /// Instant Push for a self-hosted server; ntfy.sh has none to set up.
+    private func afterImport(_ server: ServerSnapshot) {
+        if server.ntfyServer?.isNtfySH == true {
+            dismiss()
+        } else {
+            path.append(.pushSetup(server))
         }
     }
 }
