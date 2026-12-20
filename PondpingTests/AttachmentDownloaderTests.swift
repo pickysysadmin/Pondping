@@ -561,6 +561,7 @@ struct AttachmentDownloaderTests {
 
     // MARK: The queue in pages (#82)
 
+    // THREAT-MODEL G3
     @Test("F-b2f2aafcc4: the store reads the download queue a page at a time, light rows only, without overlap or gaps")
     func f_b2f2aafcc4_queuePages() async throws {
         let messages = (0..<250).map { index in

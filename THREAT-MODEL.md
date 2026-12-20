@@ -197,9 +197,10 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     `AttachmentPolicy.decide`, `AttachmentOrigin.of`.
   - I15 Credentials are attached only when the attachment is ntfy's file route on the server's origin (#68). A
     redirect to another origin is refused with credentials and for every automatic download; only a tap without
-    credentials follows one (#50). Enforced: `Pondping/Attachments/AttachmentDownloader.swift` `attempt`;
+    credentials follows one (#50). The app's attachment session keeps no cookie store or cache (#82). Enforced:
+    `Pondping/Attachments/AttachmentDownloader.swift` `attempt`;
     `Pondping/Push/PushAttachmentLoader.swift` `load`; `Pondping/Attachments/AttachmentFetcher.swift`
-    `redirectPolicy`; `Pondping/Networking/SameOriginRedirect.swift`.
+    `redirectPolicy`, `sharedSession`; `Pondping/Networking/SameOriginRedirect.swift`.
   - I16 Only `http`/`https` attachment URLs are fetched, and the size cap is checked against `Content-Length` and
     again while streaming to disk in 256 KB chunks; the NSE's cap is never above its own `sizeLimit`. Enforced:
     `Pondping/Attachments/AttachmentDownloader.swift` `attempt` (the scheme, a tap included);
@@ -313,9 +314,11 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   or Package.resolved in the repository.
 - G3 A topic keeps about its newest 10,000 messages whatever its retention, oldest read ones going first, then
   oldest unread ones; sync trims after each write and every prune trims every topic. Search fetches in chunks and
-  stops at its limit (#52). Each stored message keeps at most `StoredMessageLimits` of every field, and a
+  stops at its limit (#52). The attachment download queue is read in pages of id, time and attachment fields only
+  (#82). Each stored message keeps at most `StoredMessageLimits` of every field, and a
   message whose id or sequence id is over 64 bytes isn't stored (#71). Enforced:
-  `Pondping/Persistence/SwiftDataStore.swift` `trim`, `trimRows`, `prune`, `messages(matching:)`, `upsert`;
+  `Pondping/Persistence/SwiftDataStore.swift` `trim`, `trimRows`, `prune`, `messages(matching:)`, `upsert`,
+  `messagesAwaitingAttachment`; `Pondping/Attachments/AttachmentDownloader.swift` `sweep`;
   `Pondping/Sync/SyncEngine.swift` `apply`; `Pondping/Persistence/Retention.swift`
   `RetentionRules.defaultMessagesPerTopic`; `Pondping/Persistence/Snapshots.swift` `Message.apply`,
   `StoredMessageLimits`.

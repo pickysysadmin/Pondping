@@ -144,6 +144,7 @@ struct AttachmentFetcherTests {
         #expect(StubURLProtocol.requests.count == 1)
     }
 
+    // THREAT-MODEL I15
     @Test("F-09f65ca46c: the attachment session keeps no cookies or cache, so a host can't link one download to the next (#82)")
     func f_09f65ca46c_attachmentSessionKeepsNoCookies() {
         let configuration = AttachmentFetcher.sharedSession.configuration

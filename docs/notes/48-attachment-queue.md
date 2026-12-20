@@ -96,11 +96,18 @@ The extension passes its own session (`PushAttachmentLoader`), which lives for o
 
 ## Threat model
 
-None of the three changes what `THREAT-MODEL.md` promises, so it's unchanged. Two
-additions were proposed to Eric on #82, because only Eric changes the model: G3 could
-name the download queue beside search as read in pages, and I15 or I16 could say the
-attachment session keeps no cookies or cache, as I19 does for actions. Until then the
-regression tests are untagged.
+Eric approved two additions (2026-12-20):
+
+- **G3** now says the attachment download queue is read in pages of id, time and
+  attachment fields only, enforced by `messagesAwaitingAttachment` and the sweep.
+  `f_b2f2aafcc4_queuePages` is tagged `G3`.
+- **I15** now says the app's attachment session keeps no cookie store or cache, enforced
+  by `AttachmentFetcher.sharedSession`. `f_09f65ca46c_attachmentSessionKeepsNoCookies`
+  is tagged `I15`.
+
+Each tagged test was checked by breaking its rule: with no `fetchLimit`, a page held 250
+rows; with the cookie lines removed, the session had an ephemeral cookie store. Both
+tests failed.
 
 ## Tests
 
