@@ -575,6 +575,12 @@ struct SettingsView: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("settings.about.extensionMemory")
             }
+            // The address stays on screen for anyone with no mail app set up,
+            // for whom the link opens nothing useful (#76).
+            Link(destination: AppContact.feedbackURL()) {
+                LabeledContent("Send Feedback", value: AppContact.email)
+            }
+            .accessibilityIdentifier("settings.about.feedback")
             // No products means no button (#65): that's what keeps the tip
             // jar invisible until the products are live, offline, and in a
             // storefront that doesn't sell them.

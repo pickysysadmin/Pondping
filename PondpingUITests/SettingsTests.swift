@@ -35,6 +35,7 @@ nonisolated final class SettingsTests: XCTestCase {
             "settings.storage.sizeLimit",
             "settings.about.version",
             "settings.about.built",
+            "settings.about.feedback",
             "settings.about.acknowledgements",
         ] {
             XCTAssertTrue(UITest.scrollTo(identifier, in: app), "\(identifier) should be in Settings")
@@ -48,6 +49,12 @@ nonisolated final class SettingsTests: XCTestCase {
         let built = UITest.element("settings.about.built", in: app).text
         XCTAssertNotNil(built.firstMatch(of: /\d{4}-\d{2}-\d{2} \d{2}:\d{2}/),
                         "Built should show the build's date and time, not \(built)")
+
+        // The address stays readable for anyone with no mail app set up (#76).
+        let feedback = UITest.element("settings.about.feedback", in: app)
+        XCTAssertTrue(UITest.scrollTo("settings.about.feedback", in: app))
+        XCTAssertTrue("\(feedback.label) \(feedback.text)".contains("eric@pickysysadmin.ca"),
+                      "Send Feedback should show the address, not \(feedback.label) / \(feedback.text)")
 
         UITest.element("settings.about.acknowledgements", in: app).tapOrClick()
         XCTAssertTrue(UITest.element("acknowledgements.ntfy-ios", in: app).waitForExistence(timeout: 10),

@@ -70,14 +70,25 @@ accurate until #11.
 ntfy-ios. Both are MIT, and the licence text ships in the app because an App Store build
 is a copy.
 
+**Send Feedback** (#76) sits in About after Built (and Last Push Memory) and before
+Support Pondping, as in Pondscroll. `AppContact.feedbackURL()` is a `mailto:` to
+`AppContact.email` with "Pondping <version> (<build>) feedback" as the subject and **no
+body**, so nothing about the reader's servers or topics leaves the app unless they type
+it. The row is a `Link` around `LabeledContent` so the address stays on screen for
+anyone with no mail app set up. A SwiftUI `Link` isn't one of the calls
+`check-threat-model.sh` matches, and it only opens on a tap, so it carries no
+`tap-rule`. The website and privacy policy URLs join `AppContact` with their own issues.
+
 ## Tests
 
 - `AppSettingsTests` covers defaults, a relaunch round trip of every setting, the list
   and body staying independent, clamping on write and on read, each reset leaving the
   other pair alone, unknown stored values, the earlier keys, the theme's colour scheme,
   the server row's detail and `AppVersion`.
+- `AppContactTests` covers the feedback `mailto:`: address, versioned subject, no body.
 - `SettingsTests` (UI):
-  - every section's controls and the Acknowledgements sheet
+  - every section's controls, Send Feedback showing the address, and the
+    Acknowledgements sheet
   - the list's popover growing the list title live, and the size surviving a relaunch
     while the body's size stays put
   - the theme and Render Markdown surviving a relaunch
