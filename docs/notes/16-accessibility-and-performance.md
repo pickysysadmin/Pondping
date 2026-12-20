@@ -135,7 +135,7 @@ The Mac-only exemptions:
 
 | Exemption | Evidence |
 |---|---|
-| Contrast on eight named elements (`macContrastChecked`) | Sampled from the audit's own screenshots: 5.2:1 to 12.9:1. #22 added the muted CI row (title 11.9:1, bell 5.5:1, count 5.3:1), which the audit only checks now that it's static text, and the push check's footer (6.4:1) |
+| Contrast on eight named elements (`macContrastChecked`) | Sampled from the audit's own screenshots: 5.0:1 to 12.9:1. #22 added the muted CI row (title 11.9:1, bell 5.5:1, count 5.3:1), which the audit only checks now that it's static text, and the push check's footer (6.4:1). #63 follow-up (2026-12-19): Usage by Topic's last row, `quiet-topic` (name 11.2:1, host and count 5.0:1 on (38, 38, 38), the same as the rows above it, which pass). It failed only once the page's "‹ Settings" button moved the rows down 44 points: removing the button passed, and a top `safeAreaInset` in place of the `VStack` left the row where it was and still failed |
 | No description on a group, scroll view, outline or table, or the toolbar's "more toolbar items" | SwiftUI's containers, with nothing to describe |
 | "Action is missing" on a menu button or pop-up button (the Add menu, the Sign-in picker) | SwiftUI doesn't expose `AXShowMenu`. `AXPress`, which is VO-Space, opens both menus, checked through the accessibility API. `.accessibilityAction(.showMenu)` makes the action appear, but nothing in SwiftUI can open a `Menu` from code, so it would do nothing. A `Menu` with a `primaryAction` became an `AXPopUpButton` with the same gap |
 | "Action is missing" on a link | The in-text link above. Its text carries the actions |

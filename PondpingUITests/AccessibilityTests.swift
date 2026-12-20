@@ -438,6 +438,13 @@ nonisolated final class AccessibilityTests: XCTestCase {
         // #22: the muted row's title, bell and count are 11.9:1, 5.5:1 and
         // 5.3:1, and the check's footer is 6.4:1.
         "sidebar.topic.ci-builds", "pushSetup.checkFooter",
+        // #63's "‹ Settings" button moved Usage by Topic down 44 points,
+        // and from then the audit failed this last row, alone. In the
+        // audit's screenshot it's the same as the rows above it, which
+        // pass: 11.2:1 for the name and 5.0:1 for the host and count, on
+        // (38, 38, 38). Without the button it passed; a safe-area inset in
+        // place of the VStack left the row where it was and still failed.
+        "settings.usage.topic.quiet-topic",
     ]
 
     /// Text the audit calls clipped that the screen shows whole (#17).
