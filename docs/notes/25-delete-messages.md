@@ -84,11 +84,15 @@ messages are kept already existed. It couldn't be moved by push without losing #
 - **An update published later comes through** as new content, the way `SyncEngine.apply`
   already lets a message republished after a server's `message_delete` stay.
 - **They expire on their own.** When `upsert` moves the marker, it drops the subscription's
-  tombstones from strictly before the marker's time, because a `since=` poll can no longer
-  return them. Strictly before, because ntfy times are whole seconds. A tombstone still
-  waiting to send its server delete stays until it's sent.
+  tombstones from strictly before the marker's time. Strictly before, because ntfy times
+  are whole seconds. A tombstone still waiting to send its server delete stays until it's
+  sent. A `since=` poll can no longer return those messages, but the stream's own cursor,
+  the extension's fetch by id and a whole-cache poll can, so since #84 `upsert` also keeps
+  out any message that isn't stored and is older than the marker
+  (`49-tombstone-lifecycle.md`).
 - **Retention and Delete All Read have the same hole**, and now leave a tombstone for each
-  deleted message the marker hasn't passed. That's normally none: anything old enough to
+  deleted message the marker hasn't passed, up to 10,000 a topic. The cap leaves none
+  (#84). That's normally none: anything old enough to
   prune, or already read, was usually caught up long ago.
 - **Unsubscribing** drops the topic's tombstones with its messages.
 - **A sent server delete keeps its tombstone.** The server's cache still holds the original

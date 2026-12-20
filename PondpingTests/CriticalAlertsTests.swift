@@ -150,7 +150,7 @@ struct CriticalAlertsTests {
     // THREAT-MODEL I10
     @Test("The push handler makes an opted-in priority-5 message critical, and nothing else")
     func handler() async throws {
-        let store = SwiftDataStore(modelContainer: try PondpingSchema.container(.inMemory))
+        let store = SwiftDataStore(modelContainer: try PondpingSchema.container(.inMemory), now: { TestDate.storeNow })
         let server = try await store.addServer(try NtfyServerURL("https://ntfy.example.com"), authKind: .none, usesRelay: true)
         let subscription = try await store.addSubscription(topic: "alerts", serverID: server.id)
         let payload = PushSample.userInfo(hash: RelayTargetsTests.alertsHash)

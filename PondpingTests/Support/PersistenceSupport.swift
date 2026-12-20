@@ -9,7 +9,7 @@ import SwiftData
 
 /// A store over a fresh in-memory container. (#4)
 nonisolated func makeTestStore() throws -> SwiftDataStore {
-    SwiftDataStore(modelContainer: try PondpingSchema.container(.inMemory))
+    SwiftDataStore(modelContainer: try PondpingSchema.container(.inMemory), now: { TestDate.storeNow })
 }
 
 extension SwiftDataStore {
@@ -56,7 +56,7 @@ nonisolated struct TemporaryStoreFile {
     }
 
     func makeStore() throws -> SwiftDataStore {
-        SwiftDataStore(modelContainer: try PondpingSchema.container(.file(url)))
+        SwiftDataStore(modelContainer: try PondpingSchema.container(.file(url)), now: { TestDate.storeNow })
     }
 
     func remove() {
@@ -115,6 +115,10 @@ nonisolated enum Sample {
 /// Days relative to a fixed instant, so no test depends on the wall clock.
 nonisolated enum TestDate {
     static let reference = Date(timeIntervalSince1970: 1_800_000_000)
+
+    /// The test store's clock (#84), after every fixture time, so `upsert`
+    /// treats a marker at `reference` as in the past whatever today's date.
+    static let storeNow = Date(timeIntervalSince1970: 1_900_000_000)
 
     static func daysAgo(_ days: Double) -> Date {
         reference.addingTimeInterval(-days * 86_400)

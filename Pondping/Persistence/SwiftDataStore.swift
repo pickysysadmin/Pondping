@@ -47,13 +47,40 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     /// `StoreThreadingTests` reads it.
     private(set) var contextWasCreatedOnMainThread: Bool?
 
-    init(modelContainer: ModelContainer) {
+    /// The clock `upsert` checks the sync marker against (#84). Tests fix it,
+    /// so a fixture's times stay in the past whatever the date.
+    nonisolated let now: @Sendable () -> Date
+
+    /// The most tombstones a topic keeps that have no server delete to send
+    /// (#84). The same as the message cap: a reader's own deletes never come
+    /// near it, and a server that holds the marker still (one repeated
+    /// `time`) can't grow the table past it through retention or Delete All
+    /// Read. Tests lower it.
+    nonisolated let tombstonesPerTopic: Int
+
+    init(
+        modelContainer: ModelContainer,
+        now: @escaping @Sendable () -> Date = { .now },
+        tombstonesPerTopic: Int = RetentionRules.defaultMessagesPerTopic
+    ) {
         self.modelContainer = modelContainer
+        self.now = now
+        self.tombstonesPerTopic = tombstonesPerTopic
+    }
+
+    /// What a tombstone needs from a deleted row (#84). The bulk deletes read
+    /// only these four columns, not whole rows: a flood can put thousands of
+    /// rows past the marker, and the extension has about 24 MB to spare.
+    fileprivate nonisolated struct TombstoneKey: Sendable {
+        let subscriptionID: UUID
+        let sequenceID: String
+        let ntfyID: String
+        let time: Date
     }
 
     /// Tombstones the bulk deletes owe (#42), written once the batch deletes
     /// are done. See `deleteMessages(subscriptionID:…)`.
-    private var unwrittenTombstones: [DeletedMessages.Record] = []
+    private var unwrittenTombstones: [TombstoneKey] = []
 
     /// The ceiling on ids in one `contains` predicate. One very wide predicate
     /// is slower than several narrow ones, and some SQLite builds refuse it.
@@ -206,6 +233,11 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         )
         var inserted: [MessageID] = []
         let markerBefore = subscription.newestMessageTime
+        // Behind the marker means removed (#84), but not while the marker is
+        // in the future: a server whose clock ran ahead would otherwise
+        // silence its topic until the real time caught up. That case falls
+        // back to tombstones alone, which N7 already accepts.
+        let behind = markerBefore.flatMap { $0 <= now() ? $0 : nil }
 
         for message in incoming {
             if known[message.id] == nil,
@@ -233,6 +265,17 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
                 try dropClears(for: [row])
                 known[message.id] = row
                 inserted.append(row.messageID)
+            } else if let behind, message.time < behind {
+                // Not stored, and older than the marker (#84). Everything up
+                // to the marker was stored when it moved, so this one was
+                // removed since: deleted by the reader after its tombstone
+                // expired, pruned, trimmed by the cap, or deleted by the
+                // server. The stream's own resume cursor, the extension's
+                // fetch by id and a poll that falls back to the whole cache
+                // can all return it (X-614c0b6824, X-c4b55f3bb4). This is
+                // what makes expiring tombstones by the marker safe. Strictly
+                // before, because ntfy's times are whole seconds and a
+                // message in the marker's second can still come after it.
             } else if let row = Message(message, subscriptionID: subscriptionID) {
                 modelContext.insert(row)
                 // Registered at once, so a batch that repeats an id updates the
@@ -719,8 +762,14 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     /// Two passes. Read messages first: the boundary is the time of the
     /// oldest read message that stays, and everything read before it goes. If
     /// there weren't enough read messages, the second pass does the same over
-    /// every message, which takes the oldest unread ones. The caller writes
-    /// tombstones and saves.
+    /// every message, which takes the oldest unread ones. The caller saves.
+    ///
+    /// **No tombstones (#84).** The reader didn't delete these rows, and a
+    /// server that repeats one `time` holds the marker still, so each trim
+    /// left tombstones the marker never passed: about one per new message once
+    /// the topic was full, with no bound (F-c141321c79). A trimmed row behind
+    /// the marker is kept out by `upsert`. One in the marker's own second
+    /// that comes back is the oldest of the topic and goes at the next trim.
     ///
     /// **Ties go by identity (#72).** A strict `<` keeps every message in the
     /// boundary's second. The server picks `time`, so a flood that gives every
@@ -751,7 +800,9 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
             // No row at that offset: there are no more read messages than
             // the excess, so every one of them goes.
             let cutoff = try modelContext.fetch(oldestKept).first?.time ?? .distantFuture
-            result.merge(try deleteMessages(subscriptionID: subscriptionID, olderThan: cutoff, readOnly: readOnly))
+            result.merge(try deleteMessages(
+                subscriptionID: subscriptionID, olderThan: cutoff, readOnly: readOnly, leavesTombstones: false
+            ))
 
             let tied = try excessCount()
             guard tied > 0 else { break }
@@ -763,9 +814,16 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
             )
             oldest.fetchLimit = tied
             oldest.propertiesToFetch = [\.ntfyID]
+            // In batches, like every other id list here (F-e54ed3667a). OS
+            // 27's SQLite took 32,990 ids in one predicate in
+            // `TombstoneLifecycleTests`, but nothing promises the next one
+            // will, and a throw here stops retention for every topic.
             let ids = try modelContext.fetch(oldest).map(\.ntfyID)
-            if !ids.isEmpty {
-                result.merge(try deleteMessages(subscriptionID: subscriptionID, ntfyIDs: ids, readOnly: readOnly))
+            for start in stride(from: 0, to: ids.count, by: Self.fetchBatchSize) {
+                let batch = Array(ids[start..<min(start + Self.fetchBatchSize, ids.count)])
+                result.merge(try deleteMessages(
+                    subscriptionID: subscriptionID, ntfyIDs: batch, readOnly: readOnly, leavesTombstones: false
+                ))
             }
         }
         return result
@@ -810,18 +868,22 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         // Read as values now, and written by the caller after its last batch
         // delete (`writeUnwrittenTombstones`): a batch delete only sees saved
         // rows, so nothing may be pending when one runs.
-        var unpassed: [DeletedMessages.Record] = []
+        var unpassed: [TombstoneKey] = []
         if leavesTombstones {
             let marker = try fetchSubscription(subscriptionID)?.newestMessageTime
             let anyTime = marker == nil
             let since = marker ?? .distantPast
-            unpassed = try modelContext.fetch(FetchDescriptor<Message>(predicate: #Predicate { message in
+            var descriptor = FetchDescriptor<Message>(predicate: #Predicate { message in
                 message.subscriptionID == subscriptionID
                     && (anyAge || message.time < cutoff)
                     && (anyID || ntfyIDs.contains(message.ntfyID))
                     && (!readOnly || message.isRead)
                     && (anyTime || message.time >= since)
-            })).map(\.record)
+            })
+            // Not whole rows (#84): bodies and attachment fields aren't needed
+            // for a tombstone.
+            descriptor.propertiesToFetch = [\.subscriptionID, \.sequenceID, \.ntfyID, \.time]
+            unpassed = try modelContext.fetch(descriptor).map(\.tombstoneKey)
         }
 
         var withFiles = FetchDescriptor<Message>(predicate: #Predicate { message in
@@ -866,10 +928,10 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     /// its row, moved up to the newer time. A server delete already queued
     /// stays queued. The caller saves.
     private func writeTombstones(for rows: [Message], deletedAt: Date, awaitsServerDelete: Bool) throws {
-        try writeTombstones(for: rows.map(\.record), deletedAt: deletedAt, awaitsServerDelete: awaitsServerDelete)
+        try writeTombstones(for: rows.map(\.tombstoneKey), deletedAt: deletedAt, awaitsServerDelete: awaitsServerDelete)
     }
 
-    private func writeTombstones(for rows: [DeletedMessages.Record], deletedAt: Date, awaitsServerDelete: Bool) throws {
+    private func writeTombstones(for rows: [TombstoneKey], deletedAt: Date, awaitsServerDelete: Bool) throws {
         for (subscriptionID, group) in Dictionary(grouping: rows, by: \.subscriptionID) {
             var existing = try fetchTombstones(sequenceIDs: group.map(\.sequenceID), subscriptionID: subscriptionID)
             for row in group {
@@ -893,7 +955,31 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
                     existing[row.sequenceID] = tombstone
                 }
             }
+            try dropTombstonesOverLimit(subscriptionID: subscriptionID)
         }
+    }
+
+    /// Holds a topic to `tombstonesPerTopic` tombstones without a server
+    /// delete to send, dropping the oldest messages' first (#84). Retention
+    /// and Delete All Read leave one for each row at or after the marker,
+    /// and a server that repeats one `time` keeps the marker from passing
+    /// them, so without this the table grew by every message it sent
+    /// (F-c141321c79). Queued server deletes are the reader's own, one tap
+    /// each, and stay until sent. The caller saves.
+    ///
+    /// Fetched and deleted one by one, for the reason `dropPassedTombstones`
+    /// gives: the new tombstones are still unsaved.
+    private func dropTombstonesOverLimit(subscriptionID: UUID) throws {
+        let droppable = #Predicate<DeletedMessage> { $0.subscriptionID == subscriptionID && !$0.awaitsServerDelete }
+        let excess = try modelContext.fetchCount(FetchDescriptor(predicate: droppable)) - max(tombstonesPerTopic, 0)
+        guard excess > 0 else { return }
+        var oldest = FetchDescriptor(
+            predicate: droppable,
+            sortBy: [SortDescriptor(\.messageTime), SortDescriptor(\.sequenceID)]
+        )
+        oldest.fetchLimit = excess
+        oldest.propertiesToFetch = [\.messageTime]
+        for tombstone in try modelContext.fetch(oldest) { modelContext.delete(tombstone) }
     }
 
     private func writeUnwrittenTombstones() throws {
@@ -912,12 +998,16 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     /// runs inside `upsert`, before its save, and a batch delete only sees
     /// saved rows (see `deleteMessages(subscriptionID:…)`). Running one there
     /// with the upsert's rows pending broke the last-read marker's next write
-    /// in `LastReadTests`. There are rarely more than a handful.
+    /// in `LastReadTests`. There are rarely more than a handful, and never
+    /// more than `tombstonesPerTopic` plus the reader's queued server deletes
+    /// (#84). Only the app's sync moves the marker, so the extension never
+    /// runs this.
     private func dropPassedTombstones(subscriptionID: UUID, marker: Date) throws {
-        let passed = try modelContext.fetch(FetchDescriptor<DeletedMessage>(predicate: #Predicate {
+        var passed = FetchDescriptor<DeletedMessage>(predicate: #Predicate {
             $0.subscriptionID == subscriptionID && !$0.awaitsServerDelete && $0.messageTime < marker
-        }))
-        for tombstone in passed { modelContext.delete(tombstone) }
+        })
+        passed.propertiesToFetch = [\.messageTime]
+        for tombstone in try modelContext.fetch(passed) { modelContext.delete(tombstone) }
     }
 
     /// A gone subscription's tombstones. The caller saves.
@@ -1100,5 +1190,12 @@ nonisolated extension RemovalResult {
     mutating func merge(_ other: RemovalResult) {
         messageCount += other.messageCount
         attachmentLocalPaths += other.attachmentLocalPaths
+    }
+}
+
+nonisolated private extension Message {
+    /// The four columns a tombstone needs (#84).
+    var tombstoneKey: SwiftDataStore.TombstoneKey {
+        SwiftDataStore.TombstoneKey(subscriptionID: subscriptionID, sequenceID: sequenceID, ntfyID: ntfyID, time: time)
     }
 }

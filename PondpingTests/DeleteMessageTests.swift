@@ -226,12 +226,15 @@ struct DeleteMessageTests {
         _ = try await store.deleteMessages([id("a2")], sendsToServer: true)
 
         try await store.upsert([ntfyEvent("a3", time: 1_700_000_200)], subscriptionID: alerts.id, advancesSyncMarker: true)
-        // Past the marker, a poll can't return a1 again, so nothing holds it
-        // back any more: it would be stored if it came.
+
+        // Past the marker, a1's tombstone goes; being behind the marker is
+        // what keeps it out now (#84).
+        let tombstones = try ModelContext(store.modelContainer).fetch(FetchDescriptor<DeletedMessage>())
+        #expect(tombstones.map(\.ntfyID) == ["a2"], "a2's tombstone stays while its delete is queued")
         try await store.upsert([ntfyEvent("a1")], subscriptionID: alerts.id, advancesSyncMarker: false)
         try await store.upsert([ntfyEvent("a2", time: 1_700_000_100)], subscriptionID: alerts.id, advancesSyncMarker: false)
 
-        #expect(try await ids() == ["a1", "a3"], "a2's tombstone stays while its delete is queued")
+        #expect(try await ids() == ["a3"])
     }
 
     @Test("Retention leaves a tombstone for a pruned message the marker hasn't passed")

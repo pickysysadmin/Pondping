@@ -21,7 +21,7 @@ struct PushRegistrarTests {
 
     init() async throws {
         StubURLProtocol.reset()
-        store = SwiftDataStore(modelContainer: try PondpingSchema.container(.inMemory))
+        store = SwiftDataStore(modelContainer: try PondpingSchema.container(.inMemory), now: { TestDate.storeNow })
         server = try await store.addServer(try NtfyServerURL("https://ntfy.example.com"), authKind: .none, usesRelay: true)
         _ = try await store.addSubscription(topic: "alerts", serverID: server.id)
     }
