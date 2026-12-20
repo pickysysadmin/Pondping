@@ -29,12 +29,14 @@ import Foundation
 /// - 404/405: a server older than ntfy 2.16, which has neither route. The
 ///   same, for the whole server.
 /// - Any other refusal that retrying can't fix: the row is done.
-/// - 429, 5xx or no network: everything for that server stays, and a retry
+/// - 429, 5xx, no network, or no answer within `sendDeadline`: everything for that server stays, and a retry
 ///   is scheduled with a growing delay once the drain is done. The rest of
 ///   that server's rows are skipped for this drain, so a rate limit isn't
 ///   hammered by the next row. Other servers' rows still go: one server's
 ///   refusal (or a hostile server choosing it, with a future `time` to keep
-///   its rows first) used to end the drain for every server (#72).
+///   its rows first) used to end the drain for every server (#72). A
+///   server that answered a byte at a time used to hold the drain for days,
+///   since it never refused anything (#81).
 ///
 /// **Switched off**, the outbox is emptied without sending, so turning it
 /// back on doesn't send a backlog.
@@ -61,6 +63,7 @@ final class OutboxSender {
     private let isEnabled: @MainActor () -> Bool
     private let retryDelays: [Duration]
     private let sleep: @Sendable (Duration) async throws -> Void
+    private let sendDeadline: Duration
 
     /// One drain at a time, and the calls that arrive during one share the
     /// next. Reads land in bursts (a scroll, a mark-all).
@@ -80,6 +83,11 @@ final class OutboxSender {
     /// request every 5 s, so the first retry already has a few to spend.
     static let defaultRetryDelays: [Duration] = [.seconds(30), .seconds(60), .seconds(120), .seconds(300), .seconds(600)]
 
+    /// The longest one clear or delete may take before its server is
+    /// deferred like a 429 (#81, F-975d6dd6ed). Either is a few hundred
+    /// bytes each way, so half a minute is a server that isn't answering.
+    static let defaultSendDeadline: Duration = .seconds(30)
+
     init(
         subscriptions: any SubscriptionStore,
         credentials: any NtfyCredentialStoring,
@@ -87,7 +95,8 @@ final class OutboxSender {
         outbox: Outbox,
         isEnabled: @escaping @MainActor () -> Bool,
         retryDelays: [Duration] = OutboxSender.defaultRetryDelays,
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        sendDeadline: Duration = OutboxSender.defaultSendDeadline
     ) {
         self.subscriptions = subscriptions
         self.credentials = credentials
@@ -96,6 +105,7 @@ final class OutboxSender {
         self.isEnabled = isEnabled
         self.retryDelays = retryDelays
         self.sleep = sleep
+        self.sendDeadline = sendDeadline
         self.coalesced = CoalescedReload { [weak self] in await self?.drain() }
     }
 
@@ -196,7 +206,9 @@ final class OutboxSender {
 
     private func send(_ item: OutboxItem, topic: String, with api: any NtfyAPI) async -> Outcome {
         do {
-            try await outbox.send(api, topic, item.sequenceID)
+            let send = outbox.send
+            let sequenceID = item.sequenceID
+            try await withDeadline(sendDeadline) { try await send(api, topic, sequenceID) }
             return .sent
         } catch let error as NtfyError {
             switch error {
@@ -208,7 +220,8 @@ final class OutboxSender {
                 return error.isRetryable ? .retryLater : .dropped
             }
         } catch {
-            // `URLError` (offline, timed out) and cancellation.
+            // `URLError` (offline, timed out, past `sendDeadline`) and
+            // cancellation.
             return .retryLater
         }
     }
@@ -244,7 +257,8 @@ extension OutboxSender {
         makeAPI: @escaping NtfyAPIFactory,
         isEnabled: @escaping @MainActor () -> Bool,
         retryDelays: [Duration] = OutboxSender.defaultRetryDelays,
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        sendDeadline: Duration = OutboxSender.defaultSendDeadline
     ) -> OutboxSender {
         OutboxSender(
             subscriptions: subscriptions,
@@ -258,7 +272,8 @@ extension OutboxSender {
             ),
             isEnabled: isEnabled,
             retryDelays: retryDelays,
-            sleep: sleep
+            sleep: sleep,
+            sendDeadline: sendDeadline
         )
     }
 
@@ -274,7 +289,8 @@ extension OutboxSender {
         undoWindow: Duration,
         now: @escaping @Sendable () -> Date = { .now },
         retryDelays: [Duration] = OutboxSender.defaultRetryDelays,
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        sendDeadline: Duration = OutboxSender.defaultSendDeadline
     ) -> OutboxSender {
         let window = TimeInterval(undoWindow.components.seconds)
             + TimeInterval(undoWindow.components.attoseconds) / 1e18
@@ -294,7 +310,8 @@ extension OutboxSender {
             ),
             isEnabled: isEnabled,
             retryDelays: retryDelays,
-            sleep: sleep
+            sleep: sleep,
+            sendDeadline: sendDeadline
         )
     }
 }

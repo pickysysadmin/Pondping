@@ -76,6 +76,14 @@ final class SyncEngine {
     /// The cap applied after each write (#52). A parameter so tests can use
     /// a small one.
     private let messagesPerTopic: Int
+    /// The longest one server's catch-up may take in a refresh (#81). A
+    /// parameter so tests can use a short one.
+    private let serverDeadline: Duration
+
+    /// Servers whose catch-up ran out of time in the last refresh. The next
+    /// one polls them after every other server, so a server that trickles
+    /// its answers costs the others no more than one deadline, once (#81).
+    private var slowServers: Set<UUID> = []
 
     private var streamTasks: [UUID: Task<Void, Never>] = [:]
     private var refreshTask: Task<Void, Never>?
@@ -87,7 +95,8 @@ final class SyncEngine {
         makeAPI: @escaping NtfyAPIFactory,
         didChangeStore: @escaping @MainActor () async -> Void = {},
         didRemove: @escaping @MainActor (RemovalResult) -> Void = { _ in },
-        messagesPerTopic: Int = RetentionRules.defaultMessagesPerTopic
+        messagesPerTopic: Int = RetentionRules.defaultMessagesPerTopic,
+        serverDeadline: Duration = SyncEngine.serverDeadline
     ) {
         self.subscriptions = subscriptions
         self.messages = messages
@@ -96,7 +105,14 @@ final class SyncEngine {
         self.didChangeStore = didChangeStore
         self.didRemove = didRemove
         self.messagesPerTopic = messagesPerTopic
+        self.serverDeadline = serverDeadline
     }
+
+    /// Two minutes: two full-length requests (`NtfyClient.requestDeadline`),
+    /// or a great many topics that answer at once. A server that runs out
+    /// keeps what its finished topics brought, and the rest wait for the
+    /// next refresh.
+    static let serverDeadline: Duration = .seconds(120)
 
     func state(for serverID: UUID) -> ServerState {
         serverStates[serverID] ?? .idle
@@ -123,10 +139,17 @@ final class SyncEngine {
         defer { isRefreshing = false }
         guard let (servers, all) = await loadSubscriptions() else { return }
 
-        for server in servers {
+        // One server after another, not all at once: each poll can hold up to
+        // 16 MB in memory (#48). Each gets a deadline instead, and a server
+        // that ran out last time goes last (#81, F-a865219ce5). Before, one
+        // server trickling its poll held this loop, and every refresh joined
+        // to it (pull-to-refresh, background refresh, the Mac's scheduler),
+        // for days.
+        let ordered = servers.filter { !slowServers.contains($0.id) } + servers.filter { slowServers.contains($0.id) }
+        for server in ordered {
             let topics = all.filter { $0.serverID == server.id }
             guard !topics.isEmpty else { continue }
-            let problem = await catchUp(server, topics)
+            let problem = await catchUpWithinDeadline(server, topics)
             if let problem {
                 // A live stream reports its own state; a failed poll mustn't
                 // paint a working stream red.
@@ -145,6 +168,22 @@ final class SyncEngine {
             for server in servers where streamTasks[server.id] == nil || state(for: server.id).isFailed {
                 openStream(server, all.filter { $0.serverID == server.id })
             }
+        }
+    }
+
+    /// `catchUp`, cut off at `serverDeadline` (#81). A server that runs out
+    /// is unreachable as far as the sidebar is concerned, and goes to the
+    /// back of the next refresh.
+    private func catchUpWithinDeadline(_ server: ServerSnapshot, _ topics: [SubscriptionSnapshot]) async -> SyncProblem? {
+        do {
+            let problem = try await withDeadline(serverDeadline) { await self.catchUp(server, topics) }
+            slowServers.remove(server.id)
+            return problem
+        } catch is CancellationError {
+            return nil
+        } catch {
+            slowServers.insert(server.id)
+            return SyncProblem(error)
         }
     }
 

@@ -69,6 +69,14 @@ final class PushHealthCheck {
     /// How long to wait for the push. The relay and APNs usually take a second
     /// or two; this leaves room for a slow server or a phone on a weak signal.
     static let defaultTimeout: Duration = .seconds(25)
+
+    /// The longest registering with the relay or publishing to the server may
+    /// take (#81, X-910520f363). There is one check at a time for the whole
+    /// app, so a server that trickled its answer to the publish kept every
+    /// other server's check refused ("A check is already running") until
+    /// relaunch. `boundedData` has a deadline of its own; this one holds
+    /// whatever `steps` does.
+    static let defaultStepDeadline: Duration = .seconds(30)
     nonisolated static let topicPrefix = "pondping-check-"
     static let resultsKey = "ca.pickysysadmin.Pondping.push.checkResults"
 
@@ -82,6 +90,7 @@ final class PushHealthCheck {
     private let storage: any SettingsStoring
     private let extensionPreferences: ExtensionPreferences?
     private let timeout: Duration
+    private let stepDeadline: Duration
     private let now: () -> Date
     private let makeTopic: () -> String
 
@@ -94,6 +103,7 @@ final class PushHealthCheck {
         storage: any SettingsStoring,
         extensionPreferences: ExtensionPreferences?,
         timeout: Duration = PushHealthCheck.defaultTimeout,
+        stepDeadline: Duration = PushHealthCheck.defaultStepDeadline,
         now: @escaping () -> Date = Date.init,
         makeTopic: @escaping () -> String = PushHealthCheck.randomTopic
     ) {
@@ -101,6 +111,7 @@ final class PushHealthCheck {
         self.storage = storage
         self.extensionPreferences = extensionPreferences
         self.timeout = timeout
+        self.stepDeadline = stepDeadline
         self.now = now
         self.makeTopic = makeTopic
         self.results = Self.loadResults(from: storage)
@@ -150,11 +161,19 @@ final class PushHealthCheck {
             Task { await steps.unregister(hash) }
         }
 
-        guard await steps.register(hash) else {
+        let register = steps.register
+        let registered: Bool
+        do {
+            registered = try await withDeadline(stepDeadline) { await register(hash) }
+        } catch {
+            return finish(.relayFailed, detail: SyncProblem(error).detail)
+        }
+        guard registered else {
             return finish(.relayFailed, detail: steps.relayProblem())
         }
         do {
-            try await steps.publish(server, topic)
+            let publish = steps.publish
+            try await withDeadline(stepDeadline) { try await publish(server, topic) }
         } catch NtfyError.unauthorized {
             return finish(.publishRefused)
         } catch {

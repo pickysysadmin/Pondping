@@ -121,6 +121,78 @@ struct HostileServerTests {
         #expect(StubURLProtocol.requests.count == 1)
     }
 
+    // MARK: - Slow answers (#81)
+    //
+    // A held-open exchange stands in for a server trickling a byte at a time:
+    // the idle timeout never fires, so only the wall-clock deadline ends it.
+    // The time limit turns a regression into a failure instead of a hang.
+    // Catch-up, the outbox, the push check and the attachment sweep are pinned
+    // in their own suites (`f_a865219ce5_*`, `f_975d6dd6ed_*`, `x_910520f363_*`,
+    // `f_ba47405925_*`).
+
+    @Test("F-a865219ce5: a bounded read that must arrive whole times out at its deadline", .timeLimit(.minutes(1)))
+    func f_a865219ce5_boundedReadFails() async throws {
+        StubURLProtocol.install { _ in StubExchange(chunks: [Data("{".utf8)], holdsOpen: true) }
+        let request = URLRequest(url: URL(string: "https://ntfy.example.com/v1/config")!)
+        let started = ContinuousClock.now
+
+        await #expect(throws: URLError(.timedOut)) {
+            try await StubURLProtocol.makeSession().boundedData(
+                for: request, limit: 1_024, overflow: .fail, deadline: .milliseconds(300)
+            )
+        }
+        #expect(ContinuousClock.now - started < .seconds(10))
+    }
+
+    @Test("F-a865219ce5: a truncating read keeps what arrived by its deadline", .timeLimit(.minutes(1)))
+    func f_a865219ce5_boundedReadTruncates() async throws {
+        // With a Content-Type, as ntfy sends: without one URLSession holds
+        // the response back for 512 bytes to sniff the type, and a read cut
+        // off before then has no status to keep, so it times out instead.
+        StubURLProtocol.install { _ in
+            StubExchange(status: 200, headers: ["Content-Type": "application/json"], chunks: [Data("abc".utf8)], holdsOpen: true)
+        }
+        let request = URLRequest(url: URL(string: "https://ntfy.example.com/alerts")!)
+
+        let result = try await StubURLProtocol.makeSession().boundedData(
+            for: request, limit: 1_024, overflow: .truncate, deadline: .milliseconds(300)
+        )
+
+        #expect(result.data == Data("abc".utf8))
+        #expect(result.isTruncated)
+        #expect((result.response as? HTTPURLResponse)?.statusCode == 200, "the status is all a clear needs")
+    }
+
+    @Test("F-a865219ce5: a poll trickled past the deadline keeps its complete lines", .timeLimit(.minutes(1)))
+    func f_a865219ce5_pollKeepsCompleteLines() async throws {
+        let first = Self.line(#"{"id":"m1","time":1700000000,"event":"message","topic":"alerts","message":"one"}"#)
+        let second = Self.line(#"{"id":"m2","time":1700000001,"event":"message","topic":"alerts","message":"two"}"#)
+        StubURLProtocol.install { _ in
+            StubExchange(
+                headers: ["Content-Type": "application/x-ndjson; charset=utf-8"],
+                chunks: [first, second, Data(#"{"id":"m3","ti"#.utf8)],
+                holdsOpen: true
+            )
+        }
+        var client = makeClient()
+        client.requestDeadline = .milliseconds(300)
+
+        let messages = try await client.poll(topics: ["alerts"], since: .all)
+
+        #expect(messages.map(\.id) == ["m1", "m2"])
+    }
+
+    @Test("X-910520f363: a publish whose answer never finishes times out", .timeLimit(.minutes(1)))
+    func x_910520f363_publishTimesOut() async throws {
+        StubURLProtocol.install { _ in StubExchange(chunks: [Data(#"{"id":"#.utf8)], holdsOpen: true) }
+        var client = makeClient()
+        client.requestDeadline = .milliseconds(300)
+
+        await #expect(throws: URLError(.timedOut)) {
+            _ = try await client.publish(topic: "pondping-check-x", message: "check")
+        }
+    }
+
     // MARK: - Bad numbers (#46)
     //
     // `Retry-After` as NaN, ±infinity, ±1e30, empty and garbage: through
@@ -395,12 +467,12 @@ struct HostileServerTests {
         let request = URLRequest(url: URL(string: "https://ntfy.example.com/x")!)
 
         StubURLProtocol.installSequence([.redirect(to: URL(string: "http://192.168.1.1/x")!, status: 307), .ok("lan")])
-        let refused = try await session.boundedData(for: request, limit: 1_024, overflow: .truncate)
+        let refused = try await session.boundedData(for: request, limit: 1_024, overflow: .truncate, deadline: .seconds(30))
         #expect((refused.response as? HTTPURLResponse)?.statusCode == 307)
         #expect(StubURLProtocol.requests.map(\.url.host) == ["ntfy.example.com"])
 
         StubURLProtocol.installSequence([.redirect(to: URL(string: "https://ntfy.example.com/y")!, status: 307), .ok("same")])
-        let followed = try await session.boundedData(for: request, limit: 1_024, overflow: .truncate)
+        let followed = try await session.boundedData(for: request, limit: 1_024, overflow: .truncate, deadline: .seconds(30))
         #expect(followed.data == Data("same".utf8))
     }
 

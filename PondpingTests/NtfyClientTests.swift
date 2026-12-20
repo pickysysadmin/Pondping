@@ -509,16 +509,16 @@ struct NtfyClientTests {
         let session = StubURLProtocol.makeSession()
         let request = URLRequest(url: URL(string: "https://ntfy.example.com/x")!)
 
-        let cut = try await session.boundedData(for: request, limit: 4_096, overflow: .truncate)
+        let cut = try await session.boundedData(for: request, limit: 4_096, overflow: .truncate, deadline: .seconds(30))
         #expect(cut.data.count == 4_096)
         #expect(cut.isTruncated)
 
-        let whole = try await session.boundedData(for: request, limit: 10_000, overflow: .fail)
+        let whole = try await session.boundedData(for: request, limit: 10_000, overflow: .fail, deadline: .seconds(30))
         #expect(whole.data.count == 10_000, "a body exactly at the limit is fine")
         #expect(!whole.isTruncated)
 
         await #expect(throws: URLError(.dataLengthExceedsMaximum)) {
-            try await session.boundedData(for: request, limit: 9_999, overflow: .fail)
+            try await session.boundedData(for: request, limit: 9_999, overflow: .fail, deadline: .seconds(30))
         }
     }
 
@@ -534,12 +534,12 @@ struct NtfyClientTests {
         let rule: @Sendable (URLRequest) -> Bool = { MessageDetailView.followsActionRedirect($0, confirmed: confirmed) }
 
         StubURLProtocol.installSequence([.redirect(to: URL(string: "http://192.168.1.1/apply.cgi")!, status: 307), .ok("ran")])
-        let refused = try await session.boundedData(for: request, limit: 1_024, overflow: .truncate, followsRedirect: rule)
+        let refused = try await session.boundedData(for: request, limit: 1_024, overflow: .truncate, deadline: .seconds(30), followsRedirect: rule)
         #expect((refused.response as? HTTPURLResponse)?.statusCode == 307)
         #expect(StubURLProtocol.requests.map(\.url.host) == ["hooks.example"])
 
         StubURLProtocol.installSequence([.redirect(to: URL(string: "https://hooks.example/run/2")!, status: 307), .ok("ran")])
-        let followed = try await session.boundedData(for: request, limit: 1_024, overflow: .truncate, followsRedirect: rule)
+        let followed = try await session.boundedData(for: request, limit: 1_024, overflow: .truncate, deadline: .seconds(30), followsRedirect: rule)
         #expect((followed.response as? HTTPURLResponse)?.statusCode == 200)
         #expect(followed.data == Data("ran".utf8))
         #expect(StubURLProtocol.requests.map(\.url.path) == ["/run", "/run/2"])
@@ -551,13 +551,13 @@ struct NtfyClientTests {
         let body = Data(String(repeating: "a\n", count: 50_000).utf8)
         let request = URLRequest(url: URL(string: "data:text/plain;base64," + body.base64EncodedString())!)
 
-        let whole = try await URLSession.shared.boundedData(for: request, limit: 200_000, overflow: .fail)
+        let whole = try await URLSession.shared.boundedData(for: request, limit: 200_000, overflow: .fail, deadline: .seconds(30))
         #expect(whole.data == body)
-        let cut = try await URLSession.shared.boundedData(for: request, limit: 4_096, overflow: .truncate)
+        let cut = try await URLSession.shared.boundedData(for: request, limit: 4_096, overflow: .truncate, deadline: .seconds(30))
         #expect(cut.data == body.prefix(4_096))
         #expect(cut.isTruncated)
         await #expect(throws: URLError(.dataLengthExceedsMaximum)) {
-            try await URLSession.shared.boundedData(for: request, limit: 4_096, overflow: .fail)
+            try await URLSession.shared.boundedData(for: request, limit: 4_096, overflow: .fail, deadline: .seconds(30))
         }
     }
 

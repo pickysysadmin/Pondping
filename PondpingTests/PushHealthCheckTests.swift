@@ -150,6 +150,41 @@ struct PushHealthCheckTests {
         #expect(result.detail == "The relay answered 503.")
     }
 
+    @Test("X-910520f363: a server that never answers the publish frees the check for other servers",
+          .timeLimit(.minutes(1)))
+    func x_910520f363_slowPublishFreesTheSlot() async {
+        let slow = PushSample.server("https://slow.example.com", id: UUID())
+        let box = WeakBox<PushHealthCheck>()
+        let steps = PushHealthCheck.Steps(
+            isAuthorized: { true },
+            hasToken: { true },
+            register: { _ in true },
+            unregister: { _ in },
+            relayProblem: { nil },
+            publish: { server, _ in
+                // A trickle: nothing ends it but cancellation.
+                if server.id == slow.id { try await Task.sleep(for: .seconds(3600)) }
+                await MainActor.run { _ = box.value?.didReceivePush(hash: Self.hash) }
+            }
+        )
+        let check = PushHealthCheck(
+            steps: steps,
+            storage: storage,
+            extensionPreferences: nil,
+            timeout: .seconds(5),
+            stepDeadline: .milliseconds(300),
+            now: { TestDate.reference },
+            makeTopic: { Self.topic }
+        )
+        box.value = check
+
+        let stalled = await check.run(server: slow)
+
+        #expect(stalled.outcome == .publishFailed)
+        #expect(check.runningServerID == nil)
+        #expect(await check.run(server: Self.server).outcome == .working, "the next server's check isn't refused")
+    }
+
     @Test("Verdicts survive a relaunch, and removed servers are forgotten")
     func persistence() async {
         await check(delivers: true).run(server: Self.server)

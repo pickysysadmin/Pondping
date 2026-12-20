@@ -22,6 +22,7 @@ nonisolated final class FakeAttachmentFetcher: AttachmentFetching, @unchecked Se
     private var recorded: [Request] = []
     private var responder: @Sendable (URL) throws -> Data = { _ in Data("file".utf8) }
     private var hook: (@Sendable () async -> Void)?
+    private var stalls: @Sendable (URL) -> Bool = { _ in false }
 
     var requests: [Request] { lock.withLock { recorded } }
 
@@ -35,6 +36,12 @@ nonisolated final class FakeAttachmentFetcher: AttachmentFetching, @unchecked Se
         lock.withLock { self.hook = hook }
     }
 
+    /// Matching URLs never finish, like a server trickling its file a byte
+    /// at a time, until the fetch is cancelled (#81).
+    func stall(_ stalls: @escaping @Sendable (URL) -> Bool) {
+        lock.withLock { self.stalls = stalls }
+    }
+
     func fetch(
         _ url: URL,
         credentials: NtfyCredentials?,
@@ -42,7 +49,7 @@ nonisolated final class FakeAttachmentFetcher: AttachmentFetching, @unchecked Se
         allowsExpensiveNetwork: Bool,
         maxBytes: Int64?
     ) async throws -> URL {
-        let (responder, hook) = lock.withLock { () -> (@Sendable (URL) throws -> Data, (@Sendable () async -> Void)?) in
+        let (responder, hook, stalls) = lock.withLock { () -> (@Sendable (URL) throws -> Data, (@Sendable () async -> Void)?, @Sendable (URL) -> Bool) in
             recorded.append(Request(
                 url: url,
                 credentials: credentials,
@@ -50,8 +57,9 @@ nonisolated final class FakeAttachmentFetcher: AttachmentFetching, @unchecked Se
                 allowsExpensiveNetwork: allowsExpensiveNetwork,
                 maxBytes: maxBytes
             ))
-            return (self.responder, self.hook)
+            return (self.responder, self.hook, self.stalls)
         }
+        if stalls(url) { try await Task.sleep(for: .seconds(3600)) }
         await hook?()
         let data = try responder(url)
         let file = FileManager.default.temporaryDirectory.appending(path: "fake-\(UUID().uuidString)")
@@ -463,6 +471,57 @@ struct AttachmentDownloaderTests {
         #expect(stored.attachment?.url == replacement.url)
         #expect(stored.attachment?.localPath == nil)
         #expect(files.removeFiles(notIn: []) == 0, "the stale download was deleted")
+    }
+
+    // MARK: Slow servers (#81)
+
+    @Test("F-ba47405925: a server trickling its files doesn't hold up another server's automatic downloads",
+          .timeLimit(.minutes(1)))
+    func f_ba47405925_slowServerDoesNotStallSweep() async throws {
+        let fastAddress = try NtfyServerURL("https://fast.example.com")
+        let fast = try await store.addServer(fastAddress, authKind: .none, usesRelay: true)
+        let news = try await store.addSubscription(topic: "news", serverID: fast.id)
+        // The slow server's files are newer, so the sweep reaches them first.
+        for (index, name) in ["s1.png", "s2.png", "s3.png"].enumerated() {
+            try await store.upsert(
+                [Sample.message(name, at: TestDate.reference.addingTimeInterval(Double(60 + index)), attachment: attachment(name))],
+                subscriptionID: subscription.id, advancesSyncMarker: true
+            )
+        }
+        let fastID = MessageID(subscriptionID: news.id, ntfyID: "f1")
+        try await store.upsert(
+            [Sample.message("f1", attachment: attachment("f1.png", url: "https://fast.example.com/file/f1.png"))],
+            subscriptionID: news.id, advancesSyncMarker: true
+        )
+        fetcher.stall { $0.host() == "ntfy.example.com" }
+        let clock = clock
+        let preferences = preferences
+        let downloader = AttachmentDownloader(
+            messages: store,
+            subscriptions: store,
+            credentials: credentials,
+            files: files,
+            fetcher: fetcher,
+            preferences: { preferences.value },
+            now: { clock.now },
+            automaticDeadline: { _ in .milliseconds(300) }
+        )
+
+        await downloader.downloadPending()
+
+        #expect(try await snapshot(fastID).attachment?.localPath != nil)
+        #expect(fetcher.requests.filter { $0.url.host() == "ntfy.example.com" }.count == 1,
+                "the server that ran out of time sits out the rest of the pass")
+        let stalled = try await store.messages(matching: MessageQuery(scope: .subscription(subscription.id)))
+            .filter { downloader.state(for: $0, server: server) == .failed(AttachmentDownloader.tooSlowDescription) }
+        #expect(stalled.count == 1)
+    }
+
+    @Test("F-ba47405925: an automatic download's deadline grows with its size, up to the session's half hour")
+    func f_ba47405925_deadlineScales() {
+        #expect(AttachmentDownloader.automaticDeadline(maxBytes: 0) == .seconds(60))
+        #expect(AttachmentDownloader.automaticDeadline(maxBytes: 15 * 256 * 1024) == .seconds(75))
+        #expect(AttachmentDownloader.automaticDeadline(maxBytes: AttachmentPolicy.hardCeiling) == .seconds(30 * 60))
     }
 
     // MARK: Removal

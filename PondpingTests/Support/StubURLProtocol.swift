@@ -21,6 +21,10 @@ nonisolated struct StubExchange: Sendable {
     /// protocol's redirect callback, so the session's redirect delegate is
     /// asked as it would be on the network (#50).
     var redirect: URL?
+    /// After the chunks, neither finish nor fail: the connection stays open
+    /// until the task is cancelled, like a server trickling a byte at a time
+    /// that never trips the idle timeout (#81).
+    var holdsOpen = false
 
     static func ok(_ body: Data) -> StubExchange { StubExchange(chunks: [body]) }
     static func ok(_ text: String) -> StubExchange { .ok(Data(text.utf8)) }
@@ -170,6 +174,9 @@ nonisolated final class StubURLProtocol: URLProtocol, @unchecked Sendable {
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         for chunk in exchange.chunks {
             client?.urlProtocol(self, didLoad: chunk)
+        }
+        if exchange.holdsOpen {
+            return
         }
         if let failure = exchange.failure {
             // Wait before dropping. If the failure follows `didLoad` at once,

@@ -364,6 +364,7 @@ struct MessageDetailView: View {
                 for: request,
                 limit: actionBodyLimit,
                 overflow: .truncate,
+                deadline: actionDeadline,
                 followsRedirect: { followsActionRedirect($0, confirmed: url) }
             )
             return actionStatus(label: action.label, response: response)
@@ -392,6 +393,10 @@ struct MessageDetailView: View {
     }()
 
     nonisolated static let actionTimeout: TimeInterval = 60
+
+    /// The same minute, for `boundedData`, which needs a deadline of its own
+    /// whatever the session says (#81).
+    nonisolated static let actionDeadline: Duration = .seconds(60)
 
     /// The most of an action's response read (#48). Only its status is used.
     nonisolated static let actionBodyLimit = 64 << 10

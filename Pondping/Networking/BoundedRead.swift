@@ -54,10 +54,23 @@ nonisolated extension URLSession {
     ///   (`SameOriginRedirect`). The default used to follow anywhere, which
     ///   is how `RelayClient` came to send its registrations wherever a relay
     ///   pointed (#69, X-2a4bfee8b0), so a caller now has to ask for more.
+    /// - Parameter deadline: the longest the whole exchange may take, by the
+    ///   wall clock (#81, F-a865219ce5). The request's timeout counts idle
+    ///   time only, and a session's resource timeout defaults to seven days,
+    ///   so a server sending a byte every few seconds held a poll, a clear or
+    ///   a push check's publish open for as long as it liked, and every
+    ///   server queued behind it waited too. Required, so no caller can
+    ///   forget it; a session-wide `timeoutIntervalForResource` wasn't enough
+    ///   on its own, since `NtfyClient` shares its session with the stream,
+    ///   which has to stay open. Past the deadline the task is cancelled and
+    ///   the read ends as it would at `limit`: `.truncate` hands back what
+    ///   arrived, if the headers did, and anything else throws
+    ///   `URLError(.timedOut)`.
     func boundedData(
         for request: URLRequest,
         limit: Int,
         overflow: BodyOverflow,
+        deadline: Duration,
         followsRedirect: (@Sendable (URLRequest) -> Bool)? = nil,
         checkResponse: @escaping @Sendable (URLResponse) throws -> Void = { _ in }
     ) async throws -> (data: Data, response: URLResponse, isTruncated: Bool) {
@@ -73,6 +86,12 @@ nonisolated extension URLSession {
         // network-rule: this is the bounded read; the reader stops at `limit`.
         let task = dataTask(with: request)
         task.delegate = reader
+        let timer = Task {
+            try await Task.sleep(for: deadline)
+            reader.expire(task)
+            task.cancel()
+        }
+        defer { timer.cancel() }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 reader.start(continuation)
@@ -190,6 +209,21 @@ nonisolated private final class BoundedBodyReader: NSObject, URLSessionDataDeleg
             return .success((state.body, response, false))
         }
         finish(result)
+    }
+
+    /// The deadline passed (#81). Ends the read the way `limit` would: a
+    /// `.truncate` read whose headers arrived keeps what it has, since its
+    /// caller wants the status or the complete lines so far, and anything
+    /// else times out. The caller cancels the task afterwards.
+    func expire(_ task: URLSessionTask) {
+        let outcome = state.withLock { state -> Swift.Result<Result, any Error>? in
+            guard state.continuation != nil else { return nil }
+            if overflow == .truncate, let response = state.response ?? task.response {
+                return .success((state.body, response, true))
+            }
+            return .failure(URLError(.timedOut))
+        }
+        if let outcome { finish(outcome) }
     }
 
     /// Resumes the caller, once. Later calls (the cancellation that follows a

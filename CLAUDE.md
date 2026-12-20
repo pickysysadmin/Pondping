@@ -151,7 +151,9 @@ it stays current across Xcode updates. Don't export or copy skills by hand, and 
 - **The server may be hostile** (#54, `docs/notes/33-hostile-servers.md`). Every value
   from the network (a server, the relay, a publisher's message, a header) goes through:
   - **a bounded read**: `URLSession.boundedData`, never a bare `data(for:)`/`bytes(for:)`
-    collected without a limit, or `Data(contentsOf:)` on a remote URL;
+    collected without a limit, or `Data(contentsOf:)` on a remote URL. Its `deadline` is
+    wall-clock time, because idle timeouts never fire on a trickle. Work that visits
+    servers in turn also needs `withDeadline` for each server (#81);
   - **a checked number conversion**: `Int64(clampingFloor:)`, `finiteClamped(to:)` or
     `wholeUnixSeconds` (`NetworkNumbers.swift`), never a bare `Int(x)`, `Int64(x)` or
     `Duration.seconds(x)` on a network value. Check integer arithmetic for overflow too;

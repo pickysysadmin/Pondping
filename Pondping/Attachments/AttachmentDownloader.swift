@@ -71,6 +71,14 @@ final class AttachmentDownloader {
     /// file the server answers 500 for would be fetched again after every
     /// message on every topic. A tap on Try Again still fetches it.
     private var failedAutomatically: Set<MessageID> = []
+    /// Servers whose automatic download ran past its deadline this launch
+    /// (#81). The sweep takes their files after everyone else's, so a server
+    /// that trickles its files holds up other servers' downloads no more
+    /// than once.
+    private var slowServers: Set<UUID> = []
+    /// How long an automatic download of up to `maxBytes` may take. A
+    /// parameter so tests can use a short one.
+    private let automaticDeadline: @Sendable (Int64) -> Duration
     /// Bumped by every install, so the orphan sweep can tell a file that
     /// arrived while it was reading the store's paths.
     private var installCount = 0
@@ -85,6 +93,7 @@ final class AttachmentDownloader {
         retention: @escaping @MainActor () -> RetentionRules = { RetentionRules() },
         now: @escaping @MainActor () -> Date = { .now },
         measureStorage: (@MainActor () async -> AttachmentStorage)? = nil,
+        automaticDeadline: @escaping @Sendable (Int64) -> Duration = AttachmentDownloader.automaticDeadline(maxBytes:),
         didChangeStore: @escaping @MainActor () async -> Void = {}
     ) {
         self.messages = messages
@@ -96,6 +105,7 @@ final class AttachmentDownloader {
         self.retention = retention
         self.now = now
         self.measureStorageOverride = measureStorage
+        self.automaticDeadline = automaticDeadline
         self.didChangeStore = didChangeStore
     }
 
@@ -208,6 +218,27 @@ final class AttachmentDownloader {
         await attempt(message, server: server, storage: storage, isUserInitiated: true)
     }
 
+    /// The longest an automatic download may take (#81, F-ba47405925): a
+    /// minute, plus `maxBytes` at 256 KB/s (about 2 Mbit/s), never past the
+    /// session's 30 minutes. The sweep downloads one file at a time, so with
+    /// only the session's limit, a server trickling its files held every
+    /// other server's for half an hour a file. A tap keeps the full half
+    /// hour: the reader is waiting for that file.
+    nonisolated static func automaticDeadline(maxBytes: Int64) -> Duration {
+        let seconds = 60 + max(0, maxBytes) / (256 * 1024)
+        // network-rule: maxBytes is the reader's size limit or the disk room (AttachmentPolicy), never a server's number, and the result is capped at 30 minutes.
+        return .seconds(min(seconds, 30 * 60))
+    }
+
+    private enum Outcome {
+        /// Downloaded, and this many bytes kept on disk.
+        case kept(Int64)
+        /// An automatic download ran past `automaticDeadline`.
+        case timedOut
+        /// Anything else: skipped, failed, or not kept.
+        case none
+    }
+
     private func sweep() async {
         repeat {
             needsAnotherSweep = false
@@ -229,31 +260,46 @@ final class AttachmentDownloader {
                 all.compactMap { subscription in serverByID[subscription.serverID].map { (subscription.id, $0) } },
                 uniquingKeysWith: { first, _ in first }
             )
-            for message in pending {
+            // Newest first, but slow servers' files last (#81). A server
+            // that runs out of time sits out the rest of the pass, so its
+            // other files don't each cost the others a deadline.
+            let slow = slowServers
+            let isSlow = { (message: MessageSnapshot) in
+                serverBySubscription[message.subscriptionID].map { slow.contains($0.id) } ?? false
+            }
+            let ordered = pending.filter { !isSlow($0) } + pending.filter(isSlow)
+            var timedOutThisPass: Set<UUID> = []
+            for message in ordered {
                 if Task.isCancelled { return }
                 guard !failedAutomatically.contains(message.id),
                       activity[message.id] != .downloading,
-                      let server = serverBySubscription[message.subscriptionID] else { continue }
-                if let kept = await attempt(message, server: server, storage: room, isUserInitiated: false) {
+                      let server = serverBySubscription[message.subscriptionID],
+                      !timedOutThisPass.contains(server.id) else { continue }
+                switch await attempt(message, server: server, storage: room, isUserInitiated: false) {
+                case .kept(let kept):
                     room = room.adding(kept)
                     storage = room
+                case .timedOut:
+                    timedOutThisPass.insert(server.id)
+                    slowServers.insert(server.id)
+                case .none:
+                    break
                 }
             }
         } while needsAnotherSweep
     }
 
-    /// Downloads one file if the policy allows, and returns the bytes it
-    /// kept on disk, or nil when nothing was kept.
+    /// Downloads one file if the policy allows, and says how it went.
     @discardableResult
     private func attempt(
         _ message: MessageSnapshot,
         server: ServerSnapshot,
         storage: AttachmentStorage,
         isUserInitiated: Bool
-    ) async -> Int64? {
+    ) async -> Outcome {
         guard let files, let attachment = message.attachment,
               let url = URL(string: attachment.url),
-              ["https", "http"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+              ["https", "http"].contains(url.scheme?.lowercased() ?? "") else { return .none }
         let origin = AttachmentOrigin.of(url, serverAddresses: server.serverAddresses)
         let decision = AttachmentPolicy.decide(
             attachment,
@@ -265,7 +311,7 @@ final class AttachmentDownloader {
             isUserInitiated: isUserInitiated,
             isAgedOut: isAgedOut(message)
         )
-        guard case .download(let allowsExpensiveNetwork, let maxBytes) = decision else { return nil }
+        guard case .download(let allowsExpensiveNetwork, let maxBytes) = decision else { return .none }
 
         // The reader's credentials go to their own server and nowhere else.
         var stored: NtfyCredentials?
@@ -278,13 +324,19 @@ final class AttachmentDownloader {
         do {
             // Only the reader's tap may end on another host (#50): the sweep
             // chose this file for its origin, so a redirect can't move it.
-            let temporary = try await fetcher.fetch(
-                url,
-                credentials: stored,
-                followsRedirectsOffOrigin: isUserInitiated && stored == nil,
-                allowsExpensiveNetwork: allowsExpensiveNetwork,
-                maxBytes: maxBytes
-            )
+            let fetcher = self.fetcher
+            let fetch: @Sendable () async throws -> URL = { [stored] in
+                try await fetcher.fetch(
+                    url,
+                    credentials: stored,
+                    followsRedirectsOffOrigin: isUserInitiated && stored == nil,
+                    allowsExpensiveNetwork: allowsExpensiveNetwork,
+                    maxBytes: maxBytes
+                )
+            }
+            let temporary = isUserInitiated
+                ? try await fetch()
+                : try await withDeadline(automaticDeadline(maxBytes), operation: fetch)
             let path = AttachmentFiles.relativePath(for: id, name: attachment.name, type: attachment.type)
             let installed = try files.install(temporary, at: path)
             installCount += 1
@@ -297,17 +349,27 @@ final class AttachmentDownloader {
             activity[id] = nil
             failedAutomatically.remove(id)
             await didChangeStore()
-            return recorded ? kept : nil
+            return recorded ? .kept(kept) : .none
         } catch AttachmentFetchError.waitingForWiFi {
             activity[id] = .waitingForWiFi
         } catch is CancellationError {
             activity[id] = nil
+        } catch let error as URLError where error.code == .timedOut && !isUserInitiated {
+            // Only `withDeadline` throws a bare `URLError`: the fetcher
+            // translates its own.
+            failedAutomatically.insert(id)
+            activity[id] = .failed(Self.tooSlowDescription)
+            return .timedOut
         } catch {
             if !isUserInitiated { failedAutomatically.insert(id) }
             activity[id] = .failed(Self.describe(error, isUserInitiated: isUserInitiated))
         }
-        return nil
+        return .none
     }
+
+    /// An automatic download that ran past its deadline (#81). A tap has
+    /// longer, so it may still get the file.
+    nonisolated static let tooSlowDescription = "The server sent it too slowly to download by itself."
 
     // MARK: - Removing
 

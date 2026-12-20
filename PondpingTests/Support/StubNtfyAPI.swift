@@ -56,6 +56,12 @@ nonisolated final class StubNtfyAPI: @unchecked Sendable {
     var clearHandler: @Sendable (Clear) throws -> Void = { _ in }
     /// Answers a delete. Defaults to success.
     var deleteHandler: @Sendable (Delete) throws -> Void = { _ in }
+    /// Awaited after a poll is recorded and before it's answered, so a test
+    /// can stand in for a server that trickles its answer (#81). Sleeping
+    /// here ends when the caller is cancelled, as a real read does.
+    var pollGate: @Sendable (Poll) async throws -> Void = { _ in }
+    /// The same for a clear or a delete.
+    var sendGate: @Sendable (Clear) async throws -> Void = { _ in }
 
     var polls: [Poll] { lock.withLock { _polls } }
     var clears: [Clear] { lock.withLock { _clears } }
@@ -76,18 +82,21 @@ nonisolated final class StubNtfyAPI: @unchecked Sendable {
         target?.continuation.yield(event)
     }
 
-    fileprivate func recordPoll(_ poll: Poll) throws -> [NtfyMessage] {
+    fileprivate func recordPoll(_ poll: Poll) async throws -> [NtfyMessage] {
         lock.withLock { _polls.append(poll) }
+        try await pollGate(poll)
         return try pollHandler(poll)
     }
 
-    fileprivate func recordClear(_ clear: Clear) throws {
+    fileprivate func recordClear(_ clear: Clear) async throws {
         lock.withLock { _clears.append(clear) }
+        try await sendGate(clear)
         try clearHandler(clear)
     }
 
-    fileprivate func recordDelete(_ delete: Delete) throws {
+    fileprivate func recordDelete(_ delete: Delete) async throws {
         lock.withLock { _deletes.append(delete) }
+        try await sendGate(delete)
         try deleteHandler(delete)
     }
 
@@ -103,7 +112,7 @@ nonisolated final class StubNtfyAPI: @unchecked Sendable {
         let credentials: NtfyCredentials?
 
         func poll(topics: [String], since: NtfySince) async throws -> [NtfyMessage] {
-            try stub.recordPoll(Poll(server: server, topics: topics, since: since))
+            try await stub.recordPoll(Poll(server: server, topics: topics, since: since))
         }
 
         func config() async throws -> NtfyServerConfig? {
@@ -123,11 +132,11 @@ nonisolated final class StubNtfyAPI: @unchecked Sendable {
         }
 
         func clear(topic: String, sequenceID: String) async throws {
-            try stub.recordClear(Clear(server: server, topic: topic, sequenceID: sequenceID))
+            try await stub.recordClear(Clear(server: server, topic: topic, sequenceID: sequenceID))
         }
 
         func delete(topic: String, sequenceID: String) async throws {
-            try stub.recordDelete(Delete(server: server, topic: topic, sequenceID: sequenceID))
+            try await stub.recordDelete(Delete(server: server, topic: topic, sequenceID: sequenceID))
         }
     }
 }

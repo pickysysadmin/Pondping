@@ -128,6 +128,12 @@ nonisolated struct RelayClient: Sendable {
         self.session = session
     }
 
+    /// The longest one relay request may take (#81). The session's 20 s
+    /// only counts idle time, and its resource timeout is the default seven
+    /// days, so a relay trickling its answer held a registration, and the
+    /// push check waiting on it, for as long as it liked.
+    static let deadline: Duration = .seconds(30)
+
     /// Ephemeral, so the relay gets no cookie or cache that could tie one
     /// registration to the next beyond the token itself.
     static let session: URLSession = {
@@ -212,7 +218,7 @@ nonisolated struct RelayClient: Sendable {
             // device's PUT and DELETE at any host, a LAN one included.
             let origin = baseURL
             (data, response, _) = try await session.boundedData(
-                for: request, limit: Self.bodyLimit, overflow: .truncate,
+                for: request, limit: Self.bodyLimit, overflow: .truncate, deadline: Self.deadline,
                 followsRedirect: { SameOriginRedirect.allows($0.url, from: origin) }
             )
         } catch {

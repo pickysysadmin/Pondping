@@ -72,8 +72,20 @@ nonisolated struct NtfyClient: Sendable {
     /// taken them yet, `maxBufferedStreamLines` everywhere but the tests.
     var streamBufferLimit = NtfyClient.maxBufferedStreamLines
 
+    /// `requestDeadline` everywhere but the hostile-server tests, which
+    /// can't wait a minute for a trickle to be cut (#81).
+    var requestDeadline = NtfyClient.requestDeadline
+
     /// A poll answers in one response. Thirty seconds is ntfy-ios's figure.
     static let pollTimeout: TimeInterval = 30
+
+    /// The longest any request but the stream may take, start to finish
+    /// (#81). `pollTimeout` only counts idle time, so a server trickling a
+    /// byte at a time held catch-up, the outbox and the push check for every
+    /// other server. A minute moves a whole 16 MB poll at about 2 Mbit/s, and
+    /// a poll cut short keeps its complete lines, as at `pollBodyLimit`, so
+    /// the next catch-up carries on from there.
+    static let requestDeadline: Duration = .seconds(60)
 
     /// For a stream, `timeoutInterval` is an **idle** timeout: the longest
     /// `URLSession` waits for the next bytes, not the length of the whole
@@ -329,7 +341,8 @@ nonisolated struct NtfyClient: Sendable {
     private func read(_ request: URLRequest, limit: Int, overflow: BodyOverflow) async throws -> (data: Data, isTruncated: Bool) {
         do {
             let result = try await session.boundedData(
-                for: request, limit: limit, overflow: overflow, followsRedirect: followsRedirect, checkResponse: Self.check
+                for: request, limit: limit, overflow: overflow, deadline: requestDeadline,
+                followsRedirect: followsRedirect, checkResponse: Self.check
             )
             return (result.data, result.isTruncated)
         } catch let error as URLError where error.code == .dataLengthExceedsMaximum {

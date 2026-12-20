@@ -216,6 +216,40 @@ struct ReadSyncTests {
         #expect(try await queued().isEmpty)
     }
 
+    @Test("F-975d6dd6ed: a server that never finishes answering a clear is deferred, and the others' clears still go",
+          .timeLimit(.minutes(1)))
+    func f_975d6dd6ed_slowServerDoesNotStallDrain() async throws {
+        let hostile = try await store.addServer(try NtfyServerURL("https://hostile.example.com"), authKind: .none, usesRelay: true)
+        let flood = try await store.addSubscription(topic: "flood", serverID: hostile.id)
+        // Newer than anything else, so the hostile server's clears go first.
+        let year3000 = 32_503_680_000
+        try await store.upsert(
+            (0..<3).map { ntfyEvent("h\($0)", topic: "flood", time: year3000 + $0) },
+            subscriptionID: flood.id, advancesSyncMarker: true
+        )
+        try await store.upsert([ntfyEvent("b1", topic: "backups")], subscriptionID: backups.id, advancesSyncMarker: true)
+        try await store.markAllRead(in: .all, through: .distantFuture)
+        stub.sendGate = { clear in
+            if clear.server == "https://hostile.example.com" { try await Task.sleep(for: .seconds(3600)) }
+        }
+        let sender = OutboxSender.readSync(
+            subscriptions: store,
+            messages: store,
+            credentials: EphemeralCredentialStore(),
+            makeAPI: stub.factory,
+            isEnabled: { true },
+            retryDelays: [.seconds(3600)],
+            sendDeadline: .milliseconds(300)
+        )
+
+        await sender.send()
+
+        #expect(stub.clears.filter { $0.topic == "flood" }.count == 1, "one wait per drain, not one per row")
+        #expect(stub.clears.contains(StubNtfyAPI.Clear(server: "https://ntfy.example.com", topic: "backups", sequenceID: "b1")))
+        #expect(try await queued().count == 3, "the slow server's clears wait for the retry")
+        #expect(sender.isRetryScheduled)
+    }
+
     // THREAT-MODEL I6a
     @Test("F-95a04306b9: one server's retryable refusal, with far-future times, doesn't hold up another server's clears")
     func F_95a04306b9_otherServersStillSync() async throws {

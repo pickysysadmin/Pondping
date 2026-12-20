@@ -118,6 +118,35 @@ struct SyncEngineTests {
         #expect(backupRows.allSatisfy { !$0.isRead }, "nor did the clear")
     }
 
+    @Test("F-a865219ce5: a server that never finishes its poll doesn't hold up the others' catch-up",
+          .timeLimit(.minutes(1)))
+    func f_a865219ce5_slowServerDoesNotStallRefresh() async throws {
+        // Added after `server`, so the slow one is polled first.
+        let fast = try await store.addServer(try NtfyServerURL("https://fast.example.com"), authKind: .none, usesRelay: true)
+        let news = try await store.addSubscription(topic: "news", serverID: fast.id)
+        stub.pollGate = { poll in
+            // A trickle: nothing ends it but cancellation.
+            if poll.server == "https://ntfy.example.com" { try await Task.sleep(for: .seconds(3600)) }
+        }
+        stub.pollHandler = { poll in poll.topics == ["news"] ? [ntfyEvent("n1", topic: "news")] : [] }
+        let engine = SyncEngine(
+            subscriptions: store, messages: store, credentials: credentials, makeAPI: stub.factory,
+            serverDeadline: .milliseconds(300)
+        )
+
+        await engine.refresh()
+
+        #expect(try await ids(news) == ["n1"])
+        #expect(engine.state(for: server.id) == .failed(.unreachable))
+        #expect(engine.state(for: fast.id) == .idle)
+
+        let before = stub.polls.count
+        await engine.refresh()
+
+        #expect(stub.polls.dropFirst(before).map(\.server).first == "https://fast.example.com",
+                "the server that ran out of time goes last")
+    }
+
     // MARK: Unread over a replayed clear (#34)
 
     /// ntfy's cache hands a clear back on every `since=` poll until a newer
