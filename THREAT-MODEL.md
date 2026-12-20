@@ -308,7 +308,8 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     `Pondping/Push/RelayClient.swift` `RelayRegistration`, `send`, `acceptLanguage` (#73: a fixed
     `Accept-Language` keeps CFNetwork's device languages off the relay); `Pondping/Push/RelayTargets.swift`
     `init`, `hashes`;
-    `Pondping/Networking/NtfyServer.swift` `NtfyTopicHash.hash`.
+    `Pondping/Networking/NtfyServer.swift` `NtfyTopicHash.hash`, `isNtfySH` (#85: ntfy.sh by host, in any
+    spelling).
   - I27 Relay requests use an ephemeral session with no cookies and no cache, to an `http`/`https` URL with no
     user info, query or fragment. Enforced: `Pondping/Push/RelayClient.swift` `session`, `normalizedURL`.
 - sinks: `PUT` and `DELETE /v1/registrations` on the relay.
