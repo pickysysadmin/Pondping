@@ -77,7 +77,14 @@ body**, so nothing about the reader's servers or topics leaves the app unless th
 it. The row is a `Link` around `LabeledContent` so the address stays on screen for
 anyone with no mail app set up. A SwiftUI `Link` isn't one of the calls
 `check-threat-model.sh` matches, and it only opens on a tap, so it carries no
-`tap-rule`. The website and privacy policy URLs join `AppContact` with their own issues.
+`tap-rule`. The privacy policy URL joins `AppContact` with its own issue.
+
+**Website** (#77) is a plain `Link` to `AppContact.website`
+(`https://pondping.pickysysadmin.ca/`), after Support Pondping and before
+Acknowledgements (Privacy Policy will go between them). Like Send Feedback it needs no
+`tap-rule`. The UI test checks the row is there but never taps it, since that would
+leave the app for the browser. The page wasn't up when the row landed (the host served
+another name's certificate), so #18 carries a reminder to publish it before v1 ships.
 
 ## Tests
 
@@ -87,7 +94,8 @@ anyone with no mail app set up. A SwiftUI `Link` isn't one of the calls
   the server row's detail and `AppVersion`.
 - `AppContactTests` covers the feedback `mailto:`: address, versioned subject, no body.
 - `SettingsTests` (UI):
-  - every section's controls, Send Feedback showing the address, and the
+  - every section's controls (Website included, untapped), Send Feedback showing the
+    address, and the
     Acknowledgements sheet
   - the list's popover growing the list title live, and the size surviving a relaunch
     while the body's size stays put

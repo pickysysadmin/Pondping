@@ -36,6 +36,8 @@ nonisolated final class SettingsTests: XCTestCase {
             "settings.about.version",
             "settings.about.built",
             "settings.about.feedback",
+            // Not tapped: it would leave the app for the browser (#77).
+            "settings.about.website",
             "settings.about.acknowledgements",
         ] {
             XCTAssertTrue(UITest.scrollTo(identifier, in: app), "\(identifier) should be in Settings")

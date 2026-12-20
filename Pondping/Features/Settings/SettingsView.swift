@@ -588,6 +588,8 @@ struct SettingsView: View {
                 Button("Support Pondping") { isShowingSupport = true }
                     .accessibilityIdentifier("settings.about.support")
             }
+            Link("Website", destination: AppContact.website)
+                .accessibilityIdentifier("settings.about.website")
             Button("Acknowledgements") { isShowingAcknowledgements = true }
                 .accessibilityIdentifier("settings.about.acknowledgements")
         } header: {
