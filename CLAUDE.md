@@ -126,7 +126,9 @@ behaves:
   `open -a Docker` starts it.
 
   ```sh
-  docker run -d --rm --name pondping-ntfy -p 127.0.0.1:8077:80 binwiederhier/ntfy \
+  # The image has no cache directory, and ntfy exits at startup without the --tmpfs.
+  docker run -d --rm --name pondping-ntfy --tmpfs /var/cache/ntfy \
+    -p 127.0.0.1:8077:80 binwiederhier/ntfy \
     serve --base-url http://localhost:8077 --cache-file /var/cache/ntfy/cache.db \
     --attachment-cache-dir /var/cache/ntfy/attachments
   docker stop pondping-ntfy   # when done; --rm deletes it and its data
