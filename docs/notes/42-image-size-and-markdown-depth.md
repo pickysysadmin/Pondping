@@ -147,12 +147,51 @@ matters past 100 of them, and that line still shows every word as plain text. I1
 treats as the line's opening. `DecodeLimitsTests` has `F-e26be38c5d` tests, tagged I18a, which
 failed with the old check.
 
-**Still open: the cap itself in the extension.** At the cap, a 32 KB body peaks near 70 MB, far
-over the extension's budget (note 17: it normally runs at 4–6 MB). ntfy turns a body over 4 KB
-into an attachment, so only a hostile server can send a 32 KB body, and the cost is that one
-notification: the system shows the relay's alert without Pondping's content. A 4 KB body at
-depth 100 is about an eighth of that. Lowering `maxQuoteMarkers`, or cutting the body the
-extension parses, would change I18a's number, so it's left for Eric to decide.
+**The cap itself in the extension** was left open here, and settled in #92, below.
+
+## Markdown memory in the notification extension: accepted (#92)
+
+**Decision (Eric, 2026-12-21): accepted risk. No code change, and I18a stays as it is.**
+
+The extension parses the whole markdown body to make the notification's plain text
+(`PushNotificationContent.plainBody`). #92 asked whether a body at the 100-quote cap could push it
+past its memory limit, usually quoted near 24 MB. Measured on 2026-12-21 on macOS 27.3: the real
+`MarkdownDocument.plainText(from:)`, `swiftc -O`, one body per process, peak footprint from
+`MemoryFootprint`. About 2 MB of each figure is the test program itself.
+
+| Body, cut to | 32 KB | 4 KB | 2 KB | 1 KB |
+|---|---|---|---|---|
+| 100 `>`, then `a *b* ` repeated (the issue's) | 68 MB | 10.5 MB | 6.4 MB | 4.3 MB |
+| 100 `>`, then `a` lines | 198 MB | 26 MB | 14 MB | 8 MB |
+| **98 `- `, then `a` lines** | **379 MB** | **48 MB** | 24 MB | 12 MB |
+| No nesting, `a` lines | 36 MB | 6.5 MB | 4.4 MB | 3.3 MB |
+| Ordinary markdown (headings, lists, links) | 8 MB | 3.1 MB | 2.6 MB | 2.5 MB |
+
+**Nested lists are worse than quotes**, and I18a's quote count doesn't see them. The parser stops
+lists near 100 levels, but each level is two components, and a soft line break makes two runs out
+of two bytes. So a publisher within ntfy's default 4 KB limit could probably do it, not only a
+hostile server. That the system then ends the extension is an inference from these numbers: it
+hasn't been tried on a device.
+
+Why it's accepted:
+
+- The likely cost is that one crafted notification shows the relay's generic text. Nothing leaks,
+  and the message is stored before the body is parsed, so the app should still have it. Anyone who
+  can publish to a topic can do more by spamming it.
+- Ordinary markdown is nowhere near the limit.
+- The fix has a cost for real messages. A 4 KB prefix isn't enough. It would take about 1 KB, which
+  cuts every long markdown notification at about 150 words. Lowering `maxQuoteMarkers` doesn't
+  help, because it doesn't count lists.
+- ntfy's Android app has no guard either. Its source (`9161edc`, 2026-12-19) hands the whole body to
+  Markwon 4.6.2 for the notification and the list, with no length or nesting check of its own. It
+  does that in the app's process, which normally has far more memory than an iOS extension. Its
+  behaviour on such a body wasn't tested.
+
+The app parses the full body too, so a 32 KB body from a hostile server could briefly take about
+380 MB there. That's accepted along with this.
+
+**Revisit if** Settings → About → Last Push Memory goes above about 12 MB, or real notifications
+start showing the generic text. The fix would then be parsing only the first 1 KB in `plainBody`.
 
 ## If it changes
 
