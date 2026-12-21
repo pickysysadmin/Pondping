@@ -41,8 +41,7 @@ store one of any length, or one with newlines that the single-line field doesn't
 - **`boundedName` also cuts at 1,024 Unicode scalars** (`maxDisplayNameScalars`). One
   `Character` can hold any number of combining marks, so 128 characters alone was no limit
   on size. This covers account import too.
-- **Bidi override characters still pass**, in both paths. The audit's second check noted
-  this. The effect is limited to how the topic's name looks on the reader's own device.
+- **Characters that reorder text are removed** since #93 (`52-reordered-text.md`).
 
 Tests: F-af8100944a in `NtfyLinkTests` and `AccountImportTests`.
 I21 in `THREAT-MODEL.md` states the bound (approved by Eric), and the link test carries its tag.

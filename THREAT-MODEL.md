@@ -102,6 +102,9 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
 - N10 The store and attachment files being readable after first unlock (`completeUntilFirstUserAuthentication`,
   the OS default for the store since there is no data-protection entitlement). Reason: the NSE has to write
   them while the device is locked. Source: owner review (#45).
+- N11 A message's title, body or tags containing characters that reorder text. Reason: they're the publisher's
+  own content, shown as sent, and removing them could break legitimate right-to-left text. Source: owner
+  review (#93).
 
 ## Validation
 - V1 A finding names the principal, the exact input (message JSON field, HTTP response, APNs `userInfo`, URL or
@@ -349,3 +352,8 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   `scripts/check-network-rules.sh` (run by scripts/run-tests.sh before every unit run) fails on any other
   URLSession read, `Data(contentsOf:)` or non-literal `Duration` without a `// network-rule:` reason;
   `PondpingTests/HostileServerTests.swift` and the tests it points to pin each case (#55).
+- G5 A name somebody else chose is shown without the characters that reorder the text around it (U+202A–202E,
+  U+2066–2069): an attachment's name, an action's label, and a topic name from a link or an account (#93).
+  Enforced: `Pondping/Networking/UntrustedText.swift` `removingBidiControls`;
+  `Pondping/Persistence/Snapshots.swift` `AttachmentSnapshot`; `Pondping/Networking/NtfyMessage.swift`
+  `NtfyAction`; `Pondping/Networking/NtfyServer.swift` `boundedName`.

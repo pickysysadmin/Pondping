@@ -109,6 +109,19 @@ nonisolated struct AttachmentSnapshot: Sendable, Hashable {
     let url: String
     /// Relative to the App Group container. Nil until #10 downloads it.
     let localPath: String?
+
+    /// The name is cleaned here rather than when it's stored, because every
+    /// view and notification reads it from a snapshot, so a row stored before
+    /// #93 is covered too.
+    init(name: String, type: String?, size: Int64?, expires: Date?, url: String, localPath: String?) {
+        let clean = name.removingBidiControls
+        self.name = clean.isEmpty ? "attachment" : clean
+        self.type = type
+        self.size = size
+        self.expires = expires
+        self.url = url
+        self.localPath = localPath
+    }
 }
 
 /// One row of the download queue: what `AttachmentDownloader` needs to

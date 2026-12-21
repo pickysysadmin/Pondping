@@ -335,14 +335,15 @@ nonisolated struct NtfyAccount: Decodable, Sendable, Equatable {
         return (kept, elsewhere)
     }
 
-    /// Trimmed, on one line, with control characters gone, and cut to
+    /// Trimmed, on one line, with control characters and the ones that
+    /// reorder text (#93) gone, and cut to
     /// `maxDisplayNameLength` characters and `maxDisplayNameScalars` scalars.
     /// Empty becomes nil, so the topic is shown, as for a typed name. For
     /// every name somebody else chose: an account's, or a link's (#86).
     static func boundedName(_ name: String?) -> String? {
         guard let name else { return nil }
         var scalars = String.UnicodeScalarView()
-        for scalar in name.unicodeScalars {
+        for scalar in name.removingBidiControls.unicodeScalars {
             if scalar.properties.generalCategory == .control || CharacterSet.newlines.contains(scalar) {
                 scalars.append(" ")
             } else {

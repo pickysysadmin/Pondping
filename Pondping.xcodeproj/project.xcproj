@@ -36,6 +36,7 @@
             "Networking/NtfyMessage.swift",
             "Networking/NtfyServer.swift",
             "Networking/SameOriginRedirect.swift",
+            "Networking/UntrustedText.swift",
             "Persistence/Models.swift",
             "Persistence/Retention.swift",
             "Persistence/Snapshots.swift",

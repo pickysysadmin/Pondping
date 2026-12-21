@@ -347,7 +347,7 @@ nonisolated struct NtfyAction: Codable, Sendable, Hashable {
     ) {
         self.id = id
         self.kind = kind
-        self.label = label
+        self.label = label.removingBidiControls
         self.clear = clear
         self.url = url
         self.method = method
@@ -369,7 +369,7 @@ nonisolated struct NtfyAction: Codable, Sendable, Hashable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(String.self, forKey: .id).nonEmpty
         kind = try c.decode(Kind.self, forKey: .kind)
-        label = try c.decode(String.self, forKey: .label)
+        label = try c.decode(String.self, forKey: .label).removingBidiControls
         clear = try c.decodeIfPresent(Bool.self, forKey: .clear) ?? false
         url = try c.decodeIfPresent(String.self, forKey: .url).nonEmpty
         method = try c.decodeIfPresent(String.self, forKey: .method).nonEmpty
