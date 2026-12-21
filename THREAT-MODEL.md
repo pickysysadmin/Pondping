@@ -268,7 +268,9 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
 - input: `ntfy://`, `https://` or `http://` URL or pasted text
 - invariants:
   - I21 A link parses locally to one server and exactly one valid, non-reserved topic; only `ntfy`, `https` and
-    `http`, with no user info or fragment. Enforced: `Pondping/Networking/NtfyLink.swift` `NtfyLink.init(parsing:)`.
+    `http`, with no user info or fragment; its display name is put on one line and cut to 128 characters and
+    1,024 Unicode scalars (#86). Enforced: `Pondping/Networking/NtfyLink.swift` `NtfyLink.init(parsing:)`;
+    `Pondping/Networking/NtfyServer.swift` `boundedName`.
   - I22 Opening a link only records `linkRequest`; nothing is added or contacted until the reader taps. Enforced:
     `Pondping/App/AppEnvironment.swift` `openLink`; `Pondping/App/RootView.swift` (`onOpenURL`).
   - I28 Topics from the server's account (`GET /v1/account`) are offered only when their `base_url` has the

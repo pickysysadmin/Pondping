@@ -11,7 +11,7 @@ Written 2026-11-29. Builds on #6's add-server and subscribe flows (`05-sync.md`)
   - `ntfy://<host>[:port]/<topic>` is `https://`. `?secure=false` (or `0`) is `http://`.
   - `?display=<name>` is a display name, with `+` read as a space, as Android's
     `Uri.getQueryParameter` reads it. `URLComponents.queryItems` doesn't, so the parser
-    decodes it by hand.
+    decodes it by hand. The name is bounded as an account's is (#86, see below).
   - **Exactly one path segment.** Empty segments are skipped, as `getPathSegments` skips
     them, so a trailing slash is fine and a path prefix isn't.
   - **A default port is dropped** (`:443` for https, `:80` for http), as Android drops it.
@@ -28,6 +28,24 @@ Written 2026-11-29. Builds on #6's add-server and subscribe flows (`05-sync.md`)
 - ntfy-ios PR 51 (unmerged, MIT) parses the same format. Pondping follows its reading of
   `secure=0` and its refusal of credentials and fragments, and credits it in
   Acknowledgements alongside the other ntfy-ios PRs.
+
+### The display name is bounded (#86)
+
+The third audit (F-af8100944a) found that a link's name was only trimmed, so a link could
+store one of any length, or one with newlines that the single-line field doesn't show.
+
+- **`NtfyLink.init(parsing:)` passes it through `NtfyAccount.boundedName`** (#79): control
+  characters and newlines become spaces, then it's trimmed and cut to 128 characters. It
+  happens in the parser, not in `SubscriptionManager.subscribe`, so the name in the field
+  is the one that's stored. A name the reader types isn't cut.
+- **`boundedName` also cuts at 1,024 Unicode scalars** (`maxDisplayNameScalars`). One
+  `Character` can hold any number of combining marks, so 128 characters alone was no limit
+  on size. This covers account import too.
+- **Bidi override characters still pass**, in both paths. The audit's second check noted
+  this. The effect is limited to how the topic's name looks on the reader's own device.
+
+Tests: F-af8100944a in `NtfyLinkTests` and `AccountImportTests`.
+I21 in `THREAT-MODEL.md` states the bound (approved by Eric), and the link test carries its tag.
 
 ## Where a link goes (`LinkDestination`)
 

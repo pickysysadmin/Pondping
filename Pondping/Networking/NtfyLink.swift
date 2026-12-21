@@ -33,7 +33,8 @@ nonisolated struct NtfyLink: Sendable, Hashable, Identifiable {
 
     let server: NtfyServerURL
     let topic: String
-    /// From `?display=`, trimmed, or nil when absent or blank.
+    /// From `?display=`, or nil when absent or blank. Whoever wrote the link
+    /// chose it, so it's held to `NtfyAccount.boundedName` (#86).
     let displayName: String?
 
     var id: String { server.string + "/" + topic }
@@ -90,8 +91,9 @@ nonisolated struct NtfyLink: Sendable, Hashable, Identifiable {
         let address = baseScheme + "://" + host + (port.map { ":\($0)" } ?? "")
         guard let server = try? NtfyServerURL(address) else { throw .notALink }
 
-        let display = query["display"]?.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.init(server: server, topic: topic, displayName: display?.isEmpty == false ? display : nil)
+        // Bounded here, not when it's stored, so the name in the sheet's
+        // field is the one the reader confirms (#86).
+        self.init(server: server, topic: topic, displayName: NtfyAccount.boundedName(query["display"]))
     }
 
     /// Paths an ntfy server serves its own pages and API from, which its

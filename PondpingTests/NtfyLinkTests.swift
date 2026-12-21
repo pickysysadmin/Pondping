@@ -50,6 +50,22 @@ struct NtfyLinkTests {
         #expect(try NtfyLink(url) == NtfyLink(server: try NtfyServerURL("https://ntfy.example.com"), topic: "alerts-9x", displayName: "Alerts"))
     }
 
+    // THREAT-MODEL I21
+    /// F-af8100944a (#86): the name was only trimmed, so a link could store
+    /// one of any length, or one with newlines that a single-line field
+    /// doesn't show.
+    @Test("F-af8100944a: a link's display name is bounded as an account's is")
+    func displayNameIsBounded() throws {
+        func name(_ display: String) throws -> String? {
+            try NtfyLink(parsing: "ntfy://example.com/mytopic?display=" + display).displayName
+        }
+        #expect(try name("%20Line%20one%0Aline%00two%0D%0A") == "Line one line two")
+        #expect(try name("%00%0A%00") == nil, "nothing left is no name")
+        #expect(try name(String(repeating: "a", count: 100_000)) == String(repeating: "a", count: NtfyAccount.maxDisplayNameLength))
+        let pasted = try NtfyLink(parsing: "https://example.com/mytopic?display=One%0ATwo")
+        #expect(pasted.displayName == "One Two", "a pasted web address takes the same path")
+    }
+
     // MARK: Pasted web addresses
 
     // THREAT-MODEL I21

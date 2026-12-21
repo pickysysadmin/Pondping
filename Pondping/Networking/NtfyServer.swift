@@ -281,6 +281,11 @@ nonisolated struct NtfyAccount: Decodable, Sendable, Equatable {
     /// on one or two lines, so nothing past it would be read anyway.
     static let maxDisplayNameLength = 128
 
+    /// The same cut in Unicode scalars, because one `Character` can hold any
+    /// number of combining marks (#86). Room for 128 joined emoji such as a
+    /// family of four, which is 7 scalars.
+    static let maxDisplayNameScalars = 1024
+
     /// Longer than any server address a reader would type.
     static let maxBaseURLBytes = 2048
 
@@ -331,8 +336,9 @@ nonisolated struct NtfyAccount: Decodable, Sendable, Equatable {
     }
 
     /// Trimmed, on one line, with control characters gone, and cut to
-    /// `maxDisplayNameLength` characters. Empty becomes nil, so the topic
-    /// is shown, as for a typed name.
+    /// `maxDisplayNameLength` characters and `maxDisplayNameScalars` scalars.
+    /// Empty becomes nil, so the topic is shown, as for a typed name. For
+    /// every name somebody else chose: an account's, or a link's (#86).
     static func boundedName(_ name: String?) -> String? {
         guard let name else { return nil }
         var scalars = String.UnicodeScalarView()
@@ -345,7 +351,8 @@ nonisolated struct NtfyAccount: Decodable, Sendable, Equatable {
         }
         let trimmed = String(scalars).trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return nil }
-        return String(trimmed.prefix(maxDisplayNameLength))
+        let cut = String(String.UnicodeScalarView(trimmed.unicodeScalars.prefix(maxDisplayNameScalars)))
+        return String(cut.prefix(maxDisplayNameLength))
     }
 
     private enum CodingKeys: String, CodingKey {

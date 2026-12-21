@@ -109,6 +109,18 @@ struct AccountImportTests {
         #expect(NtfyAccount.boundedName("👨‍👩‍👧 Family") == "👨‍👩‍👧 Family", "a joiner isn't a control character")
     }
 
+    /// Found in #86: any number of combining marks is one `Character`, so the
+    /// cut at 128 characters alone let a name of any size through.
+    @Test("F-af8100944a: a display name of one endless character is cut too")
+    func boundedNameCombiningMarks() throws {
+        let stacked = "a" + String(repeating: "\u{301}", count: 100_000)
+        #expect(stacked.count == 1)
+        let name = try #require(NtfyAccount.boundedName(stacked))
+        #expect(name.unicodeScalars.count == NtfyAccount.maxDisplayNameScalars)
+        let families = String(repeating: "👨‍👩‍👧‍👦", count: NtfyAccount.maxDisplayNameLength)
+        #expect(NtfyAccount.boundedName(families) == families, "a full-length name of joined emoji is kept whole")
+    }
+
     // MARK: The added origin
 
     // THREAT-MODEL I28

@@ -72,7 +72,8 @@ already saved.
 - **Topics** go through `NtfyTopic.isValid` (I2), and a topic listed twice is kept once.
 - **`display_name`** is untrusted text: control characters and newlines become spaces,
   it's trimmed, cut to 128 characters (`maxDisplayNameLength`), and shown with
-  `Text(verbatim:)`, never as markdown.
+  `Text(verbatim:)`, never as markdown. Since #86 it's also cut at 1,024 Unicode scalars,
+  and a link's name gets the same treatment (`15-links.md`).
 
 ### Threat model
 
