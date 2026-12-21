@@ -111,6 +111,36 @@ processes.
 - Unit tests use Swift Testing (`@Suite`, `@Test`, `#expect`). UI tests are XCUITest
   classes marked `nonisolated`, with `@MainActor` on each test.
 
+### Servers and devices for testing
+
+Two ntfy servers are available, so test against a real one instead of guessing how ntfy
+behaves:
+
+- **The dev instance**, in the gitignored `.env` (`TEST_RUNNER_PONDPING_LIVE_SERVER`,
+  `_TOPIC` and an admin `_TOKEN`). It exists for Pondping development and App Review, so
+  publish, create users and topics, or wipe data as needed. Load it with
+  `set -a; . ./.env; set +a`. Never echo the token, and keep the hostname, topics and
+  credentials out of commits, notes and issues.
+- **A throwaway server in Docker**, for custom server config, hostile input or a specific
+  ntfy version. Docker Desktop is installed on this Mac; if the daemon isn't running,
+  `open -a Docker` starts it.
+
+  ```sh
+  docker run -d --rm --name pondping-ntfy -p 127.0.0.1:8077:80 binwiederhier/ntfy \
+    serve --base-url http://localhost:8077 --cache-file /var/cache/ntfy/cache.db \
+    --attachment-cache-dir /var/cache/ntfy/attachments
+  docker stop pondping-ntfy   # when done; --rm deletes it and its data
+  ```
+
+  The simulator and the Mac reach it at `http://localhost:8077`. A physical device needs
+  the Mac's LAN address in both `--base-url` and `-p`, which exposes the server to the
+  LAN, so stop it afterwards.
+
+**Physical devices:** Eric can connect an iPad to this Mac for tests that need real
+hardware (push, background refresh, memory limits). Check `xcrun devicectl list devices`
+first, and ask Eric to connect it if it isn't there. Use a device only for what the docs,
+`RunCodeSnippet` and the simulator can't answer.
+
 ### Xcode-provided skills and MCP tools
 
 Xcode's agent skills, MCP tools and `xcodebuild` hook come from Apple's Claude Code plugin
