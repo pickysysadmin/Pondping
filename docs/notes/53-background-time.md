@@ -50,4 +50,23 @@ that shows it's wanted.
 
 `BackgroundRefreshTests` covers the steps. `SyncEngineTests`, under "Running out of background
 time", covers the stop, the late answer that isn't stored, the shared refresh in both orders,
-and a cancelled pull-to-refresh carrying on. The real expiry on a device wasn't exercised.
+and a cancelled pull-to-refresh carrying on.
+
+## Checked on a device
+
+On 2026-12-21, on an iPad Air (iPadOS 27.3.1), with a server that trickled its poll a byte
+every half second. The refresh task was started with `_simulateLaunchForTaskWithIdentifier:`
+and ended 5 s later with `_simulateExpirationForTaskWithIdentifier:`. SwiftUI marked the task
+complete about 0.2 s after the expiry, the poll's connection closed, and the app kept running.
+That simulates iOS's signal, not its real 30 s limit, and the app was in front.
+
+To repeat it:
+
+- SwiftUI completes the task through `-[BGAppRefreshTask setTaskCompletedWithSuccess:]`. A
+  breakpoint on `BGTask`'s own method never fires.
+- UI-test launches don't schedule the refresh on leaving the front, so submit a
+  `BGAppRefreshTaskRequest` from the debugger first.
+- Set `target.preload-symbols false` and `symbols.load-on-demand true` before
+  `device process attach`. It attached in 9 s, against more than 70 s without.
+- Allow Pondping under Settings > Privacy & Security > Local Network first, or adding a
+  server on the LAN times out behind the prompt.
