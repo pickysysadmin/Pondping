@@ -102,8 +102,63 @@ limit and one decode at a time) and **I18a** (the quote-marker check and the dep
 was broken once (a concurrent queue, no pixel check, no depth cut, no pre-parse check), and its
 tagged tests failed. `peakConcurrentDecodes` exists so a test can see the queue.
 
+## F-e26be38c5d: quotes behind a list marker (#80)
+
+The third audit (2026-12-20) found that `quotesTooDeep` stopped counting at the first character
+that wasn't `>`, a space or a tab, so a chain behind a list marker got past it. Measured on
+2026-12-21 on macOS 27.3, the same way as above (`swiftc -O`, the system's Foundation,
+`interpretedSyntax: .full`), with 16,000 `>` and then a word:
+
+| Line opens with | Components | Quotes |
+|---|---|---|
+| nothing (a bare chain) | 16,001 | 16,000 |
+| `- `, `* `, `+ `, `1. `, `1) ` | 16,003 | 16,000 |
+| `- * + ` (nested lists), `- - - ` | 16,007 | 16,000 |
+| `> - ` (a quote, a list, then the chain) | 16,004 | 16,001 |
+| `[^a]: ` (a GFM footnote definition) | **1** | 0 |
+| `- [ ] ` (a task item) | 3 | 0 |
+
+**The finding held.** Inside a list item, Foundation nests one quote per `>` with no limit, as it
+does for a bare chain. The parser's limit of about 100 applies only to nesting lists. A footnote
+definition doesn't open a container on OS 27: the whole line is one paragraph (a footnote
+reference before the definition made no difference). So the audit's second form isn't a way in,
+and the fix doesn't try to parse `[^label]:`.
+
+Time and **peak memory** for a 32 KB body (the chain, then `a *b* ` repeated), from `time -l`:
+
+| Body | Runs | Parse | Peak footprint |
+|---|---|---|---|
+| depth 1 | 10,664 | 0.07 s | 14 MB |
+| 100 `>` (the cap), bare or behind `- ` | 10,632 | 0.09–0.10 s | 69–71 MB |
+| 16,000 `>` behind `- ` | 5,332 | 1.28 s | **2.86 GB** |
+| 16,000 `>`, bare (already caught by #74) | 5,332 | 1.35 s | 2.86 GB |
+| `[^a]: ` + 16,000 `>` | 5,330 | 0.03 s | 8 MB |
+
+Memory is the bigger cost: every run carries its whole chain of components. #74 measured only
+time. 2.9 GB would get the notification extension killed at once, and could get the app killed
+on an iPhone.
+
+**The fix** (`quotesTooDeep`): the line prefix now runs through spaces, tabs and every byte of a
+list marker (`-`, `*`, `+`, digits, `.`, `)`), in any order, and every `>` among them counts.
+That covers `- >>>`, `> - >>>`, nested lists and ordered items without parsing marker syntax
+exactly. It overcounts a `>` after something that isn't a real marker (`-->`, `12>`), which only
+matters past 100 of them, and that line still shows every word as plain text. I18a's wording,
+"a line opening with more than 100 `>`", already covers this: the count is now what the parser
+treats as the line's opening. `DecodeLimitsTests` has `F-e26be38c5d` tests, tagged I18a, which
+failed with the old check.
+
+**Still open: the cap itself in the extension.** At the cap, a 32 KB body peaks near 70 MB, far
+over the extension's budget (note 17: it normally runs at 4–6 MB). ntfy turns a body over 4 KB
+into an attachment, so only a hostile server can send a 32 KB body, and the cost is that one
+notification: the system shows the relay's alert without Pondping's content. A 4 KB body at
+depth 100 is about an eighth of that. Lowering `maxQuoteMarkers`, or cutting the body the
+extension parses, would change I18a's number, so it's left for Eric to decide.
+
 ## If it changes
 
 - A new ImageIO format that streams doesn't matter, because the size check runs first.
 - If Foundation's parser starts capping quote depth itself, `quotesTooDeep` becomes redundant
   but harmless. Re-measure with `String(repeating: ">", count: 32_000) + " word"`.
+- If Foundation starts parsing GFM footnote definitions as containers, re-measure with
+  `"[^a]: " + String(repeating: ">", count: 16_000) + " word"`. If it nests, `quotesTooDeep`
+  must skip `[^label]:` as well.

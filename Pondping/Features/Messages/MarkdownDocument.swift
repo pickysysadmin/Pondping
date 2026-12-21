@@ -115,17 +115,33 @@ nonisolated enum MarkdownDocument {
     /// isn't recursive, but its time grows with depth times inline runs,
     /// because every run carries its whole chain of components: a 32 KB
     /// body of 16,000 `>` and then `a *b* ` repeated took Foundation 1.4 s
-    /// on a Mac, once per row as a page loads. Only an unbroken chain of
-    /// quotes gets that deep: a list anywhere in it brings back the parser's
-    /// own limit of about 100 levels (151 components measured for `- > `
-    /// repeated). So the same 100 for quotes keeps the parse near its time
-    /// for an ordinary body of that size, and nobody writes a quote 100
-    /// levels deep. A plain-text body still shows every word.
+    /// on a Mac, once per row as a page loads. Only a chain of quotes gets
+    /// that deep, though it may sit in a list item (#80): lists themselves
+    /// stop at the parser's own limit of about 100 levels (151 components
+    /// measured for `- > ` repeated). So the same 100 for quotes keeps the
+    /// parse near its time for an ordinary body of that size, and nobody
+    /// writes a quote 100 levels deep. A plain-text body still shows every
+    /// word.
     static let maxQuoteMarkers = 100
 
     /// Whether any line opens with more than `maxQuoteMarkers` `>`, counting
-    /// those among its leading spaces and tabs (CommonMark allows a few
-    /// spaces before each). One pass over the bytes, at any length.
+    /// those among its leading container openers. One pass over the bytes,
+    /// at any length.
+    ///
+    /// **Why list markers stay in the prefix (#80).** A list item is a
+    /// container too, and Foundation nests one quote per `>` inside it with
+    /// no limit: `- `, `* `, `+ `, `1. ` or `1) ` and then 16,000 `>` parsed
+    /// 16,000 quotes deep, and so did `> - >>>…` and `- * + >>>…`. Stopping
+    /// at the first character that wasn't `>`, a space or a tab let all of
+    /// them past. A 32 KB body like that took 1.3 s and peaked at 2.9 GB.
+    /// So the prefix runs through every byte a list marker is made of, in
+    /// any order. That also counts `>` after something that isn't a real
+    /// marker (`-->`, `12>`), which only matters past 100 of them: a line
+    /// like that falls back to plain text, which shows every word anyway.
+    ///
+    /// A GFM footnote definition (`[^a]: >>>…`) isn't a container here:
+    /// Foundation parsed it as one plain paragraph, so it isn't counted.
+    /// See `docs/notes/42-image-size-and-markdown-depth.md`.
     static func quotesTooDeep(_ source: String) -> Bool {
         var markers = 0
         var inPrefix = true
@@ -138,11 +154,26 @@ nonisolated enum MarkdownDocument {
             } else if byte == UInt8(ascii: ">") {
                 markers += 1
                 if markers > maxQuoteMarkers { return true }
-            } else if byte != 0x20, byte != 0x09 {
+            } else if !isContainerPrefixByte(byte) {
                 inPrefix = false
             }
         }
         return false
+    }
+
+    /// Spaces and tabs, which CommonMark allows before each marker, and the
+    /// bytes of a list marker: `-`, `*`, `+`, and digits followed by `.` or
+    /// `)` (#80).
+    private static func isContainerPrefixByte(_ byte: UInt8) -> Bool {
+        switch byte {
+        case 0x20, 0x09,
+             UInt8(ascii: "-"), UInt8(ascii: "*"), UInt8(ascii: "+"),
+             UInt8(ascii: "."), UInt8(ascii: ")"),
+             UInt8(ascii: "0")...UInt8(ascii: "9"):
+            true
+        default:
+            false
+        }
     }
 
     /// A run's components outermost first, cut to `maxDepth`. The innermost

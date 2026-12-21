@@ -84,6 +84,32 @@ struct DecodeLimitsTests {
         #expect(!MarkdownDocument.quotesTooDeep("> a\r\n" + String(repeating: ">", count: limit)))
     }
 
+    // THREAT-MODEL I18a
+    @Test("F-e26be38c5d: a quote chain behind a list marker is counted", arguments: [
+        "- ", "* ", "+ ", "1. ", "123456789) ", "> - ", "- * + ", "  -\t", "1. - ",
+    ])
+    func quotesBehindListMarker(prefix: String) {
+        let limit = MarkdownDocument.maxQuoteMarkers
+        #expect(!MarkdownDocument.quotesTooDeep(prefix + String(repeating: ">", count: limit - 1) + " x"))
+        #expect(MarkdownDocument.quotesTooDeep(prefix + String(repeating: ">", count: limit + 1) + " x"))
+        #expect(MarkdownDocument.quotesTooDeep("ok\n\n" + prefix + String(repeating: "> ", count: limit + 1) + "x"))
+    }
+
+    // THREAT-MODEL I18a
+    @Test("F-e26be38c5d: 16,000 quotes in a list item show as plain text")
+    func quotesInListItemAtScale() {
+        let source = "- " + String(repeating: ">", count: 16_000) + " word"
+        #expect(MarkdownDocument.blocks(from: source) == [.paragraph(AttributedString(source))])
+    }
+
+    @Test("F-e26be38c5d: ordinary lists and quotes are still parsed")
+    func listsAndQuotesStillParse() {
+        #expect(!MarkdownDocument.quotesTooDeep("- > quoted\n1. item\n> - a\n---\n12 > 3 and 4 > 5"))
+        let blocks = MarkdownDocument.blocks(from: "- > quoted *em*")
+        #expect(Self.nesting(blocks) == 2)
+        #expect(MarkdownDocument.plainText(blocks) == "quoted em")
+    }
+
     // MARK: - F-95eaf23e0b: attachment image size
 
     /// A real grey PNG, `width` by `height`.
