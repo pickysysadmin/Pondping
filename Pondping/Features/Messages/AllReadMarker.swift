@@ -14,8 +14,9 @@ nonisolated enum MarkAllReadTarget: Sendable, Hashable {
 }
 
 /// Every Mark All as Read goes through here: Pane 2's bar and ⌘K, and the
-/// sidebar's topic, server and inbox menus (#62). Owning the "after" in one
-/// place keeps the two entry points from drifting apart: the open list
+/// sidebar's topic, server and inbox menus (#62), and the Home Screen icon's
+/// menu (#94). Owning the "after" in one
+/// place keeps the entry points from drifting apart: the open list
 /// reloads (and, when it shows what was marked, drops its sticky message and
 /// divider), then the sidebar reloads.
 ///

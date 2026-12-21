@@ -613,6 +613,30 @@ final class AppEnvironment {
         }
     }
 
+    // MARK: - Home Screen quick actions (#94)
+
+    #if !os(macOS)
+    func handle(_ action: QuickAction) async {
+        switch action {
+        case .markAllRead: await markEverythingRead()
+        }
+    }
+    #endif
+
+    /// Unread's Mark All as Read, from outside the app's window: every topic,
+    /// muted ones included, with no confirmation (#62).
+    ///
+    /// The badge and the sends are asked for here because `RootView` may not
+    /// be watching yet. On a cold launch the total can be zero before it ever
+    /// sees another value. The server isn't waited for: the clears are saved,
+    /// and go out later if this send doesn't finish (#28).
+    func markEverythingRead() async {
+        await prepareStore()
+        await allReadMarker.markAllRead(.scope(.all))
+        await refreshBadge()
+        Task { await readSync.send() }
+    }
+
     // MARK: - Push check (#13)
 
     private static func uiTestPushCheckOutcome(_ arguments: [String]) -> PushHealthCheck.Outcome? {

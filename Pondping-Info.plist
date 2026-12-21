@@ -24,6 +24,10 @@
   URL types (#14): ntfy:// opens a topic link, the format the ntfy Android
   app opens, so a QR code holding one opens Pondping from the system Camera.
   See docs/notes/15-links.md.
+
+  Shortcut items (#94): the Home Screen icon's touch-and-hold menu. The type
+  is QuickAction's raw value. iOS and iPadOS only; macOS ignores the key.
+  See docs/notes/55-icon-quick-action.md.
 -->
 <dict>
 	<key>CFBundleURLTypes</key>
@@ -48,6 +52,17 @@
 	<array>
 		<string>fetch</string>
 		<string>processing</string>
+	</array>
+	<key>UIApplicationShortcutItems</key>
+	<array>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>ca.pickysysadmin.Pondping.markAllRead</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Mark All as Read</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>checkmark.circle</string>
+		</dict>
 	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>

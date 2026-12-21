@@ -29,6 +29,8 @@ struct PondpingApp: App {
         #if os(macOS)
         // A login launch has no window to start them from (#21).
         AppDelegate.startServices = { Task { await environment.startServices() } }
+        #else
+        QuickAction.perform = { action in await environment.handle(action) }
         #endif
     }
 
