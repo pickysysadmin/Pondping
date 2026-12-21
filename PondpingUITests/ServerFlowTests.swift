@@ -49,6 +49,27 @@ nonisolated final class ServerFlowTests: XCTestCase {
                        "a self-hosted server isn't labelled as lacking push")
     }
 
+    #if os(iOS)
+    /// iOS offers to save the token, from its secure field, once the form has
+    /// gone, and the offer covers the sheet: a sheet or an alert, depending on
+    /// the device and the screen. Returns whether it came up.
+    @MainActor
+    @discardableResult
+    private func dismissSavePasswordOffer(in app: XCUIApplication) -> Bool {
+        let notNow = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == 'Save Password?'")).firstMatch
+            .buttons["Not Now"]
+        guard notNow.waitForExistence(timeout: 5) else { return false }
+        // Again if it's still there: a tap while it fades in is ignored.
+        for _ in 0..<3 where notNow.exists {
+            notNow.tapOrClick()
+            if UITest.waitForGone(notNow, timeout: 3) { break }
+        }
+        XCTAssertFalse(notNow.exists, "Not Now closes the offer")
+        return true
+    }
+    #endif
+
     /// Adding a server with a sign-in offers the account's saved topics on
     /// that server (#79), all ticked, leaving out one on another server.
     /// Only what's still ticked is subscribed, and the server's menu offers
@@ -76,6 +97,10 @@ nonisolated final class ServerFlowTests: XCTestCase {
         XCTAssertTrue(UITest.element("importTopics.elsewhere", in: app).exists, "and the sheet says one was left out")
         XCTAssertTrue(backups.isSelected, "every topic starts ticked")
 
+        #if os(iOS)
+        // Usually here, sometimes not until the next screen (#94).
+        let offerDismissed = dismissSavePasswordOffer(in: app)
+        #endif
         backups.tapOrClick()
         XCTAssertFalse(backups.isSelected)
         UITest.element("importTopics.submit", in: app).tapOrClick()
@@ -83,13 +108,7 @@ nonisolated final class ServerFlowTests: XCTestCase {
         let pushDone = UITest.element("pushSetup.done", in: app)
         XCTAssertTrue(pushDone.waitForExistence(timeout: 10), "then Instant Push, as for any self-hosted server")
         #if os(iOS)
-        // iOS offers to save the token, from its secure field, once the
-        // form has gone, and the offer covers the sheet: a sheet on iPhone,
-        // an alert on iPad.
-        let notNow = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label == 'Save Password?'")).firstMatch
-            .buttons["Not Now"]
-        if notNow.waitForExistence(timeout: 5) { notNow.tapOrClick() }
+        if !offerDismissed { dismissSavePasswordOffer(in: app) }
         #endif
         // Hittable, not only there: it exists while the push to it is still
         // animating, and a tap then has no point to land on.
