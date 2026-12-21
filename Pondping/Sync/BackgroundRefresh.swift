@@ -28,24 +28,51 @@ final class BackgroundRefresh {
     nonisolated static let taskIdentifier = "ca.pickysysadmin.Pondping.refresh"
     static let interval: TimeInterval = 30 * 60
 
-    private let work: @MainActor () async -> Void
+    /// One part of a refresh, and what happens to it when time runs out.
+    struct Step {
+        fileprivate let run: @MainActor () async -> Void
+
+        /// Ends by itself soon after it's cancelled, so it's awaited to the
+        /// end and leaves nothing running.
+        static func stopping(_ work: @escaping @MainActor () async -> Void) -> Step {
+            Step(run: work)
+        }
+
+        /// Shared with the app in front, or waiting on something that ignores
+        /// cancellation. It isn't waited for once time is up, and whatever it
+        /// hadn't sent stays queued for next time.
+        static func leaving(_ work: @escaping @MainActor () async -> Void) -> Step {
+            Step { await waitUnlessCancelled(for: Task { await work() }) }
+        }
+    }
+
+    private let steps: [Step]
     private let now: () -> Date
     #if os(macOS)
     private var activity: NSBackgroundActivityScheduler?
     #endif
 
-    init(now: @escaping () -> Date = Date.init, work: @escaping @MainActor () async -> Void) {
+    init(now: @escaping () -> Date = Date.init, steps: [Step]) {
         self.now = now
-        self.work = work
+        self.steps = steps
     }
 
     /// The task's handler: one catch-up.
+    ///
+    /// Returns soon after it's cancelled, which is how SwiftUI says iOS's
+    /// time is up (about 30 s). iOS counts the task as finished only when
+    /// this returns, and may end the app if it doesn't (#89). No step starts
+    /// after that.
     func run() async {
-        await work()
+        for step in steps {
+            if Task.isCancelled { return }
+            await step.run()
+        }
     }
 
     /// Asks iOS for the next refresh. Called as the app leaves the front and
-    /// at the end of each refresh, since a request runs at most once.
+    /// at the start of each refresh, since a request runs at most once. At
+    /// the start, so a refresh that iOS cuts short can't end the chain (#89).
     func schedule() {
         #if os(iOS)
         let earliest = now().addingTimeInterval(Self.interval)

@@ -148,6 +148,113 @@ struct SyncEngineTests {
                 "the server that ran out of time goes last")
     }
 
+    // MARK: Running out of background time (#89)
+
+    /// `alerts` answers, and `backups`, polled after it, never does.
+    private func stallBackups() {
+        stub.pollHandler = { poll in poll.topics == ["alerts"] ? [ntfyEvent("a1")] : [] }
+        stub.pollGate = { poll in
+            if poll.topics == ["backups"] { try await Task.sleep(for: .seconds(3600)) }
+        }
+    }
+
+    @Test("Cancelling a background refresh stops it before the next server, which goes first next time (#89)",
+          .timeLimit(.minutes(1)))
+    func cancelledBackgroundRefreshStops() async throws {
+        let other = try await store.addServer(try NtfyServerURL("https://other.example.com"), authKind: .none, usesRelay: true)
+        _ = try await store.addSubscription(topic: "news", serverID: other.id)
+        stallBackups()
+        var reloads = 0
+        let engine = SyncEngine(
+            subscriptions: store, messages: store, credentials: credentials, makeAPI: stub.factory,
+            didChangeStore: { reloads += 1 }
+        )
+
+        let caller = Task { await engine.refreshUntilCancelled() }
+        #expect(await eventually { stub.polls.count == 2 })
+        caller.cancel()
+        await caller.value
+
+        #expect(!engine.isRefreshing, "nothing is left running")
+        #expect(stub.polls.map(\.topics) == [["alerts"], ["backups"]], "the other server isn't polled")
+        #expect(try await ids(alerts) == ["a1"], "what had arrived is kept")
+        #expect(engine.state(for: server.id) == .idle, "running out of time isn't the server's failure")
+        #expect(reloads == 0)
+
+        stub.pollGate = { _ in }
+        await engine.refresh()
+        #expect(stub.polls.dropFirst(2).first?.topics == ["news"])
+    }
+
+    @Test("A poll that answers after the cancel isn't stored (#89)", .timeLimit(.minutes(1)))
+    func cancelledRefreshStoresNothingMore() async throws {
+        stub.pollHandler = { _ in [ntfyEvent("late")] }
+        // Answers instead of throwing when it's cancelled.
+        stub.pollGate = { _ in try? await Task.sleep(for: .seconds(3600)) }
+        let engine = makeEngine()
+
+        let caller = Task { await engine.refreshUntilCancelled() }
+        #expect(await eventually { stub.polls.count == 1 })
+        caller.cancel()
+        await caller.value
+
+        #expect(try await ids(alerts).isEmpty)
+        #expect(try await store.lastMessageID(for: alerts.id) == nil, "so the next refresh fetches it")
+        #expect(stub.polls.count == 1)
+    }
+
+    @Test("A background refresh that runs out of time leaves a refresh the reader asked for (#89)",
+          .timeLimit(.minutes(1)), arguments: [true, false])
+    func cancelledBackgroundRefreshLeavesTheReaders(readerIsFirst: Bool) async throws {
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        stub.pollGate = { poll in
+            if poll.topics == ["alerts"] { for await _ in gate {} }
+            try Task.checkCancellation()
+        }
+        stub.pollHandler = { poll in poll.topics == ["backups"] ? [ntfyEvent("b1", topic: "backups")] : [] }
+        let engine = makeEngine()
+
+        var readers: Task<Void, Never>?
+        if readerIsFirst {
+            readers = Task { await engine.refresh() }
+            #expect(await eventually { stub.polls.count == 1 })
+        }
+        let background = Task { await engine.refreshUntilCancelled() }
+        #expect(await eventually { stub.polls.count == 1 })
+        if !readerIsFirst { readers = Task { await engine.refresh() } }
+        // Let the second caller join.
+        try await Task.sleep(for: .milliseconds(50))
+
+        background.cancel()
+        await background.value
+        #expect(engine.isRefreshing, "the background caller returned without waiting for it")
+
+        open.finish()
+        await readers?.value
+        #expect(try await ids(backups) == ["b1"])
+        #expect(stub.polls.count == 2, "one refresh served both")
+    }
+
+    @Test("Cancelling the reader's refresh doesn't stop it, as when a pulled list goes away (#89)",
+          .timeLimit(.minutes(1)))
+    func cancelledReaderRefreshCarriesOn() async throws {
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        stub.pollGate = { poll in
+            if poll.topics == ["alerts"] { for await _ in gate {} }
+            try Task.checkCancellation()
+        }
+        stub.pollHandler = { poll in poll.topics == ["backups"] ? [ntfyEvent("b1", topic: "backups")] : [] }
+        let engine = makeEngine()
+
+        let caller = Task { await engine.refresh() }
+        #expect(await eventually { stub.polls.count == 1 })
+        caller.cancel()
+        open.finish()
+        await caller.value
+
+        #expect(try await ids(backups) == ["b1"])
+    }
+
     // MARK: Unread over a replayed clear (#34)
 
     /// ntfy's cache hands a clear back on every `since=` poll until a newer

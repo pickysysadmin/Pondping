@@ -86,7 +86,11 @@ final class SyncEngine {
     private var slowServers: Set<UUID> = []
 
     private var streamTasks: [UUID: Task<Void, Never>] = [:]
+    /// The refresh under way. It clears this itself, as its last step.
     private var refreshTask: Task<Void, Never>?
+    /// Whether anything but background refresh asked for `refreshTask`, so
+    /// iOS ending the background task mustn't stop it (#89).
+    private var isRefreshWantedInFront = false
 
     init(
         subscriptions: any SubscriptionStore,
@@ -123,15 +127,49 @@ final class SyncEngine {
     /// Polls every subscription, and reopens any stream that had given up.
     /// A call while one is already running waits for that one instead of
     /// polling twice, as pull-to-refresh and a foreground can land together.
+    ///
+    /// Cancelling the caller doesn't stop it, on purpose: SwiftUI cancels a
+    /// `.refreshable` action when its view goes away, and a reader who pulls
+    /// and then opens another topic still wants the messages. Background
+    /// refresh is the one caller that has to stop (`refreshUntilCancelled`).
     func refresh() async {
-        if let refreshTask {
-            await refreshTask.value
-            return
-        }
-        let task = Task { await performRefresh() }
-        refreshTask = task
+        await startOrJoinRefresh(inFront: true).value
+    }
+
+    /// `refresh()` for background refresh, which has to be done when iOS says
+    /// its time is up (#89). SwiftUI says so by cancelling the task, and iOS
+    /// may end an app whose handler doesn't return.
+    ///
+    /// Once cancelled, this stops the refresh and returns when a store write
+    /// already under way has finished, so the app isn't suspended in the
+    /// middle of one. If the reader asked for the same refresh, it carries
+    /// on for them and this returns at once.
+    func refreshUntilCancelled() async {
+        guard !Task.isCancelled else { return }
+        let task = await startOrJoinRefresh(inFront: false)
+        await waitUnlessCancelled(for: task)
+        guard Task.isCancelled, refreshTask == task, !isRefreshWantedInFront else { return }
+        task.cancel()
         await task.value
-        refreshTask = nil
+    }
+
+    private func startOrJoinRefresh(inFront: Bool) async -> Task<Void, Never> {
+        // One that was cancelled is only finishing its last write. Joining it
+        // would tell a reader who just opened the app that it had refreshed.
+        while let refreshTask, refreshTask.isCancelled {
+            await refreshTask.value
+        }
+        if let refreshTask {
+            if inFront { isRefreshWantedInFront = true }
+            return refreshTask
+        }
+        isRefreshWantedInFront = inFront
+        let task = Task {
+            await performRefresh()
+            refreshTask = nil
+        }
+        refreshTask = task
+        return task
     }
 
     private func performRefresh() async {
@@ -150,6 +188,10 @@ final class SyncEngine {
             let topics = all.filter { $0.serverID == server.id }
             guard !topics.isEmpty else { continue }
             let problem = await catchUpWithinDeadline(server, topics)
+            // Out of background time (#89). No reload either: it can send to
+            // the relay and start a download sweep, and coming to the front
+            // reloads the panes anyway.
+            if Task.isCancelled { return }
             if let problem {
                 // A live stream reports its own state; a failed poll mustn't
                 // paint a working stream red.
@@ -160,6 +202,7 @@ final class SyncEngine {
                 serverStates[server.id] = .idle
             }
         }
+        guard !Task.isCancelled else { return }
         await didChangeStore()
 
         // A pull-to-refresh is how the reader says "try again", so a stream
@@ -173,17 +216,22 @@ final class SyncEngine {
 
     /// `catchUp`, cut off at `serverDeadline` (#81). A server that runs out
     /// is unreachable as far as the sidebar is concerned, and goes to the
-    /// back of the next refresh.
+    /// back of the next refresh. So does one that was being polled when the
+    /// refresh was cancelled (#89): iOS's background time is shorter than the
+    /// deadline, so a server that never answers would otherwise go first, and
+    /// use up all of it, every time.
     private func catchUpWithinDeadline(_ server: ServerSnapshot, _ topics: [SubscriptionSnapshot]) async -> SyncProblem? {
         do {
             let problem = try await withDeadline(serverDeadline) { await self.catchUp(server, topics) }
+            if Task.isCancelled {
+                slowServers.insert(server.id)
+                return nil
+            }
             slowServers.remove(server.id)
             return problem
-        } catch is CancellationError {
-            return nil
         } catch {
             slowServers.insert(server.id)
-            return SyncProblem(error)
+            return Task.isCancelled ? nil : SyncProblem(error)
         }
     }
 
@@ -197,6 +245,10 @@ final class SyncEngine {
         for subscription in topics {
             do {
                 let batch = try await pollSinceMarker(subscription, api)
+                // The last chance to stop: a topic's batch is written whole,
+                // so its marker never moves past a delete or clear that
+                // wasn't applied (#89).
+                try Task.checkCancellation()
                 try await apply(batch, to: subscription.id)
                 topicProblems[subscription.id] = nil
             } catch is CancellationError {

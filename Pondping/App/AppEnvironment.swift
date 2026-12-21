@@ -417,15 +417,17 @@ final class AppEnvironment {
             removeFiles: removeFiles,
             sendServerDeletes: { await deleteSync.send() }
         )
-        self.backgroundRefresh = BackgroundRefresh {
-            await sync.refresh()
-            await readSync.send()
-            await deleteSync.send()
-            await pruner.pruneIfDue()
-            if pushEnabled {
+        self.backgroundRefresh = BackgroundRefresh(steps: [
+            .stopping { await sync.refreshUntilCancelled() },
+            .leaving { await readSync.send() },
+            .leaving { await deleteSync.send() },
+            // One pass over the store, with no network to wait for.
+            .stopping { await pruner.pruneIfDue() },
+            .leaving {
+                guard pushEnabled else { return }
                 PushTokenBroker.shared.listen(Self.tokenHandler(push))
                 await push.keepFresh(registerForRemote: AppDelegate.registerForRemoteNotifications)
-            }
+            },
             // Awaited, and last (#33). Sync queues a sweep only when it wrote
             // something, and a message the extension already stored isn't
             // new to it, so files the extension left (over its 5 MB cap,
@@ -433,8 +435,8 @@ final class AppEnvironment {
             // here. Unawaited, the sweep was suspended with the app anyway.
             // Last, because it can take the rest of the task's time, and iOS
             // cancelling it leaves the files queued.
-            await attachments.downloadPending()
-        }
+            .stopping { await attachments.downloadPending() },
+        ])
         self.pushCheck = Self.makePushCheck(
             push: push,
             store: store,

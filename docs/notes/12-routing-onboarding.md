@@ -127,7 +127,8 @@ Written 2026-11-29. Builds on #8's deep link (`07-last-read.md`) and #12's push
 
 - `BGAppRefreshTask` `ca.pickysysadmin.Pondping.refresh` (the `fetch` mode plus the
   identifier are in `Pondping-Info.plist`), handled on the scene in `PondpingApp`, and
-  scheduled as the app leaves the front and at the end of each run. The earliest start is
+  scheduled as the app leaves the front and at the start of each run (#89,
+  `53-background-time.md`). The earliest start is
   30 minutes out; iOS decides the actual timing.
 - A run does `sync.refresh()` (every subscription's `?since=` catch-up, relay topics
   included, as a safety net), then `pruner.pruneIfDue()`, then `push.keepFresh`. It

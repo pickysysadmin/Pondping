@@ -86,8 +86,9 @@ struct PondpingApp: App {
         // push, and relay topics get a safety net. Also in
         // `Pondping-Info.plist`.
         .backgroundTask(.appRefresh(BackgroundRefresh.taskIdentifier)) { [environment] in
-            await environment.backgroundRefresh.run()
+            // The next one first: this one may be cut short (#89).
             await environment.backgroundRefresh.schedule()
+            await environment.backgroundRefresh.run()
         }
         #endif
     }
