@@ -76,13 +76,13 @@ final class SyncEngine {
     /// The cap applied after each write (#52). A parameter so tests can use
     /// a small one.
     private let messagesPerTopic: Int
-    /// The longest one server's catch-up may take in a refresh (#81). A
-    /// parameter so tests can use a short one.
+    /// The longest one server's catch-up may take in a refresh (#81) or
+    /// after a subscribe (#91). A parameter so tests can use a short one.
     private let serverDeadline: Duration
 
-    /// Servers whose catch-up ran out of time in the last refresh. The next
-    /// one polls them after every other server, so a server that trickles
-    /// its answers costs the others no more than one deadline, once (#81).
+    /// Servers whose last catch-up ran out of time. The next refresh polls
+    /// them after every other server, so a server that trickles its answers
+    /// costs the others no more than one deadline, once (#81).
     private var slowServers: Set<UUID> = []
 
     private var streamTasks: [UUID: Task<Void, Never>] = [:]
@@ -290,25 +290,33 @@ final class SyncEngine {
         }
     }
 
-    /// Catches up one topic that was just subscribed to: the server's cache
-    /// for it, then a fresh stream for its server so it joins the live
-    /// connection.
-    func didSubscribe(_ subscription: SubscriptionSnapshot) async {
-        await didSubscribe([subscription])
-    }
-
-    /// Several topics on one server, subscribed together by an import from
-    /// the account (#79): each catches up in turn, and the server's stream
-    /// reconnects once, not once a topic.
-    func didSubscribe(_ added: [SubscriptionSnapshot]) async {
-        guard let first = added.first,
-              let server = try? await subscriptions.server(id: first.serverID) else { return }
-        let topics = added.filter { $0.serverID == server.id }
-        if let problem = await catchUp(server, topics), state(for: server.id) != .live {
-            serverStates[server.id] = .failed(problem)
+    /// Catches up topics that were just subscribed to: the server's cache
+    /// for each in turn, then one fresh stream for the server, so they join
+    /// the live connection together (#79).
+    ///
+    /// They must all be on **one server**, `serverID`: a subscribe and an
+    /// import both work on one.
+    ///
+    /// Doesn't wait for any of it: only the tests wait for the returned task.
+    /// The Subscribe sheet used to stay up for the catch-up, a minute a topic
+    /// on a server that trickles its answers (#91). The catch-up gets the same
+    /// deadline as in a refresh (#81), so the stream always reconnects.
+    @discardableResult
+    func didSubscribe(_ added: [SubscriptionSnapshot], serverID: UUID) -> Task<Void, Never> {
+        // Shows the topics before their messages. On its own, because the
+        // app's reload ends with the relay registration, and neither the
+        // sheet nor the catch-up should wait for a slow relay.
+        Task { await didChangeStore() }
+        return Task {
+            guard let server = try? await subscriptions.server(id: serverID) else { return }
+            if let problem = await catchUpWithinDeadline(server, added), state(for: serverID) != .live {
+                serverStates[serverID] = .failed(problem)
+            }
+            await didChangeStore()
+            // Also forgets the state set above if the server was removed
+            // while this ran.
+            await reconnect(serverID: serverID)
         }
-        await didChangeStore()
-        await reconnect(serverID: server.id)
     }
 
     // MARK: - Live

@@ -59,6 +59,7 @@ server with twenty topics:
   most one deadline. Servers still run one after another, not all at once, because each
   poll can hold up to 16 MB in memory (#48). Running ten at once risked the jetsam kill
   #48 was about.
+  The catch-up after a subscribe skipped this until #91 (`54-subscribe-without-waiting.md`).
 - **Attachments:** automatic downloads get `AttachmentDownloader.automaticDeadline`:
   a minute plus `maxBytes` at 256 KB/s, never past 30 minutes. A server whose download
   runs out sits out the rest of the pass, and its files go after every other server's

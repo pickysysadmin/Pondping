@@ -103,6 +103,9 @@ final class SubscriptionManager {
     private let didChangeStore: @MainActor () async -> Void
     /// Handed what a removal deleted, so its attachment files go too (#10).
     private let didRemove: @MainActor (RemovalResult) -> Void
+    /// The longest an import's access checks may take, all together (#91).
+    /// A parameter so tests can use a short one.
+    private let importCheckDeadline: Duration
 
     init(
         subscriptions: any SubscriptionStore,
@@ -111,7 +114,8 @@ final class SubscriptionManager {
         makeAPI: @escaping NtfyAPIFactory,
         sync: SyncEngine,
         didChangeStore: @escaping @MainActor () async -> Void = {},
-        didRemove: @escaping @MainActor (RemovalResult) -> Void = { _ in }
+        didRemove: @escaping @MainActor (RemovalResult) -> Void = { _ in },
+        importCheckDeadline: Duration = NtfyClient.requestDeadline
     ) {
         self.subscriptions = subscriptions
         self.messages = messages
@@ -120,6 +124,7 @@ final class SubscriptionManager {
         self.sync = sync
         self.didChangeStore = didChangeStore
         self.didRemove = didRemove
+        self.importCheckDeadline = importCheckDeadline
     }
 
     // MARK: - Servers
@@ -191,6 +196,9 @@ final class SubscriptionManager {
     /// it, because a subscription that can never sync is worse than an error
     /// now. A network failure doesn't: the topic is added and syncs when the
     /// server is back, as ntfy's own apps do.
+    ///
+    /// Returns once the topic is stored. The sidebar reloads and its
+    /// messages arrive afterwards (#91).
     func subscribe(topic rawTopic: String, serverID: UUID, displayName: String? = nil) async throws -> SubscriptionSnapshot {
         let topic = rawTopic.trimmingCharacters(in: .whitespacesAndNewlines)
         guard NtfyTopic.isValid(topic) else { throw NtfyError.invalidTopic(topic) }
@@ -206,7 +214,7 @@ final class SubscriptionManager {
         if let displayName {
             try await subscriptions.rename(subscriptionID: subscription.id, to: displayName)
         }
-        await sync.didSubscribe(subscription)
+        sync.didSubscribe([subscription], serverID: serverID)
         return try await subscriptions.subscription(id: subscription.id) ?? subscription
     }
 
@@ -219,13 +227,36 @@ final class SubscriptionManager {
     }
 
     /// Only 401 and 403 count. A network failure is let through, for the
-    /// reason `subscribe` gives.
-    private func checkAccess(to topic: String, on url: NtfyServerURL, credentials: NtfyCredentials?) async throws(SyncProblem) {
+    /// reason `subscribe` gives. Returns whether the server could be reached,
+    /// so an import knows not to wait for it again (#91).
+    @discardableResult
+    private func checkAccess(to topic: String, on url: NtfyServerURL, credentials: NtfyCredentials?) async throws(SyncProblem) -> Bool {
         do {
             _ = try await makeAPI(url, credentials).poll(topics: [topic], since: .latest)
+            return true
         } catch {
             let problem = SyncProblem(error)
             if problem == .unauthorized || problem == .forbidden { throw problem }
+            return problem != .unreachable
+        }
+    }
+
+    /// `checkAccess`, cut off at `deadline` for an import (#91). Running out
+    /// of time counts as not reached.
+    private func checkAccess(
+        to topic: String,
+        on url: NtfyServerURL,
+        credentials: NtfyCredentials?,
+        until deadline: ContinuousClock.Instant
+    ) async throws(SyncProblem) -> Bool {
+        do {
+            return try await withDeadline(ContinuousClock.now.duration(to: deadline)) {
+                try await self.checkAccess(to: topic, on: url, credentials: credentials)
+            }
+        } catch let problem as SyncProblem {
+            throw problem
+        } catch {
+            return false
         }
     }
 
@@ -295,6 +326,13 @@ final class SubscriptionManager {
     /// and is reported), and the account's display name as the local name.
     /// They catch up together and the server's stream reconnects once.
     ///
+    /// The access checks share one deadline, as long as a single subscribe's
+    /// check, and stop at the first that can't reach the server. The topics
+    /// left are added unchecked, as `subscribe` does when the server is away.
+    /// Checking each regardless cost a timeout a topic (#91). The deadline is
+    /// needed as well: a trickled answer is cut short and kept
+    /// (`BodyOverflow.truncate`), so it takes a minute and still succeeds.
+    ///
     /// Topics only ever come from `accountImport`, already held to the added
     /// origin, so this takes the server's ID and nothing from the entry
     /// decides where a request goes.
@@ -306,13 +344,17 @@ final class SubscriptionManager {
         let stored = server.authKind == .none ? nil : (try? credentials.load(for: url)) ?? nil
         var added: [SubscriptionSnapshot] = []
         var failures: [ImportFailure] = []
+        let deadline = ContinuousClock.now + importCheckDeadline
+        var isChecking = true
         for entry in entries {
             guard NtfyTopic.isValid(entry.topic) else {
                 failures.append(ImportFailure(topic: entry.topic, problem: .other("Not a valid topic name.")))
                 continue
             }
             do {
-                try await checkAccess(to: entry.topic, on: url, credentials: stored)
+                if isChecking {
+                    isChecking = try await checkAccess(to: entry.topic, on: url, credentials: stored, until: deadline)
+                }
                 let subscription = try await subscriptions.addSubscription(topic: entry.topic, serverID: serverID)
                 if let name = NtfyAccount.boundedName(entry.displayName) {
                     try await subscriptions.rename(subscriptionID: subscription.id, to: name)
@@ -323,7 +365,7 @@ final class SubscriptionManager {
             }
         }
         if !added.isEmpty {
-            await sync.didSubscribe(added)
+            sync.didSubscribe(added, serverID: serverID)
         }
         return failures
     }

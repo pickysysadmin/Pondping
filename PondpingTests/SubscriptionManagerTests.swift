@@ -175,7 +175,7 @@ struct SubscriptionManagerTests {
 
         #expect(subscription.topic == "alerts")
         #expect(subscription.displayName == "Alerts")
-        #expect(try await store.lastMessageID(for: subscription.id) == "cached")
+        #expect(try await eventually { try await store.lastMessageID(for: subscription.id) == "cached" })
     }
 
     @Test("A refused topic isn't added; an unreachable server doesn't block it")
@@ -191,6 +191,20 @@ struct SubscriptionManagerTests {
         stub.pollHandler = { _ in throw URLError(.notConnectedToInternet) }
         _ = try await manager.subscribe(topic: "later", serverID: server.id)
         #expect(try await store.subscriptions().map(\.topic) == ["later"])
+    }
+
+    @Test("Subscribing returns while the server is still answering the catch-up (#91)", .timeLimit(.minutes(1)))
+    func subscribeDoesNotWaitForCatchUp() async throws {
+        let server = try await manager.addServer(try await manager.testConnection(address: "ntfy.example.com", auth: .none))
+        // The access check answers. The catch-up would outlast the time limit.
+        stub.pollGate = { poll in
+            if poll.since == .all { try await Task.sleep(for: .seconds(3600)) }
+        }
+
+        _ = try await manager.subscribe(topic: "alerts", serverID: server.id)
+
+        #expect(try await store.subscriptions().map(\.topic) == ["alerts"])
+        #expect(await eventually { stub.polls.map(\.since) == [.latest, .all] })
     }
 
     @Test("An invalid topic name is rejected before any request")

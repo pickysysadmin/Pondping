@@ -504,7 +504,7 @@ struct SyncEngineTests {
         #expect(!engine.isLive)
 
         let added = try await store.addSubscription(topic: "new", serverID: server.id)
-        await engine.didSubscribe(added)
+        await engine.didSubscribe([added], serverID: server.id).value
         #expect(stub.streams.count == 1)
         #expect(stub.polls.map(\.topics) == [["new"]], "the new topic is still caught up")
     }
@@ -515,10 +515,55 @@ struct SyncEngineTests {
         await engine.startLive()
 
         let added = try await store.addSubscription(topic: "new", serverID: server.id)
-        await engine.didSubscribe(added)
+        await engine.didSubscribe([added], serverID: server.id).value
 
         #expect(stub.streams.count == 2)
         #expect(stub.streams.last?.topics == ["alerts", "backups", "new"])
+    }
+
+    @Test("Subscribing doesn't wait for the catch-up, which has a deadline of its own (#91)", .timeLimit(.minutes(1)))
+    func subscribeToSlowServer() async throws {
+        let other = try await store.addServer(try NtfyServerURL("https://other.example.com"), authKind: .none, usesRelay: true)
+        _ = try await store.addSubscription(topic: "news", serverID: other.id)
+        let added = try await store.addSubscription(topic: "new", serverID: server.id)
+        // A trickle: nothing ends it but cancellation.
+        stub.pollGate = { poll in
+            if poll.topics == ["new"] { try await Task.sleep(for: .seconds(3600)) }
+        }
+        var reloads = 0
+        let engine = SyncEngine(
+            subscriptions: store, messages: store, credentials: credentials, makeAPI: stub.factory,
+            didChangeStore: { reloads += 1 }, serverDeadline: .milliseconds(300)
+        )
+
+        let catchUp = engine.didSubscribe([added], serverID: server.id)
+        #expect(await eventually { reloads == 1 }, "the topic shows before its catch-up ends")
+        #expect(engine.state(for: server.id) == .idle)
+
+        await catchUp.value
+        #expect(engine.state(for: server.id) == .failed(.unreachable))
+        #expect(reloads == 2)
+
+        let before = stub.polls.count
+        await engine.refresh()
+        #expect(stub.polls.dropFirst(before).first?.server == "https://other.example.com",
+                "the server that ran out of time goes last")
+    }
+
+    @Test("A slow catch-up after a subscribe still reopens the stream with the new topic (#91)", .timeLimit(.minutes(1)))
+    func slowSubscribeWhileLive() async throws {
+        stub.pollGate = { _ in try await Task.sleep(for: .seconds(3600)) }
+        let engine = SyncEngine(
+            subscriptions: store, messages: store, credentials: credentials, makeAPI: stub.factory,
+            serverDeadline: .milliseconds(300)
+        )
+        await engine.startLive()
+        let added = try await store.addSubscription(topic: "new", serverID: server.id)
+
+        await engine.didSubscribe([added], serverID: server.id).value
+
+        #expect(stub.streams.last?.topics == ["alerts", "backups", "new"])
+        engine.stopLive()
     }
 
     @Test("A server with no topics gets no stream")
@@ -680,7 +725,7 @@ struct SyncEngineHTTPTests {
         defer { StubURLProtocol.reset() }
         let engine = makeEngine()
 
-        await engine.didSubscribe(fresh)
+        await engine.didSubscribe([fresh], serverID: server.id).value
 
         #expect(polls == ["/fresh/json since=all"])
         #expect(engine.topicProblems[fresh.id] != nil)

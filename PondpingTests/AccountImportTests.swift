@@ -227,4 +227,58 @@ struct AccountImportTests {
         #expect(await eventually { stub.streams.last?.topics.sorted() == ["alerts", "deploys"] },
                 "the server's stream carries both topics")
     }
+
+    private func entries(_ topics: [String]) -> [NtfyAccount.Entry] {
+        topics.map { .init(baseURL: server.string, topic: $0) }
+    }
+
+    private var checkedTopics: [[String]] {
+        stub.polls.filter { $0.since == .latest }.map(\.topics)
+    }
+
+    @Test("An import from a server that never finishes its answers waits one deadline, not one a topic (#91)",
+          .timeLimit(.minutes(1)))
+    func slowServerImport() async throws {
+        let manager = SubscriptionManager(
+            subscriptions: store, messages: store, credentials: credentials,
+            makeAPI: stub.factory, sync: sync, importCheckDeadline: .milliseconds(300)
+        )
+        let server = try await addServer()
+        // The first check answers, so the deadline has to cover them all.
+        stub.pollGate = { poll in
+            if poll.topics != ["a"] { try await Task.sleep(for: .seconds(3600)) }
+        }
+
+        let failures = try await manager.importTopics(entries(["a", "b", "c", "d"]), serverID: server.id)
+
+        #expect(failures.isEmpty)
+        #expect(try await store.subscriptions().map(\.topic).sorted() == ["a", "b", "c", "d"])
+        #expect(checkedTopics == [["a"], ["b"]], "the rest are added unchecked")
+    }
+
+    @Test("An import stops checking at the first topic that can't reach the server (#91)")
+    func unreachableServerImport() async throws {
+        let server = try await addServer()
+        stub.pollHandler = { _ in throw URLError(.timedOut) }
+
+        let failures = try await manager.importTopics(entries(["a", "b", "c"]), serverID: server.id)
+
+        #expect(failures.isEmpty)
+        #expect(try await store.subscriptions().count == 3)
+        #expect(checkedTopics == [["a"]])
+    }
+
+    @Test("A topic the server fails with an error doesn't stop the other checks (#91)")
+    func serverErrorKeepsChecking() async throws {
+        let server = try await addServer()
+        stub.pollHandler = { poll in
+            if poll.topics == ["secret"] { throw NtfyError.unauthorized(status: 403) }
+            throw NtfyError.httpFailure(status: 500)
+        }
+
+        let failures = try await manager.importTopics(entries(["a", "secret"]), serverID: server.id)
+
+        #expect(failures == [ImportFailure(topic: "secret", problem: .forbidden)])
+        #expect(try await store.subscriptions().map(\.topic) == ["a"])
+    }
 }
