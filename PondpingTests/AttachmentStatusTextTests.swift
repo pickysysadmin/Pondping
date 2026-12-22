@@ -64,6 +64,15 @@ struct AttachmentStatusTextTests {
                 == "Hosted on cdn.example. Downloading it sends a request to that host.")
     }
 
+    @Test("F-1e24cda169: an aged-out external file names its host, and doesn't say the server has it (#98)")
+    func f_1e24cda169_agedOut() {
+        #expect(text(.available(.agedOut), external)
+                == "Removed from this device by your attachment retention setting. Hosted on cdn.example. Downloading it sends a request to that host.")
+        #expect(text(.available(.agedOut), own)
+                == "Removed from this device by your attachment retention setting. The server still has it.")
+        #expect(text(.available(nil), external) == "Not downloaded yet. Hosted on cdn.example.")
+    }
+
     @Test("A file on the reader's own server reads as before")
     func ownServerUnchanged() {
         #expect(text(.local(file), own) == "Kept on this device.")

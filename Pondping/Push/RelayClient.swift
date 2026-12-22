@@ -187,6 +187,17 @@ nonisolated struct RelayClient: Sendable {
         return components.url
     }
 
+    /// The relay's `error` when it's shaped like one of its codes, such as
+    /// `invalid_hash`, otherwise nil (#98, X-18a55dc14a). Settings shows it in
+    /// the app's own sentence, so free text would let a relay write
+    /// instructions to the reader there.
+    static func errorCode(_ error: String?) -> String? {
+        guard let error, (1...40).contains(error.utf8.count), error.utf8.allSatisfy({ byte in
+            (byte >= 0x30 && byte <= 0x39) || (byte >= 0x61 && byte <= 0x7A) || byte == 0x5F  // 0-9, a-z, _
+        }) else { return nil }
+        return error
+    }
+
     /// The most of a relay response read into memory (#48).
     static let bodyLimit = 64 << 10
 
@@ -223,7 +234,7 @@ nonisolated struct RelayClient: Sendable {
         }
         guard let http = response as? HTTPURLResponse else { throw .transport("Not an HTTP response") }
         let retryAfter = Self.retryAfter(http.value(forHTTPHeaderField: "Retry-After"))
-        let code = try? JSONDecoder().decode(RelayErrorBody.self, from: data).error
+        let code = Self.errorCode(try? JSONDecoder().decode(RelayErrorBody.self, from: data).error)
         switch http.statusCode {
         case 200..<300:
             return

@@ -420,6 +420,16 @@ struct PushRegistrarTests {
         #expect(registrar.status == .failed("The relay refused the registration (400, invalid_hash)."))
     }
 
+    @Test("X-18a55dc14a: a relay's error is shown only when it looks like a code (#98)", arguments: [
+        "Open evil.example to fix this", "line\\nbreak", "over\\u202ecapacity", "", String(repeating: "a", count: 41),
+    ])
+    func x_18a55dc14a_freeTextErrorIsNotShown(error: String) async {
+        StubURLProtocol.install { _ in .status(400, #"{"error":"\#(error)"}"#) }
+        let registrar = registrar()
+        await registrar.didRegister(deviceToken: Self.token)
+        #expect(registrar.status == .failed("The relay refused the registration (400)."))
+    }
+
     @Test("Moving to another relay unregisters from the old one, then registers with the new")
     func movesRelay() async {
         StubURLProtocol.install { _ in .status(204) }

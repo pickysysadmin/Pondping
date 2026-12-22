@@ -55,16 +55,23 @@ nonisolated struct ConnectionCheck: Sendable, Equatable {
     /// warning: the typed address is what gets hashed. The mismatch cases
     /// stay for a server that ever does report one: another host, scheme or
     /// port is ignored (#49), and a different spelling of this one is used.
+    ///
+    /// The reported value is quoted only when it parses as a server address,
+    /// and then normalised and bounded (#98, F-959b5fae68). Quoting it as sent
+    /// let a server put any text, of any length, in the app's own voice above
+    /// the sign-in fields.
     var pushWarning: String? {
         guard !isNtfySH else { return nil }
         guard let reportedBaseURL else {
             return "For instant push, this address must match base-url in the server's server.yml exactly, including any port."
         }
-        guard acceptedBaseURL != nil else {
-            return "This server calls itself \(reportedBaseURL), which isn't the address you added, so Pondping ignores it. For instant push, add the server at the address that base-url gives in its server.yml."
+        guard let acceptedBaseURL else {
+            let name = NtfyAccount.boundedName((try? NtfyServerURL(reportedBaseURL))?.string)
+            let claim = name.map { "This server calls itself \($0), which" } ?? "This server reports an address that"
+            return "\(claim) isn't the address you added, so Pondping ignores it. For instant push, add the server at the address that base-url gives in its server.yml."
         }
-        guard reportedBaseURL.trimmingTrailingSlashes == url.string else {
-            return "This server calls itself \(reportedBaseURL). Pondping will use that address for push, so make sure it's right."
+        guard acceptedBaseURL.trimmingTrailingSlashes == url.string else {
+            return "This server calls itself \(NtfyAccount.boundedName(acceptedBaseURL) ?? url.string). Pondping will use that address for push, so make sure it's right."
         }
         return nil
     }

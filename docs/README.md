@@ -79,6 +79,7 @@ outline is eric/Pondping#1.
 | `56-http-action-confirmation.md` | An http action does what its confirmation says (#95): the methods accepted, and why a publisher's `Host` header is dropped |
 | `57-add-server-sign-in.md` | A sign-in stays with the server it was typed for (#96): pasted links, adding a server again, and Cancel stopping a pending add, subscribe or import |
 | `58-private-sessions.md` | Sessions that keep nothing (#97): one factory with no cookies, cache or credential storage, and the check that every session uses it; clearing what earlier builds left in the shared cache; the extension invalidating its session; what CFNetwork was measured to keep |
+| `59-shown-hosts.md` | Hosts and other people's text on screen (#98): what `URLComponents` already does with an escaped host on OS 27, the IPv6 zone it lets through, and why refusing every `%` would lock out international names; attachment hosts shown with their escapes; the reported `base_url`, refused link text and relay error codes bounded; a padded `base_url` trimmed |
 | `server-setup.md` | For ntfy server admins: `upstream-base-url`, why `base-url` must match the address users type, the trade-off with the official iOS app, privacy, load, and checking it works |
 
 ## Conventions

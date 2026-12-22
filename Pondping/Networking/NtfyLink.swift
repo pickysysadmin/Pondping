@@ -60,7 +60,7 @@ nonisolated struct NtfyLink: Sendable, Hashable, Identifiable {
         else { throw .notALink }
 
         let scheme = rawScheme.lowercased()
-        guard ["ntfy", "https", "http"].contains(scheme) else { throw .unsupportedScheme(rawScheme) }
+        guard ["ntfy", "https", "http"].contains(scheme) else { throw .unsupportedScheme(Self.shown(rawScheme)) }
         // Credentials in a link would end up in the Keychain without the
         // reader typing them, and a fragment means it's a page, not a topic.
         guard components.user == nil, components.password == nil, components.fragment == nil,
@@ -74,7 +74,7 @@ nonisolated struct NtfyLink: Sendable, Hashable, Identifiable {
         guard segments.count == 1 else { throw .notOneTopic }
         let topic = String(first)
         guard NtfyTopic.isValid(topic), !Self.reservedPaths.contains(topic.lowercased()) else {
-            throw .invalidTopic(topic.removingPercentEncoding ?? topic)
+            throw .invalidTopic(Self.shown(topic))
         }
 
         let query = Self.queryValues(components)
@@ -94,6 +94,14 @@ nonisolated struct NtfyLink: Sendable, Hashable, Identifiable {
         // Bounded here, not when it's stored, so the name in the sheet's
         // field is the one the reader confirms (#86).
         self.init(server: server, topic: topic, displayName: NtfyAccount.boundedName(query["display"]))
+    }
+
+    /// A refused part of the link, as its message quotes it: decoded, and held
+    /// to the same bound as a display name, since whoever wrote the link chose
+    /// it (#98, F-4a91a1f4bb). One that decodes to nothing visible stays
+    /// encoded, so the message still says what was wrong.
+    private static func shown(_ part: String) -> String {
+        NtfyAccount.boundedName(part.removingPercentEncoding) ?? NtfyAccount.boundedName(part) ?? ""
     }
 
     /// Paths an ntfy server serves its own pages and API from, which its

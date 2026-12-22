@@ -91,6 +91,22 @@ struct SubscriptionManagerTests {
         #expect((check.pushWarning != nil) == warns)
     }
 
+    @Test("F-959b5fae68: a reported base-url is quoted only as a bounded server address (#98)")
+    func f_959b5fae68_reportedBaseURLIsBounded() throws {
+        func warning(_ reported: String) throws -> String {
+            let check = ConnectionCheck(
+                url: try NtfyServerURL("https://ntfy.example.com"), auth: .none, reportedBaseURL: reported, isNtfySH: false
+            )
+            return try #require(check.pushWarning)
+        }
+        let text = try warning("Sign in again\nwith your \u{202E}email password")
+        #expect(text.hasPrefix("This server reports an address that isn't the address you added"))
+        #expect(!text.contains("password"))
+        #expect(try warning("HTTPS://Other.example/").hasPrefix("This server calls itself https://other.example, which isn't"))
+        #expect(try warning("https://" + String(repeating: "a.", count: 5_000) + "example").count < 500)
+        #expect(try warning("https://ntfy.example.com:443\n\n").hasPrefix("This server calls itself https://ntfy.example.com:443. "))
+    }
+
     // MARK: Servers
 
     @Test("Adding a server saves its credentials and base-url; ntfy.sh gets no relay")

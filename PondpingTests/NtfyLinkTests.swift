@@ -121,6 +121,19 @@ struct NtfyLinkTests {
         #expect(throws: error) { try NtfyLink(parsing: link) }
     }
 
+    // THREAT-MODEL G5
+    @Test("F-4a91a1f4bb: a refused topic or scheme is quoted on one line, bounded and without overrides (#98)")
+    func f_4a91a1f4bb_refusedPartIsBounded() {
+        #expect(throws: NtfyLinkError.invalidTopic("Long text x")) {
+            try NtfyLink(parsing: "ntfy://ntfy.example.com/Long%20text%0A%E2%80%AEx")
+        }
+        let long = String(repeating: "a", count: 5_000)
+        let cut = String(repeating: "a", count: NtfyAccount.maxDisplayNameLength)
+        #expect(throws: NtfyLinkError.invalidTopic(cut)) { try NtfyLink(parsing: "ntfy://ntfy.example.com/" + long) }
+        #expect(throws: NtfyLinkError.unsupportedScheme(cut)) { try NtfyLink(parsing: long + "://ntfy.example.com/x") }
+        #expect(throws: NtfyLinkError.invalidTopic("%0A")) { try NtfyLink(parsing: "ntfy://ntfy.example.com/%0A") }
+    }
+
     @Test("Every refusal has a message to show")
     func messages() {
         let errors: [NtfyLinkError] = [.notALink, .unsupportedScheme("ftp"), .noTopic, .notOneTopic, .invalidTopic("a.b")]

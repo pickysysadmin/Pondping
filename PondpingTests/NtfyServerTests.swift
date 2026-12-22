@@ -125,6 +125,55 @@ struct NtfyServerTests {
         #expect(throws: NtfyError.invalidServerURL(input)) { try NtfyServerURL(input) }
     }
 
+    // THREAT-MODEL I1, I26
+    @Test("F-ef96530ca4, F-60e4618721: ntfy.sh with an escaped host is stored as ntfy.sh, never as another server (#98)",
+          arguments: ["https://ntfy%2Esh", "ntfy%2esh", "https://%6Etfy.sh", "https://ntfy%E3%80%82sh", "https://nt%EF%BD%86y.sh:443"])
+    func f_ef96530ca4_escapedNtfySH(address: String) throws {
+        let url = try NtfyServerURL(address)
+        #expect(url.isNtfySH)
+        #expect(!url.string.contains("%"))
+        let link = try NtfyLink(parsing: address.contains("://") ? address + "/mytopic" : "ntfy://" + address + "/mytopic")
+        #expect(link.server.isNtfySH)
+    }
+
+    // THREAT-MODEL I1
+    @Test("X-486c11c426: a host that decodes to control, bidi or space characters is refused, an IPv6 zone included (#98)",
+          arguments: [
+            "https://a%0Ab.example", "https://a%E2%80%AEb.example", "https://a%20b.example", "https://a%2Fb.example",
+            "https://[::1%25%0A%E2%80%AEx]", "https://[fe80::1%25en0%20x]", "https://[fe80::1%25]",
+          ])
+    func x_486c11c426_escapedHostIsRefused(address: String) {
+        #expect(throws: NtfyError.invalidServerURL(address)) { try NtfyServerURL(address) }
+        #expect(throws: NtfyLinkError.notALink) { try NtfyLink(parsing: address + "/mytopic") }
+    }
+
+    /// `percentEncodedHost` escapes these, so refusing any `%` in it, as the
+    /// audit suggested, would have locked their servers out.
+    @Test("International names and an IPv6 zone still work (#98)", arguments: [
+        ("https://b\u{FC}cher.example", "https://xn--bcher-kva.example"),
+        ("https://xn--bcher-kva.example", "https://xn--bcher-kva.example"),
+        ("https://b%C3%BCcher.example", "https://xn--bcher-kva.example"),
+        ("http://[fe80::1%25en0]:8080", "http://[fe80::1%25en0]:8080"),
+    ])
+    func internationalHosts(address: String, expected: String) throws {
+        let url = try NtfyServerURL(address)
+        #expect(url.string == expected)
+        #expect(try NtfyServerURL(url.string) == url, "a stored address reads back the same")
+    }
+
+    // THREAT-MODEL G4
+    @Test("X-2925c00a0b: a padded base_url is kept without its padding, and an oversized one isn't kept (#98)")
+    func x_2925c00a0b_paddedBaseURL() throws {
+        let added = try NtfyServerURL("https://ntfy.example.com")
+        #expect(NtfyServer.acceptedBaseURL("  https://ntfy.example.com:443 \n", addedAs: added) == "https://ntfy.example.com:443")
+
+        // As a row stored before #98 holds it.
+        let padded = "https://ntfy.example.com:443" + String(repeating: " ", count: 1 << 20)
+        #expect(NtfyServer.acceptedBaseURL(padded, addedAs: added) == nil)
+        let config = try JSONDecoder().decode(NtfyServerConfig.self, from: JSONEncoder().encode(["base_url": padded]))
+        #expect(config.baseURL == nil)
+    }
+
     @Test("Two spellings of one server are equal, and round-trip through Codable")
     func equalityAndCoding() throws {
         let a = try NtfyServerURL("NTFY.example.com/")

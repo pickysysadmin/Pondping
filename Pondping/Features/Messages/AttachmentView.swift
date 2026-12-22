@@ -137,6 +137,10 @@ struct AttachmentSection: View {
     /// download without credentials follows redirects anywhere, as a browser
     /// does, and this line describes the link the reader chose, which is
     /// what they were asked about before the tap.
+    ///
+    /// Every state that offers Download names it too (#98, F-1e24cda169). An
+    /// aged-out file said "The server still has it", so one tap contacted a
+    /// publisher's host the reader took for their own server.
     nonisolated static func statusText(
         for state: AttachmentState,
         attachment: AttachmentSnapshot,
@@ -147,8 +151,11 @@ struct AttachmentSection: View {
         guard case .external(let host) = origin else { return text }
         switch state {
         case .local: return "\(text) Downloaded from \(host)."
-        case .waitingForWiFi, .failed: return "\(text) Hosted on \(host)."
-        default: return text
+        case .available(.external): return text
+        case .available(.agedOut):
+            return "Removed from this device by your attachment retention setting. Hosted on \(host). Downloading it sends a request to that host."
+        case .available, .waitingForWiFi, .failed: return "\(text) Hosted on \(host)."
+        case .downloading, .expired, .removed: return text
         }
     }
 

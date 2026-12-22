@@ -48,8 +48,33 @@ nonisolated struct NtfyServerURL: Sendable, Hashable, Codable, CustomStringConve
         // decoded `host` setter would reject.
         components.percentEncodedHost = components.percentEncodedHost?.lowercased()
         components.path = ""
-        guard let canonical = components.string else { throw .invalidServerURL(input) }
+        // Setting the host above also decodes and normalises it on OS 27:
+        // `ntfy%2Esh` becomes `ntfy.sh`, and a host that decodes to a newline
+        // or a bidi override leaves no `string`. That isn't documented, and
+        // an IPv6 zone skips it, so the result is checked (#98).
+        guard let canonical = components.string,
+              let canonicalHost = URLComponents(string: canonical)?.encodedHost,
+              Self.isPlainHost(canonicalHost)
+        else { throw .invalidServerURL(input) }
         self.string = canonical
+    }
+
+    /// Whether a host has no percent escape left, apart from the `%25` before
+    /// a link-local IPv6 address's zone (`[fe80::1%25en0]`), which must be a
+    /// plain interface name (#98, X-486c11c426). An escape would let one host
+    /// have two spellings, so `isNtfySH` could miss ntfy.sh, and
+    /// `displayName` would show it decoded, line breaks and all.
+    ///
+    /// Pass it `encodedHost`, not `percentEncodedHost`, which escapes every
+    /// international name, even one written as `xn--…`.
+    private static func isPlainHost(_ host: String) -> Bool {
+        guard host.contains("%") else { return true }
+        guard host.hasPrefix("["), host.hasSuffix("]"), let mark = host.range(of: "%25") else { return false }
+        let zone = host[mark.upperBound...].dropLast()
+        return !host[..<mark.lowerBound].contains("%") && !zone.isEmpty && zone.utf8.allSatisfy { byte in
+            (byte >= 0x30 && byte <= 0x39) || (byte >= 0x61 && byte <= 0x7A)  // 0-9, a-z
+                || byte == 0x2D || byte == 0x2E || byte == 0x5F                // - . _
+        }
     }
 
     var url: URL { URL(string: string)! }
@@ -204,8 +229,9 @@ nonisolated struct NtfyServerConfig: Decodable, Sendable, Equatable {
 
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        // One too long to be an address counts as not reported (#98).
         let base = try c.decodeIfPresent(String.self, forKey: .baseURL) ?? ""
-        baseURL = base.isEmpty ? nil : base
+        baseURL = base.isEmpty || base.utf8.count > NtfyAccount.maxBaseURLBytes ? nil : base
         enableLogin = try c.decodeIfPresent(Bool.self, forKey: .enableLogin) ?? false
         requireLogin = try c.decodeIfPresent(Bool.self, forKey: .requireLogin) ?? false
         enableSignup = try c.decodeIfPresent(Bool.self, forKey: .enableSignup) ?? false
@@ -428,11 +454,17 @@ nonisolated struct NtfyServer: Sendable, Equatable {
     ///
     /// This is checked where the value is read, not only where it's stored,
     /// so a row stored before #49 is held to the same rule.
+    ///
+    /// Trimmed and bounded (#98, X-2925c00a0b). The result is hashed for every
+    /// topic on each registration check and each push, and the parser ignores
+    /// surrounding whitespace, so a server could pad its address to 1 MiB.
     static func acceptedBaseURL(_ reported: String?, addedAs added: NtfyServerURL) -> String? {
-        guard let reported, reported.contains("://"),
-              let parsed = try? NtfyServerURL(reported),
+        guard let reported, reported.utf8.count <= NtfyAccount.maxBaseURLBytes else { return nil }
+        let trimmed = reported.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.contains("://"),
+              let parsed = try? NtfyServerURL(trimmed),
               parsed.hasSameOrigin(as: added) else { return nil }
-        return reported
+        return trimmed
     }
 
     func topicHash(_ topic: String) -> String {
