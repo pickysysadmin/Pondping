@@ -136,6 +136,38 @@ struct MessageTextTests {
     }
 
     // THREAT-MODEL I19
+    @Test("F-4a2b291ca2, F-a90e260fd4: a method that isn't one of HTTP's gets no button and no request (#95)", arguments: [
+        "GET request to safe.example. Sends a", "SAFE.EXAMPLE", "GET\n", "PO ST", "BREW", "TRACE", "CONNECT",
+    ])
+    func f_4a2b291ca2_unknownMethodsAreRefused(method: String) {
+        let action = NtfyAction(kind: .http, label: "Go", url: "https://evil.example/x", method: method)
+        if method.trimmingCharacters(in: .whitespacesAndNewlines) == "GET" {
+            #expect(action.httpRequest()?.httpMethod == "GET")
+        } else {
+            #expect(action.httpRequest() == nil)
+            #expect(!action.isShown)
+        }
+    }
+
+    // THREAT-MODEL I19
+    @Test("Every method ntfy's clients send still works (#95)", arguments: ["GET", "HEAD", "post", "Put", "PATCH", "delete", "OPTIONS"])
+    func knownMethodsAreSent(method: String) {
+        let action = NtfyAction(kind: .http, label: "Go", url: "https://a.example/x", method: method)
+        #expect(action.httpRequest()?.httpMethod == method.uppercased())
+        #expect(action.isShown)
+    }
+
+    // THREAT-MODEL I19
+    @Test("F-60ee4def90: a publisher's Host header is dropped, so the request goes where the confirmation says (#95)",
+          arguments: ["Host", "host", " HOST "])
+    func f_60ee4def90_hostHeaderIsDropped(field: String) throws {
+        let action = NtfyAction(kind: .http, label: "Go", url: "https://a.example/x",
+                                headers: [field: "other.example", "X-Token": "abc"])
+        let request = try #require(action.httpRequest())
+        #expect(request.allHTTPHeaderFields == ["X-Token": "abc"])
+    }
+
+    // THREAT-MODEL I19
     @Test("The confirmation names the method and host before anything is sent")
     func confirmationText() {
         let action = NtfyAction(kind: .http, label: "Open garage", url: "https://home.example/garage", method: "PUT")

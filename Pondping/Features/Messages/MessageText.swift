@@ -129,7 +129,8 @@ nonisolated extension NtfyAction {
     var isShown: Bool {
         switch kind {
         case .view, .copy: true
-        case .http: url.flatMap(URL.init(string:))?.isWebURL == true
+        // Whatever can't be sent gets no button, an odd method included (#95).
+        case .http: httpRequest() != nil
         case .broadcast, .unknown: false
         }
     }
@@ -138,12 +139,21 @@ nonisolated extension NtfyAction {
     /// **POST** unless a method is given, the publisher's headers and body as
     /// is, and nothing of Pondping's own. In particular the server's
     /// credentials are never attached. The action's URL can be any host.
+    ///
+    /// Two of the publisher's fields could make the confirmation lie, so both
+    /// are held to what it says (#95). The method is shown in it, and
+    /// `URLRequest` takes any string, so "GET request to safe.example. Sends
+    /// a" put a host of the publisher's choosing in front of the real one: a
+    /// method that isn't in `httpMethods` is refused. A `Host` header would
+    /// reach another site on the confirmed server, so it's dropped.
     func httpRequest() -> URLRequest? {
         guard kind == .http, let string = url, let url = URL(string: string), url.isWebURL else { return nil }
         var request = URLRequest(url: url)
-        let method = method?.trimmingCharacters(in: .whitespaces).uppercased() ?? ""
+        let method = method?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() ?? ""
+        guard method.isEmpty || Self.httpMethods.contains(method) else { return nil }
         request.httpMethod = method.isEmpty ? "POST" : method
-        for (field, value) in headers {
+        for (field, value) in headers
+            where field.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != "host" {
             request.setValue(value, forHTTPHeaderField: field)
         }
         if let body, !body.isEmpty {
@@ -151,6 +161,11 @@ nonisolated extension NtfyAction {
         }
         return request
     }
+
+    /// The methods an `http` action may use. A list rather than HTTP's token
+    /// rule, because `SAFE.EXAMPLE` is a valid token. TRACE and CONNECT are
+    /// left out: neither is something a button would do.
+    static let httpMethods: Set<String> = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 }
 
 nonisolated extension URL {
