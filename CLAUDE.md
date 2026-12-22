@@ -96,9 +96,9 @@ processes.
 - Run macOS UI tests (`scripts/run-tests.sh ui mac`) only with Eric at the machine. "Timed
   out while enabling automation mode" means nobody answered the permission prompt. Ask
   whether he's there before writing macOS off.
-- On macOS 27, `XCUIElement.tap()` is silently dropped. Use `click()` on the Mac. Once
-  `PondpingUITests` has shared support code, add a `tapOrClick()` helper like Pondscroll's
-  and press everything through it.
+- On macOS 27, `XCUIElement.tap()` is silently dropped. Press controls
+  through `tapOrClick()` (`PondpingUITests/UITestSupport.swift`), which clicks on the Mac and
+  taps everywhere else.
 - Answer Apple API questions from the developer.apple.com doc JSON and Xcode's
   `RunCodeSnippet` before asking Eric to try something on a device.
 
@@ -237,3 +237,8 @@ it stays current across Xcode updates. Don't export or copy skills by hand, and 
    (#2)`, then push to `origin main`. Keep one commit per issue, so a bad one can be
    reverted on its own.
 6. Close the issue with `gt issue close <n>` and tick it in #20.
+
+Eric has approved steps 5 and 6 in advance: once the tests are green, commit, push to
+`origin main`, close the issue and tick it in #20 without asking. For those actions this
+overrides the `gt` skill's rule to ask first. It doesn't cover force pushes, history
+rewrites, deleting branches or anything on GitHub.
