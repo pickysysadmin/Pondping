@@ -357,6 +357,10 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   `PondpingTests/HostileServerTests.swift` and the tests it points to pin each case (#55).
 - G5 A name somebody else chose is shown without the characters that reorder the text around it (U+202A–202E,
   U+2066–2069): an attachment's name, an action's label, and a topic name from a link or an account (#93).
-  Enforced: `Pondping/Networking/UntrustedText.swift` `removingBidiControls`;
+  An external attachment's host is shown with its percent escapes, a server's reported `base_url` only as a
+  parsed address, and a relay's error only as a short code (#98). Enforced: `Pondping/Networking/UntrustedText.swift` `removingBidiControls`;
   `Pondping/Persistence/Snapshots.swift` `AttachmentSnapshot`; `Pondping/Networking/NtfyMessage.swift`
-  `NtfyAction`; `Pondping/Networking/NtfyServer.swift` `boundedName`.
+  `NtfyAction`; `Pondping/Networking/NtfyServer.swift` `boundedName`;
+  `Pondping/Attachments/AttachmentPolicy.swift` `shownHost`;
+  `Pondping/Features/Subscriptions/SubscriptionManager.swift` `pushWarning`; `Pondping/Push/RelayClient.swift`
+  `errorCode`.

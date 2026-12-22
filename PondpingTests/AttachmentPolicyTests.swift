@@ -237,6 +237,7 @@ struct AttachmentPolicyTests {
         #expect(AttachmentOrigin.of(reported, serverAddresses: ["http://10.0.0.2", "https://ntfy.example.com"]) == .server)
     }
 
+    // THREAT-MODEL G5
     @Test("X-28eae8b5fc, X-8557839191: an external host is shown with its escapes, not decoded (#98)", arguments: [
         ("https://nas.local%0A%0A.evil.example/a.png", "nas.local%0A%0A.evil.example"),
         ("https://nas.local%20.evil.example/a.png", "nas.local%20.evil.example"),

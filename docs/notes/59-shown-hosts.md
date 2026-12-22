@@ -46,3 +46,6 @@ topic. It now returns the trimmed value and refuses anything over 2,048 bytes, a
 Named after the finding ids, in `NtfyServerTests`, `NtfyLinkTests`, `SubscriptionManagerTests`,
 `AttachmentPolicyTests`, `AttachmentStatusTextTests` and `PushRegistrarTests`. The escaped ntfy.sh
 test passes without this change too: it pins what the setter does.
+
+G5 in `THREAT-MODEL.md` states the rules for the attachment host, the reported `base_url` and the
+relay's error (approved by Eric), and their tests carry its tag.

@@ -91,6 +91,7 @@ struct SubscriptionManagerTests {
         #expect((check.pushWarning != nil) == warns)
     }
 
+    // THREAT-MODEL G5
     @Test("F-959b5fae68: a reported base-url is quoted only as a bounded server address (#98)")
     func f_959b5fae68_reportedBaseURLIsBounded() throws {
         func warning(_ reported: String) throws -> String {

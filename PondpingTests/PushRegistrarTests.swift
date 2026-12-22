@@ -420,6 +420,7 @@ struct PushRegistrarTests {
         #expect(registrar.status == .failed("The relay refused the registration (400, invalid_hash)."))
     }
 
+    // THREAT-MODEL G5
     @Test("X-18a55dc14a: a relay's error is shown only when it looks like a code (#98)", arguments: [
         "Open evil.example to fix this", "line\\nbreak", "over\\u202ecapacity", "", String(repeating: "a", count: 41),
     ])
