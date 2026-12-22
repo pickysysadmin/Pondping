@@ -32,27 +32,11 @@ struct AddServerView: View {
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.dismiss) private var dismiss
 
-    enum AuthChoice: String, CaseIterable, Identifiable {
-        case none, basic, token
-        var id: String { rawValue }
-        var title: String {
-            switch self {
-            case .none: "None"
-            case .basic: "Username & Password"
-            case .token: "Access Token"
-            }
-        }
-    }
-
-    /// The topic link this was opened with or had pasted into it.
-    @State private var link: NtfyLink?
-    @State private var address: String
+    @State private var form: AddServerForm
     @State private var pasteMessage: String?
-    @State private var authChoice = AuthChoice.none
-    @State private var username = ""
-    @State private var password = ""
-    @State private var token = ""
     @State private var isWorking = false
+    /// The test or add under way, so Cancel can stop it (F-84908525a8).
+    @State private var work: Task<Void, Never>?
     @State private var check: ConnectionCheck?
     @State private var problem: SyncProblem?
     /// The steps after the server is saved.
@@ -65,31 +49,15 @@ struct AddServerView: View {
     }
 
     init(link: NtfyLink? = nil) {
-        _link = State(initialValue: link)
-        _address = State(initialValue: link?.server.string ?? "")
+        _form = State(initialValue: AddServerForm(link: link))
     }
 
-    private var auth: ServerAuthInput {
-        switch authChoice {
-        case .none: .none
-        case .basic: .basic(username: username.trimmingCharacters(in: .whitespaces), password: password)
-        case .token: .token(token.trimmingCharacters(in: .whitespacesAndNewlines))
-        }
-    }
-
-    private var canSubmit: Bool {
-        guard !isWorking, !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-        switch authChoice {
-        case .none: return true
-        case .basic: return !username.trimmingCharacters(in: .whitespaces).isEmpty && !password.isEmpty
-        case .token: return !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
-    }
+    private var canSubmit: Bool { !isWorking && form.isComplete }
 
     var body: some View {
         NavigationStack(path: $path) {
             Form {
-                if let link {
+                if let link = form.link {
                     Section {
                         Label {
                             Text("To subscribe to \(link.topic), add its server first.")
@@ -104,6 +72,7 @@ struct AddServerView: View {
                     PasteButton(payloadType: String.self) { strings in
                         usePasted(strings.first ?? "")
                     }
+                    .disabled(isWorking)
                     .accessibilityIdentifier("addServer.paste")
                     if let pasteMessage {
                         Label(pasteMessage, systemImage: "exclamationmark.triangle.fill")
@@ -120,7 +89,7 @@ struct AddServerView: View {
                     // Hint text in `prompt:`, never the label (Pondscroll's
                     // AccountView explains why), with the label kept for
                     // VoiceOver.
-                    TextField("Server address", text: $address, prompt: Text("ntfy.example.com"))
+                    TextField("Server address", text: $form.address, prompt: Text("ntfy.example.com"))
                         .labelsHidden()
                         .textContentType(.URL)
                         #if os(iOS)
@@ -131,6 +100,7 @@ struct AddServerView: View {
                         // `labelsHidden()` took the label out of the tree on
                         // iOS 27, so VoiceOver read only the placeholder (#17).
                         .accessibilityLabel("Server address")
+                        .disabled(isWorking)
                         .accessibilityIdentifier("addServer.address")
                 } header: {
                     Text("Server")
@@ -139,46 +109,51 @@ struct AddServerView: View {
                 }
 
                 Section {
-                    Picker("Sign-in", selection: $authChoice) {
-                        ForEach(AuthChoice.allCases) { choice in
-                            Text(choice.title).tag(choice)
+                    // A test or an add speaks for the fields it started with,
+                    // so they hold still until it's done (F-b80b65c997).
+                    Group {
+                        Picker("Sign-in", selection: $form.authChoice) {
+                            ForEach(AddServerForm.AuthChoice.allCases) { choice in
+                                Text(choice.title).tag(choice)
+                            }
+                        }
+                        .labelsHidden()
+                        .accessibilityIdentifier("addServer.auth")
+
+                        switch form.authChoice {
+                        case .none:
+                            EmptyView()
+                        case .basic:
+                            TextField("Username", text: $form.username, prompt: Text("Username"))
+                                .labelsHidden()
+                                .textContentType(.username)
+                                #if os(iOS)
+                                .textInputAutocapitalization(.never)
+                                #endif
+                                .autocorrectionDisabled()
+                                .accessibilityIdentifier("addServer.username")
+                            SecureField("Password", text: $form.password, prompt: Text("Password"))
+                                .labelsHidden()
+                                .textContentType(.password)
+                                .accessibilityIdentifier("addServer.password")
+                        case .token:
+                            SecureField("Access token", text: $form.token, prompt: Text("tk_…"))
+                                .labelsHidden()
+                                .accessibilityIdentifier("addServer.token")
                         }
                     }
-                    .labelsHidden()
-                    .accessibilityIdentifier("addServer.auth")
-
-                    switch authChoice {
-                    case .none:
-                        EmptyView()
-                    case .basic:
-                        TextField("Username", text: $username, prompt: Text("Username"))
-                            .labelsHidden()
-                            .textContentType(.username)
-                            #if os(iOS)
-                            .textInputAutocapitalization(.never)
-                            #endif
-                            .autocorrectionDisabled()
-                            .accessibilityIdentifier("addServer.username")
-                        SecureField("Password", text: $password, prompt: Text("Password"))
-                            .labelsHidden()
-                            .textContentType(.password)
-                            .accessibilityIdentifier("addServer.password")
-                    case .token:
-                        SecureField("Access token", text: $token, prompt: Text("tk_…"))
-                            .labelsHidden()
-                            .accessibilityIdentifier("addServer.token")
-                    }
+                    .disabled(isWorking)
                 } header: {
                     Text("Sign-in")
                 } footer: {
-                    if let link {
+                    if let link = form.link {
                         Text("If \(link.topic) needs a sign-in, enter it here. Test Connection checks it can be read.")
                     }
                 }
 
                 Section {
                     Button {
-                        Task { await runTest() }
+                        work = Task { await runTest() }
                     } label: {
                         HStack {
                             Text("Test Connection")
@@ -199,28 +174,27 @@ struct AddServerView: View {
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel") {
+                        work?.cancel()
+                        dismiss()
+                    }
                         .accessibilityIdentifier("addServer.cancel")
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Add") { Task { await add() } }
+                    Button("Add") { work = Task { await add() } }
                         .disabled(!canSubmit)
                         .accessibilityIdentifier("addServer.add")
                 }
             }
             // A test describes the fields it ran with. Editing one makes the
             // result stale, and a stale "Connected" would be a lie.
-            .onChange(of: address) { check = nil; problem = nil }
-            .onChange(of: authChoice) { check = nil; problem = nil }
-            .onChange(of: username) { check = nil; problem = nil }
-            .onChange(of: password) { check = nil; problem = nil }
-            .onChange(of: token) { check = nil; problem = nil }
+            .onChange(of: form) { check = nil; problem = nil }
             .navigationDestination(for: Step.self) { step in
                 // The server is saved; going back to its form would suggest
                 // it isn't, so no step has a back button.
                 switch step {
                 case .subscribe(let server):
-                    SubscribeView(initialServerID: server.id, link: link, close: { dismiss() })
+                    SubscribeView(initialServerID: server.id, link: form.link, close: { dismiss() })
                         .navigationBarBackButtonHidden()
                 case .importTopics(let server, let found):
                     ImportTopicsView(serverID: server.id, preloaded: found) {
@@ -239,6 +213,9 @@ struct AddServerView: View {
                 }
             }
         }
+        // On the stack, not the form, which also disappears under the steps
+        // after it. For a sheet swiped away or closed with Escape.
+        .onDisappear { work?.cancel() }
         #if os(macOS)
         .frame(minWidth: 440, minHeight: 380)
         #endif
@@ -276,13 +253,20 @@ struct AddServerView: View {
     }
 
     /// A pasted link fills the address and keeps the topic for the step
-    /// after Add (#14).
+    /// after Add (#14). A server that's already added goes straight to that
+    /// step: adding it again would replace its sign-in (F-7f76aeb985).
     private func usePasted(_ text: String) {
         do {
             let pasted = try NtfyLink(parsing: text)
-            link = pasted
-            address = pasted.server.string
+            form.use(pasted)
             pasteMessage = nil
+            work = Task {
+                let servers = (try? await environment.store.servers()) ?? []
+                guard !Task.isCancelled, form.link == pasted,
+                      let added = servers.first(where: { (try? NtfyServerURL($0.baseURL)) == pasted.server })
+                else { return }
+                path = [.subscribe(added)]
+            }
         } catch {
             pasteMessage = error.message
         }
@@ -294,11 +278,15 @@ struct AddServerView: View {
     private func runTest() async -> ConnectionCheck? {
         isWorking = true
         defer { isWorking = false }
+        let tested = form
         do {
-            let result = try await environment.subscriptionManager.testConnection(address: address, auth: auth)
-            if let link {
+            let result = try await environment.subscriptionManager.testConnection(address: tested.address, auth: tested.auth)
+            if let link = tested.link {
                 try await environment.subscriptionManager.checkAccess(to: link.topic, with: result)
             }
+            // The fields are disabled meanwhile, but a result for other
+            // fields must never count, whatever let them change.
+            guard form == tested, !Task.isCancelled else { return nil }
             check = result
             problem = nil
             return result
@@ -327,7 +315,7 @@ struct AddServerView: View {
             problem = SyncProblem(error)
             return
         }
-        if link != nil {
+        if form.link != nil {
             path = [.subscribe(added)]
             return
         }

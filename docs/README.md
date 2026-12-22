@@ -77,6 +77,7 @@ outline is eric/Pondping#1.
 | `54-subscribe-without-waiting.md` | Subscribing and importing on a slow server (#91): the sheet closes once the topic is stored, with the catch-up under #81's server deadline and the relay registration not waited for; an import's access checks share one 60 s deadline and stop at the first that can't reach the server, and why both are needed |
 | `55-icon-quick-action.md` | Mark All as Read in the Home Screen icon's touch-and-hold menu (#94): why it always opens the app, and the App Shortcut that wouldn't; the scene delegate SwiftUI needs for it; cold launches and upgrades; the tests |
 | `56-http-action-confirmation.md` | An http action does what its confirmation says (#95): the methods accepted, and why a publisher's `Host` header is dropped |
+| `57-add-server-sign-in.md` | A sign-in stays with the server it was typed for (#96): pasted links, adding a server again, and Cancel stopping a pending add, subscribe or import |
 | `server-setup.md` | For ntfy server admins: `upstream-base-url`, why `base-url` must match the address users type, the trade-off with the official iOS app, privacy, load, and checking it works |
 
 ## Conventions

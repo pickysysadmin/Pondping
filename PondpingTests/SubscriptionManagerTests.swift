@@ -207,6 +207,56 @@ struct SubscriptionManagerTests {
         #expect(await eventually { stub.polls.map(\.since) == [.latest, .all] })
     }
 
+    @Test("F-7f76aeb985: adding a server again without a sign-in keeps the stored one (#96)")
+    func f_7f76aeb985_reAddingKeepsTheSignIn() async throws {
+        let url = try NtfyServerURL("private.example.com")
+        let first = try await manager.addServer(try await manager.testConnection(address: url.string, auth: .token("tk_1")))
+        let again = try await manager.addServer(try await manager.testConnection(address: url.string, auth: .none))
+        #expect(again.id == first.id)
+        #expect(again.authKind == .token)
+        #expect(try credentials.load(for: url) == .token("tk_1"))
+
+        // A new sign-in still replaces the old one.
+        _ = try await manager.addServer(try await manager.testConnection(address: url.string, auth: .token("tk_2")))
+        #expect(try credentials.load(for: url) == .token("tk_2"))
+    }
+
+    @Test("F-84908525a8: a cancelled add saves neither the server nor its sign-in (#96)")
+    func f_84908525a8_cancelledAddSavesNothing() async throws {
+        let check = try await manager.testConnection(address: "private.example.com", auth: .token("tk_1"))
+        let add = Task { try await manager.addServer(check) }
+        add.cancel()
+        await #expect(throws: CancellationError.self) { try await add.value }
+        #expect(try await store.servers().isEmpty)
+        #expect(try credentials.load(for: check.url) == nil)
+    }
+
+    @Test("F-84908525a8: cancelling during the access check adds no topic (#96)", .timeLimit(.minutes(1)))
+    func f_84908525a8_cancelledSubscribeSavesNothing() async throws {
+        let server = try await manager.addServer(try await manager.testConnection(address: "ntfy.example.com", auth: .none))
+        stub.pollGate = { _ in try await Task.sleep(for: .seconds(3600)) }
+
+        let subscribe = Task { try await manager.subscribe(topic: "alerts", serverID: server.id) }
+        #expect(await eventually { stub.polls.count == 1 })
+        subscribe.cancel()
+        await #expect(throws: CancellationError.self) { try await subscribe.value }
+
+        let entries = [NtfyAccount.Entry(baseURL: "https://ntfy.example.com", topic: "a", displayName: nil)]
+        let importing = Task { try await manager.importTopics(entries, serverID: server.id) }
+        #expect(await eventually { stub.polls.count == 2 })
+        importing.cancel()
+        _ = try await importing.value
+        #expect(try await store.subscriptions().isEmpty)
+    }
+
+    @Test("X-91f6a6d93a: subscribing again doesn't rename a topic that's already there (#96)")
+    func x_91f6a6d93a_subscribingAgainKeepsTheName() async throws {
+        let server = try await manager.addServer(try await manager.testConnection(address: "ntfy.example.com", auth: .none))
+        _ = try await manager.subscribe(topic: "alerts", serverID: server.id, displayName: "Mine")
+        let again = try await manager.subscribe(topic: "alerts", serverID: server.id, displayName: "Theirs")
+        #expect(again.displayName == "Mine")
+    }
+
     @Test("An invalid topic name is rejected before any request")
     func invalidTopic() async throws {
         let server = try await manager.addServer(try await manager.testConnection(address: "ntfy.example.com", auth: .none))

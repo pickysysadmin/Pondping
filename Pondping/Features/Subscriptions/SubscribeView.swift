@@ -34,6 +34,8 @@ struct SubscribeView: View {
     @State private var topic = ""
     @State private var displayName = ""
     @State private var isWorking = false
+    /// The subscribe under way, so Cancel can stop it (F-84908525a8).
+    @State private var work: Task<Void, Never>?
     @State private var errorMessage: String?
     @State private var pasteMessage: String?
 
@@ -132,20 +134,24 @@ struct SubscribeView: View {
         #endif
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button("Cancel") { finish() }
-                    .accessibilityIdentifier("subscribe.cancel")
+                Button("Cancel") {
+                    work?.cancel()
+                    finish()
+                }
+                .accessibilityIdentifier("subscribe.cancel")
             }
             ToolbarItem(placement: .confirmationAction) {
                 if isWorking {
                     ProgressView().controlSize(.small)
                 } else {
-                    Button("Subscribe") { Task { await subscribe() } }
+                    Button("Subscribe") { work = Task { await subscribe() } }
                         .disabled(!canSubmit)
                         .accessibilityIdentifier("subscribe.submit")
                 }
             }
         }
         .onChange(of: topic) { errorMessage = nil }
+        .onDisappear { work?.cancel() }
         .task {
             servers = (try? await environment.store.servers()) ?? []
             serverID = initialServerID.flatMap { id in servers.first { $0.id == id }?.id } ?? servers.first?.id

@@ -161,8 +161,20 @@ final class SubscriptionManager {
 
     /// Saves a tested server. The credentials go to the Keychain first, so a
     /// sync that starts the moment the row appears can already read them.
+    ///
+    /// Adding a server again updates its sign-in, but never to none: that
+    /// erased a stored sign-in with nothing on screen saying so
+    /// (F-7f76aeb985). Removing the server is how to drop one.
+    ///
+    /// A cancelled add stops here, before anything is written (F-84908525a8).
+    /// Past this point it runs to the end, so it's never left half saved.
     func addServer(_ check: ConnectionCheck) async throws -> ServerSnapshot {
-        if let stored = check.auth.credentials {
+        let existing = try await subscriptions.servers().first { (try? NtfyServerURL($0.baseURL)) == check.url }
+        try Task.checkCancellation()
+        let keepsSignIn = check.auth == .none && existing.map { $0.authKind != .none } ?? false
+        if keepsSignIn {
+            // Its Keychain item and auth kind stay as they are.
+        } else if let stored = check.auth.credentials {
             try credentials.save(stored, for: check.url)
         } else {
             try credentials.clear(for: check.url)
@@ -172,7 +184,9 @@ final class SubscriptionManager {
         let server = try await subscriptions.addServer(check.url, authKind: check.auth.kind, usesRelay: !check.isNtfySH)
         // `addServer` returns an existing row for the same address, so this
         // also updates a re-added server's sign-in.
-        try await subscriptions.setAuthKind(check.auth.kind, serverID: server.id)
+        if !keepsSignIn {
+            try await subscriptions.setAuthKind(check.auth.kind, serverID: server.id)
+        }
         try await subscriptions.setReportedBaseURL(check.acceptedBaseURL, serverID: server.id)
         await didChangeStore()
         await sync.reconnect(serverID: server.id)
@@ -199,6 +213,10 @@ final class SubscriptionManager {
     ///
     /// Returns once the topic is stored. The sidebar reloads and its
     /// messages arrive afterwards (#91).
+    ///
+    /// Cancelled before then, it stores nothing (F-84908525a8). The name goes
+    /// only to a topic this adds: a link's name would otherwise rename one the
+    /// reader already has (X-91f6a6d93a).
     func subscribe(topic rawTopic: String, serverID: UUID, displayName: String? = nil) async throws -> SubscriptionSnapshot {
         let topic = rawTopic.trimmingCharacters(in: .whitespacesAndNewlines)
         guard NtfyTopic.isValid(topic) else { throw NtfyError.invalidTopic(topic) }
@@ -210,8 +228,12 @@ final class SubscriptionManager {
         let stored = server.authKind == .none ? nil : (try? credentials.load(for: url)) ?? nil
         try await checkAccess(to: topic, on: url, credentials: stored)
 
+        let isNew = try await !subscriptions.subscriptions().contains { $0.serverID == serverID && $0.topic == topic }
+        // `checkAccess` lets a failed request through, and a cancelled one
+        // looks like that.
+        try Task.checkCancellation()
         let subscription = try await subscriptions.addSubscription(topic: topic, serverID: serverID)
-        if let displayName {
+        if let displayName, isNew {
             try await subscriptions.rename(subscriptionID: subscription.id, to: displayName)
         }
         sync.didSubscribe([subscription], serverID: serverID)
@@ -336,6 +358,9 @@ final class SubscriptionManager {
     /// Topics only ever come from `accountImport`, already held to the added
     /// origin, so this takes the server's ID and nothing from the entry
     /// decides where a request goes.
+    ///
+    /// Cancelled, it adds no more topics, and the ones already added still
+    /// catch up (F-84908525a8).
     func importTopics(_ entries: [NtfyAccount.Entry], serverID: UUID) async throws -> [ImportFailure] {
         guard let server = try await subscriptions.server(id: serverID),
               let url = try? NtfyServerURL(server.baseURL) else {
@@ -355,6 +380,7 @@ final class SubscriptionManager {
                 if isChecking {
                     isChecking = try await checkAccess(to: entry.topic, on: url, credentials: stored, until: deadline)
                 }
+                if Task.isCancelled { break }
                 let subscription = try await subscriptions.addSubscription(topic: entry.topic, serverID: serverID)
                 if let name = NtfyAccount.boundedName(entry.displayName) {
                     try await subscriptions.rename(subscriptionID: subscription.id, to: name)

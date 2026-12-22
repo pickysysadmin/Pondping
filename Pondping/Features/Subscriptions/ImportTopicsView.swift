@@ -38,6 +38,8 @@ struct ImportTopicsView: View {
     @State private var phase = Phase.loading
     @State private var selected: Set<String> = []
     @State private var isWorking = false
+    /// The import under way, so Cancel can stop it (F-84908525a8).
+    @State private var work: Task<Void, Never>?
     @State private var failures: [ImportFailure] = []
 
     private var offered: [NtfyAccount.Entry] {
@@ -127,20 +129,24 @@ struct ImportTopicsView: View {
             ToolbarItem(placement: .cancellationAction) {
                 // In Add Server the server is already saved, so this step
                 // is skipped, not cancelled.
-                Button(next == nil ? "Cancel" : "Skip") { finish() }
-                    .accessibilityIdentifier("importTopics.cancel")
+                Button(next == nil ? "Cancel" : "Skip") {
+                    work?.cancel()
+                    finish()
+                }
+                .accessibilityIdentifier("importTopics.cancel")
             }
             ToolbarItem(placement: .confirmationAction) {
                 if isWorking {
                     ProgressView().controlSize(.small)
                 } else {
-                    Button("Subscribe") { Task { await subscribe() } }
+                    Button("Subscribe") { work = Task { await subscribe() } }
                         .disabled(!canSubmit)
                         .accessibilityIdentifier("importTopics.submit")
                 }
             }
         }
         .task { await load() }
+        .onDisappear { work?.cancel() }
     }
 
     private var allSelected: Bool {
