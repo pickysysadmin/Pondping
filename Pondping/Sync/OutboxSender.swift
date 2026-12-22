@@ -64,6 +64,10 @@ final class OutboxSender {
     private let retryDelays: [Duration]
     private let sleep: @Sendable (Duration) async throws -> Void
     private let sendDeadline: Duration
+    /// Whether a server's rows wait for now, asked before each batch and
+    /// before each send. Whoever holds one back calls `send()` when it's let
+    /// go.
+    private let isHeld: @MainActor (UUID) -> Bool
 
     /// One drain at a time, and the calls that arrive during one share the
     /// next. Reads land in bursts (a scroll, a mark-all).
@@ -96,7 +100,8 @@ final class OutboxSender {
         isEnabled: @escaping @MainActor () -> Bool,
         retryDelays: [Duration] = OutboxSender.defaultRetryDelays,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-        sendDeadline: Duration = OutboxSender.defaultSendDeadline
+        sendDeadline: Duration = OutboxSender.defaultSendDeadline,
+        isHeld: @escaping @MainActor (UUID) -> Bool = { _ in false }
     ) {
         self.subscriptions = subscriptions
         self.credentials = credentials
@@ -106,6 +111,7 @@ final class OutboxSender {
         self.retryDelays = retryDelays
         self.sleep = sleep
         self.sendDeadline = sendDeadline
+        self.isHeld = isHeld
         self.coalesced = CoalescedReload { [weak self] in await self?.drain() }
     }
 
@@ -144,7 +150,7 @@ final class OutboxSender {
             guard let servers = try? await subscriptions.servers(),
                   let all = try? await subscriptions.subscriptions()
             else { return }
-            let skipping = Set(all.filter { deferredServers.contains($0.serverID) }.map(\.id))
+            let skipping = Set(all.filter { deferredServers.contains($0.serverID) || isHeld($0.serverID) }.map(\.id))
             guard let batch = try? await outbox.pending(Self.batchSize, skipping) else { return }
             guard !batch.isEmpty else { break }
             let serversByID = Dictionary(servers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -168,7 +174,7 @@ final class OutboxSender {
                     continue
                 }
                 apis[server.id] = api
-                guard !deferredServers.contains(server.id) else { continue }
+                guard !deferredServers.contains(server.id), !isHeld(server.id) else { continue }
 
                 switch await send(item, topic: subscription.topic, with: api) {
                 case .sent, .dropped:
@@ -280,6 +286,9 @@ extension OutboxSender {
     /// Deletes (#42), behind Sync Deletes with Server, which is off by
     /// default. Only deletes older than `undoWindow` go, so an undo in time
     /// never has to be taken back from the server, which can't be done.
+    ///
+    /// `isHeld` is true for a server still to be caught up (#99): an update waiting
+    /// there cancels the delete of its sequence once it's stored.
     static func deleteSync(
         subscriptions: any SubscriptionStore,
         messages: any MessageStore,
@@ -290,7 +299,8 @@ extension OutboxSender {
         now: @escaping @Sendable () -> Date = { .now },
         retryDelays: [Duration] = OutboxSender.defaultRetryDelays,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-        sendDeadline: Duration = OutboxSender.defaultSendDeadline
+        sendDeadline: Duration = OutboxSender.defaultSendDeadline,
+        isHeld: @escaping @MainActor (UUID) -> Bool = { _ in false }
     ) -> OutboxSender {
         let window = TimeInterval(undoWindow.components.seconds)
             + TimeInterval(undoWindow.components.attoseconds) / 1e18
@@ -311,7 +321,8 @@ extension OutboxSender {
             isEnabled: isEnabled,
             retryDelays: retryDelays,
             sleep: sleep,
-            sendDeadline: sendDeadline
+            sendDeadline: sendDeadline,
+            isHeld: isHeld
         )
     }
 }

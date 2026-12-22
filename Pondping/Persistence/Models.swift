@@ -304,9 +304,9 @@ nonisolated final class PendingClear {
 /// content and comes through, as `SyncEngine.apply` already lets a message
 /// republished after a server's `message_delete` stay (#6).
 ///
-/// **When it goes:** once the marker has passed `messageTime`, a `since=`
-/// poll can't return the message, so `upsert` drops the tombstone, unless it
-/// still has a server delete to send.
+/// **When it goes:** once the marker is `lateArrivalAllowance` past
+/// `messageTime`, `upsert` keeps the message out by itself and drops the
+/// tombstone, unless it still has a server delete to send (#84, #99).
 @Model
 nonisolated final class DeletedMessage {
     #Unique<DeletedMessage>([\.subscriptionID, \.sequenceID])

@@ -5,6 +5,10 @@ F-e54ed3667a, X-614c0b6824 and X-c4b55f3bb4, plus a code review's note on the
 tombstone fetch. Each was checked against the code before fixing. Three held as
 written. F-e54ed3667a didn't hold on OS 27 (see below), but its fix went in anyway.
 
+**Changed by #99** (`60-sequence-order.md`): the line is now 60 s behind the marker, not the
+marker itself, for scheduled messages that arrive late. Tombstones cover that minute, and a
+server's `message_delete` leaves one there too.
+
 ## The rule: behind the marker and not stored means removed
 
 The tombstones from #42 expire once the `since=` marker passes them, because "a `since=` poll

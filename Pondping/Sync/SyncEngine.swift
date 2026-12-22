@@ -86,6 +86,19 @@ final class SyncEngine {
     private var slowServers: Set<UUID> = []
 
     private var streamTasks: [UUID: Task<Void, Never>] = [:]
+    /// Servers whose stream was opened and that haven't been caught up since.
+    /// Queued server deletes wait for these (#99, X-472e587e9f): an update
+    /// published while the app was away cancels the delete of its sequence,
+    /// but only once it has been fetched. Empty while not live, so background
+    /// refresh, which catches up first anyway, sends as before.
+    @ObservationIgnored private var serversAwaitingCatchUp: Set<UUID> = []
+    /// Set while `startLive()` reads which streams to open: until then, any
+    /// server may turn out to need a catch-up.
+    @ObservationIgnored private var isOpeningStreams = false
+    /// Called when a server no longer awaits its catch-up, to send what
+    /// waited for it. Set after `init`, because the delete outbox it calls
+    /// asks this engine `isAwaitingCatchUp`.
+    @ObservationIgnored var didCatchUp: @MainActor () -> Void = {}
     /// The refresh under way. It clears this itself, as its last step.
     private var refreshTask: Task<Void, Never>?
     /// Whether anything but background refresh asked for `refreshTask`, so
@@ -192,6 +205,7 @@ final class SyncEngine {
             // the relay and start a download sweep, and coming to the front
             // reloads the panes anyway.
             if Task.isCancelled { return }
+            if problem == nil { finishCatchUp(server.id) }
             if let problem {
                 // A live stream reports its own state; a failed poll mustn't
                 // paint a working stream red.
@@ -245,9 +259,8 @@ final class SyncEngine {
         for subscription in topics {
             do {
                 let batch = try await pollSinceMarker(subscription, api)
-                // The last chance to stop: a topic's batch is written whole,
-                // so its marker never moves past a delete or clear that
-                // wasn't applied (#89).
+                // A poll that answers after the cancel isn't stored (#89).
+                // `apply` checks again between chunks.
                 try Task.checkCancellation()
                 try await apply(batch, to: subscription.id)
                 topicProblems[subscription.id] = nil
@@ -327,6 +340,8 @@ final class SyncEngine {
         // `.active`, which can both happen. One set of streams is enough.
         guard !isLive else { return }
         isLive = true
+        isOpeningStreams = true
+        defer { isOpeningStreams = false }
         guard let (servers, all) = await loadSubscriptions() else { return }
         for server in servers {
             openStream(server, all.filter { $0.serverID == server.id })
@@ -339,6 +354,7 @@ final class SyncEngine {
         isLive = false
         for task in streamTasks.values { task.cancel() }
         streamTasks = [:]
+        serversAwaitingCatchUp = []
         for id in serverStates.keys where !(serverStates[id]?.isFailed ?? false) {
             serverStates[id] = .idle
         }
@@ -351,6 +367,7 @@ final class SyncEngine {
         streamTasks.removeValue(forKey: serverID)?.cancel()
         guard let server = try? await subscriptions.server(id: serverID) else {
             serverStates[serverID] = nil
+            serversAwaitingCatchUp.remove(serverID)
             return
         }
         let all = (try? await subscriptions.subscriptions()) ?? []
@@ -369,15 +386,31 @@ final class SyncEngine {
         let streamed = topics.filter { topicProblems[$0.id] != .forbidden }
         guard !streamed.isEmpty, let api = api(for: server) else {
             serverStates[server.id] = .idle
+            finishCatchUp(server.id)
             return
         }
         serverStates[server.id] = .connecting
+        serversAwaitingCatchUp.insert(server.id)
         // Opened here rather than inside the task, so the connection exists
         // as soon as this returns and the tests can drive it at once.
         let events = api.events(topics: streamed.map(\.topic).sorted())
         streamTasks[server.id] = Task { [weak self] in
             await self?.runStream(server, streamed, api, events)
         }
+    }
+
+    /// Whether a server's queued deletes should wait (see
+    /// `serversAwaitingCatchUp`).
+    func isAwaitingCatchUp(_ serverID: UUID) -> Bool {
+        isOpeningStreams || serversAwaitingCatchUp.contains(serverID)
+    }
+
+    /// Lets a server's queued deletes go. Also after a catch-up that failed
+    /// or a stream that gave up: they'd otherwise wait for good on a server
+    /// that takes a delete but refuses a read.
+    private func finishCatchUp(_ serverID: UUID) {
+        guard serversAwaitingCatchUp.remove(serverID) != nil else { return }
+        didCatchUp()
     }
 
     private func runStream(
@@ -399,6 +432,8 @@ final class SyncEngine {
                 if !hasCaughtUp {
                     hasCaughtUp = true
                     _ = await catchUp(server, topics)
+                    // Cancelled, a newer stream has its own catch-up to do.
+                    if !Task.isCancelled { finishCatchUp(server.id) }
                     await didChangeStore()
                 }
             case .message(let message):
@@ -422,6 +457,7 @@ final class SyncEngine {
                     await isolateForbiddenTopics(server, topics, api)
                 } else {
                     serverStates[server.id] = .failed(problem)
+                    finishCatchUp(server.id)
                 }
                 return
             }
@@ -450,6 +486,7 @@ final class SyncEngine {
             // The stream was refused but no single topic is. Nothing to drop,
             // so stop rather than loop.
             serverStates[server.id] = .failed(.forbidden)
+            finishCatchUp(server.id)
         }
     }
 
@@ -459,6 +496,12 @@ final class SyncEngine {
     /// together; a delete or a clear acts on what came before it, so a
     /// message that's published and deleted in one poll ends up gone, and one
     /// republished after a delete stays.
+    ///
+    /// Long runs go in chunks of `upsertChunk`, with a cancellation check
+    /// between them (#99, F-ef17750bfb): one upsert of a 16 MB poll kept the
+    /// store from every other server, and past this server's deadline. It only
+    /// stops between events, in order, so the marker never passes a delete or
+    /// clear that wasn't applied (#89), and the next catch-up carries on.
     ///
     /// Ends by trimming the topic to `messagesPerTopic` when anything new was
     /// stored (#52). Here rather than inside `upsert`, so the files a trim
@@ -473,14 +516,23 @@ final class SyncEngine {
             stored = stored || !inserted.isEmpty
             run.removeAll()
         }
+        var wasCancelled = false
         for message in batch {
             switch message.event {
             case .message:
+                if run.count >= Self.upsertChunk {
+                    try await flush()
+                    if Task.isCancelled {
+                        wasCancelled = true
+                        break
+                    }
+                }
                 run.append(message)
             case .messageDelete:
                 try await flush()
                 let removed = try await messages.deleteMessages(
                     sequenceIDs: [message.effectiveSequenceID],
+                    deletedAt: message.time,
                     subscriptionID: subscriptionID
                 )
                 didRemove(removed)
@@ -494,13 +546,20 @@ final class SyncEngine {
             default:
                 continue
             }
+            if wasCancelled { break }
         }
         try await flush()
         if stored {
             let trimmed = try await messages.trim(subscriptionID: subscriptionID, keeping: messagesPerTopic)
             if trimmed.messageCount > 0 { didRemove(trimmed) }
         }
+        // After the trim, so the chunks already stored count towards the cap.
+        if wasCancelled { throw CancellationError() }
     }
+
+    /// The most messages one store call takes. The store looks ids up in
+    /// batches of the same size.
+    static let upsertChunk = 500
 
     // MARK: - Helpers
 

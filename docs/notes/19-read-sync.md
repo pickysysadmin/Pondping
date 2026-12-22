@@ -95,6 +95,8 @@ read, and the reader's latest action is what should stand.
   comment carries both meanings. A new column would have meant schema V3 and a migration
   stage for one date.
 - **Nothing new leaves the device.** The fix only decides how an incoming clear is applied.
+- **A clear older than the row's message is skipped too** (#99, `60-sequence-order.md`): it was
+  for what the sequence held before an update.
 - **It doesn't know whose clear it was**, and doesn't need to. That also covers ntfy's
   Android app's clears, and a clear another Pondping sent before the unread.
 - **Relaunch and background refresh** go through the same store and `SyncEngine.apply`,

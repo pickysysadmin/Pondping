@@ -398,6 +398,16 @@ nonisolated extension Message {
             attachmentSize = attachment.size
             attachmentExpires = attachment.expires
             attachmentURL = attachment.url
+        } else {
+            // An update with no attachment, or none that can be stored, must
+            // not show the replaced message's file as its own (#99,
+            // F-f365bfed38). The orphan sweep removes the file.
+            attachmentName = nil
+            attachmentType = nil
+            attachmentSize = nil
+            attachmentExpires = nil
+            attachmentURL = nil
+            attachmentLocalPath = nil
         }
     }
 

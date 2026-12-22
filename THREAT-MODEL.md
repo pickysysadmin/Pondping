@@ -165,11 +165,22 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     `Pondping/Networking/Deadline.swift` `withDeadline`; `Pondping/Sync/SyncEngine.swift`
     `catchUpWithinDeadline`; `Pondping/Sync/OutboxSender.swift` `send`; `Pondping/Push/PushHealthCheck.swift`
     `perform`; `Pondping/Attachments/AttachmentDownloader.swift` `sweep`.
-  - I6c A message that isn't stored, has no stored row in its sequence, and is strictly older than its
-    subscription's sync marker is not stored again, whichever path returns it: a poll, the stream resuming from
-    its own cursor, or the NSE's fetch by id. A message the reader deleted, retention pruned, the cap trimmed or
-    the server deleted stays gone after its tombstone expires. The check is off only while the marker is in the
-    future (N7) (#84). Enforced: `Pondping/Persistence/SwiftDataStore.swift` `upsert`.
+  - I6c A message that isn't stored, has no stored row in its sequence, and is more than
+    `lateArrivalAllowance` (60 s) older than its subscription's sync marker is not stored again, whichever path
+    returns it: a poll, the stream resuming from its own cursor, or the NSE's fetch by id. Nearer the marker or
+    past it, a tombstone keeps out a message the reader deleted, retention or Delete All Read removed, or the
+    server deleted (unless published in the delete's own second), so those stay gone; one the cap trimmed there
+    can return until the next trim. The marker check is off only while the marker is in the future (N7)
+    (#84, #99). Enforced: `Pondping/Persistence/SwiftDataStore.swift` `upsert`, `lateArrivalAllowance`,
+    `tombstoneFloor`, `deleteMessages`.
+  - I6d An event applies to a sequence only if it is not older, by the server's times, than the message the
+    stored row holds, whichever path delivers it: an older message doesn't replace the row, mark it unread or
+    add a second one, an older `message_delete` doesn't remove it, and an older `message_clear` doesn't mark it
+    read. Times are whole seconds, so events in the same second apply in arrival order. New content stored in a
+    sequence cancels a server delete or read clear still queued for it, and after coming to the front a server's queued deletes
+    wait for its catch-up or its failure (#99). Enforced: `Pondping/Persistence/SwiftDataStore.swift` `upsert`,
+    `isSuperseded`, `deleteMessages`, `markRead`; `Pondping/Sync/SyncEngine.swift` `apply(_:to:)`,
+    `isAwaitingCatchUp`; `Pondping/Sync/OutboxSender.swift` `drain`.
 - sinks: SwiftData upserts, deletes and read marks; `PUT` clear, `DELETE` and `POST` publish to the server.
 
 ### S2 Push payload, Notification Service Extension and loudness

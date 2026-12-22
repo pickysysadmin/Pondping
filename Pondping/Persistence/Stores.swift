@@ -75,7 +75,9 @@ nonisolated protocol MessageStore: Sendable {
     ///
     /// An **update** (a new id whose `sequence_id` names a stored row, #6)
     /// rewrites that row in place under the new id, unread again, and is
-    /// returned as new, so the extension shows it.
+    /// returned as new, so the extension shows it. A message older than the
+    /// row its sequence already has is skipped, whichever path returned it
+    /// (#99).
     ///
     /// - Parameter advancesSyncMarker: whether these messages move the
     ///   subscription's `since=` marker (`lastMessageID(for:)`). True for a
@@ -156,10 +158,12 @@ nonisolated protocol MessageStore: Sendable {
     /// store are skipped, and read state isn't touched.
     func advanceLastRead(to ids: [MessageID]) async throws
 
-    /// Acts on `message_delete` (#6): removes the messages in these sequences.
+    /// Acts on `message_delete` (#6): removes the messages in these sequences
+    /// published at or before `deletedAt`, the event's server time. A replayed
+    /// delete leaves a message republished since (#99).
     /// The attachment files they orphan are the caller's, as with `prune`.
     @discardableResult
-    func deleteMessages(sequenceIDs: [String], subscriptionID: UUID) async throws -> RemovalResult
+    func deleteMessages(sequenceIDs: [String], deletedAt: Date, subscriptionID: UUID) async throws -> RemovalResult
 
     /// The reader deletes messages (#42). Each leaves a `DeletedMessage`
     /// tombstone in the same save, so neither a catch-up nor a push brings it
@@ -204,6 +208,9 @@ nonisolated protocol MessageStore: Sendable {
     /// on every `since=` poll until a newer message moves the marker past it,
     /// so without this a pull-to-refresh undid the reader's unread. A clear
     /// sent after the unread, from any device, still wins.
+    ///
+    /// A row whose message is newer than `clearedAt` stays unread too (#99):
+    /// the clear was for what the sequence held before.
     func markRead(sequenceIDs: [String], clearedAt: Date, subscriptionID: UUID) async throws
 
     /// The reads still to be sent as clears (#28), for messages newest first,

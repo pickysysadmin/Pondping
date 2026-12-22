@@ -46,6 +46,8 @@ doesn't poll again, because `NtfySubscription` already resumes from the last id 
   is how missed messages arrive after a relaunch.
 
 **Deletes, clears and updates.**
+- An event older than the message the stored row holds doesn't apply (#99,
+  `60-sequence-order.md`).
 - `message_delete` removes the stored rows in that sequence.
 - `message_clear` marks them read. The last-read marker stays where it is, because a
   clear means the notification was dismissed somewhere else, not that the reader got

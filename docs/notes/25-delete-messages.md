@@ -122,8 +122,9 @@ The outbox reuses #28's sender, made generic (`OutboxSender`), with the same res
 is done; a 401 or 403 skips the topic for the launch; a 404 or 405 skips the server for the
 launch; 429, 5xx and network errors keep the queue and retry after 30 s, then 60 s, 2, 5 and
 10 min. Switching the setting off empties the queue without sending. The tombstones stay.
-Triggers: the undo window closing, coming to the foreground, background refresh, and flipping
-the setting.
+Triggers: the undo window closing, coming to the foreground (once the server has caught up,
+#99), background refresh, and flipping the setting. New content in the sequence cancels a queued
+delete (#99, `60-sequence-order.md`).
 
 **Schema V3.** `DeletedMessage` is a new entity, so the stage is lightweight.
 `DeleteMessageTests.migratesFromV2` opens a V2 file to prove it. It's an entity rather than

@@ -403,9 +403,11 @@ final class AppEnvironment {
             credentials: credentials,
             makeAPI: makeAPI,
             isEnabled: { settings.syncsDeletes },
-            undoWindow: MessageDeleter.undoWindow
+            undoWindow: MessageDeleter.undoWindow,
+            isHeld: { [weak sync] in sync?.isAwaitingCatchUp($0) ?? false }
         )
         self.deleteSync = deleteSync
+        sync.didCatchUp = { Task { await deleteSync.send() } }
         // The panes' reload covers everything a delete moves: both panes'
         // rows and counts, the menu bar extra, the badge, and the delivered
         // notification, which `DeliveredNotifications` takes away once its
