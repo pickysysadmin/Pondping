@@ -1,13 +1,15 @@
 #!/bin/zsh
 #
-# PreToolUse hook: asks Eric before anything changes THREAT-MODEL.md, its check
-# scripts, or this guard (#45, CLAUDE.md "When a threat-model check fails, fix
+# PreToolUse hook: asks Eric before anything changes the threat model's check
+# scripts or this guard (#45, CLAUDE.md "When a threat-model check fails, fix
 # the code, not the model").
 #
 # A failing threat-model check is a finding. The cheap way to make it pass is
-# to rewrite the rule it enforces, so a change to the rule or to the checks
-# needs a person to see it. This returns "ask" rather than "deny": Eric
-# approves the reviewed changes, such as a pointer update after a rename.
+# to loosen the check, so a change to the checks needs a person to see it. This
+# returns "ask" rather than "deny", so Eric can approve a reviewed change.
+#
+# THREAT-MODEL.md itself isn't guarded since 2026-12-22: Eric lets sessions
+# update it and reads what changed in the session's final report.
 #
 # File tools (Edit, Write, MultiEdit, NotebookEdit) are matched by path. Bash
 # is matched by a protected name in a command that can write: an in-place edit,
@@ -17,8 +19,8 @@
 #
 set -u
 
-PROTECTED='(THREAT-MODEL\.md|scripts/check-threat-model\.sh|scripts/check-network-rules\.sh|\.claude/hooks/guard-threat-model\.sh|\.claude/settings\.json)'
-REASON="THREAT-MODEL.md and its check scripts change only with Eric's review (CLAUDE.md, #45)."
+PROTECTED='(scripts/check-threat-model\.sh|scripts/check-network-rules\.sh|\.claude/hooks/guard-threat-model\.sh|\.claude/settings\.json)'
+REASON="The threat model's check scripts and their guard change only with Eric's review (CLAUDE.md, #45)."
 
 input="$(cat)"
 tool="$(print -r -- "$input" | jq -r '.tool_name // empty')"

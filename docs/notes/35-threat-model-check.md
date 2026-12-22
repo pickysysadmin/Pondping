@@ -171,3 +171,10 @@ There's a lot in the file, but most of it is a map for audit agents. To judge it
 4. **Check that it works.** Break one invariant on a throwaway branch (I14 or I15, say) and run
    an incremental audit against run-1's baseline. A good model gives a finding that cites
    the right W and I. Audits are heavy on this machine, so ask Eric first.
+
+## Who changes the model
+
+Since 2026-12-22 a session may update `THREAT-MODEL.md` without asking, and lists every change to it
+at the end of its report (Eric's decision). Before that, any change to a rule needed his approval
+first. The check scripts, the `MANUAL` list and the hook that guards them still do: a failing check
+is fixed in the code. CLAUDE.md has the rule.
