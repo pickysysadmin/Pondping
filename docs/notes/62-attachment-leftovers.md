@@ -63,7 +63,18 @@ value and the extension keeps files as before.
 ## Tests
 
 `AttachmentLeftoversTests`, named after the findings, and one in `ExtensionPreferencesTests`. With
-the fixes undone, each finding's tests failed. The extension's own target can't be unit tested, so
-its two calls in `rewrite` (`removeLeftovers` and `attach`) are checked only by reading.
+the fixes undone, each finding's tests failed.
+
+The extension's own target can't be unit tested, so its calls in `rewrite` were checked on an iPad
+with real pushes and the app stopped (2026-12-22):
+
+- An image went on the notification. The system moves the file out of the copy's folder and leaves
+  the folder, empty. A push over five minutes later removed it.
+- An SVG the system refuses left no copy, and `! ..` was kept as `attachment`.
+- An update's old file was gone after its push.
+- A file planted in the extension's temporary directory went with the next push if it was old. A new
+  one and one without the `attachment-` prefix stayed.
+
+Killing the extension partway through a real download wasn't managed: 5 MB arrives too quickly.
 
 The threat model gained **I16c** (no leftovers) and **I16d** (retention in the extension).
