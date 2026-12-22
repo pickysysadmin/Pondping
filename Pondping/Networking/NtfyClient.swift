@@ -46,6 +46,17 @@ nonisolated extension Date {
     }
 }
 
+/// What one poll brought back (#100).
+nonisolated struct NtfyPoll: Sendable {
+    /// Oldest first, `open` and `keepalive` left out.
+    let messages: [NtfyMessage]
+    /// The response was cut at `NtfyClient.pollBodyLimit` or
+    /// `requestDeadline`, so the server has more after these. A caller that
+    /// treats a cut poll as the whole backlog, and then stores something newer
+    /// from the stream, loses what's in between for good (F-92e9f27c9e).
+    var isTruncated = false
+}
+
 /// Talks to one ntfy server: polls, single-message fetches, server info, and
 /// one streaming connection (#3). `NtfySubscription` adds reconnects on top.
 ///
@@ -84,7 +95,7 @@ nonisolated struct NtfyClient: Sendable {
     /// byte at a time held catch-up, the outbox and the push check for every
     /// other server. A minute moves a whole 16 MB poll at about 2 Mbit/s, and
     /// a poll cut short keeps its complete lines, as at `pollBodyLimit`, so
-    /// the next catch-up carries on from there.
+    /// sync carries on from there.
     static let requestDeadline: Duration = .seconds(60)
 
     /// For a stream, `timeoutInterval` is an **idle** timeout: the longest
@@ -116,8 +127,9 @@ nonisolated struct NtfyClient: Sendable {
     /// default, and a busy topic's backlog at 4 KB a message plus its JSON is
     /// well under this. A poll past it isn't refused: its complete lines are
     /// kept and the partial last one dropped. The server sends oldest first,
-    /// so the `since=` marker advances to the last message kept, and the next
-    /// catch-up carries on from there instead of failing the topic for good.
+    /// so what's kept is the start of the backlog, and `NtfyPoll.isTruncated`
+    /// tells sync to carry on from its last event (#100) instead of failing
+    /// the topic for good.
     static let pollBodyLimit = 16 << 20
 
     /// A response that holds one message or the server's config. The same as
@@ -146,11 +158,12 @@ nonisolated struct NtfyClient: Sendable {
     /// The cached messages for one or more topics since a marker
     /// (`GET <base>/<topics>/json?poll=1&since=…`). Used for catch-up on launch
     /// and on background refresh (#6, #13).
-    func poll(topics: [String], since: NtfySince = .all) async throws -> [NtfyMessage] {
+    func poll(topics: [String], since: NtfySince = .all) async throws -> NtfyPoll {
         let url = try server.url(topics: topics, suffix: "json")
         let request = makeRequest(url, query: [("poll", "1"), ("since", since.queryValue)], timeout: Self.pollTimeout)
         let (data, isTruncated) = try await read(request, limit: Self.pollBodyLimit, overflow: .truncate)
-        return Self.decodeLines(isTruncated ? Self.completeLines(data) : data).filter { !$0.event.isControl }
+        let messages = Self.decodeLines(isTruncated ? Self.completeLines(data) : data).filter { !$0.event.isControl }
+        return NtfyPoll(messages: messages, isTruncated: isTruncated)
     }
 
     /// One message by ID (`GET <base>/<topic>/json?poll=1&id=…`), or nil if

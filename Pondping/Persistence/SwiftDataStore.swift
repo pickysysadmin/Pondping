@@ -785,6 +785,14 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         try requireSubscription(subscriptionID).newestMessageID
     }
 
+    func resumeSync(after event: NtfyMessage, subscriptionID: UUID) throws {
+        guard Message.hasStorableIDs(event) else { return }
+        let subscription = try requireSubscription(subscriptionID)
+        guard subscription.newestMessageTime.map({ event.time >= $0 }) ?? true else { return }
+        subscription.newestMessageID = event.id
+        try modelContext.save()
+    }
+
     @discardableResult
     func prune(_ rules: RetentionRules, now: Date) throws -> RemovalResult {
         var result = RemovalResult()

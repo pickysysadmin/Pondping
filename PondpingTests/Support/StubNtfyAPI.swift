@@ -46,6 +46,8 @@ nonisolated final class StubNtfyAPI: @unchecked Sendable {
 
     /// Answers a poll. Defaults to no messages.
     var pollHandler: @Sendable (Poll) throws -> [NtfyMessage] = { _ in [] }
+    /// Whether an answer was cut short (#100). Defaults to never.
+    var truncates: @Sendable (Poll) -> Bool = { _ in false }
     var configHandler: @Sendable (String) throws -> NtfyServerConfig? = { NtfyServerConfig(baseURL: $0) }
     var verifyHandler: @Sendable (NtfyCredentials?) throws -> Void = { _ in }
     /// Answers `/v1/account` (#79). Defaults to an anonymous account.
@@ -82,10 +84,10 @@ nonisolated final class StubNtfyAPI: @unchecked Sendable {
         target?.continuation.yield(event)
     }
 
-    fileprivate func recordPoll(_ poll: Poll) async throws -> [NtfyMessage] {
+    fileprivate func recordPoll(_ poll: Poll) async throws -> NtfyPoll {
         lock.withLock { _polls.append(poll) }
         try await pollGate(poll)
-        return try pollHandler(poll)
+        return NtfyPoll(messages: try pollHandler(poll), isTruncated: truncates(poll))
     }
 
     fileprivate func recordClear(_ clear: Clear) async throws {
@@ -111,7 +113,7 @@ nonisolated final class StubNtfyAPI: @unchecked Sendable {
         let server: String
         let credentials: NtfyCredentials?
 
-        func poll(topics: [String], since: NtfySince) async throws -> [NtfyMessage] {
+        func poll(topics: [String], since: NtfySince) async throws -> NtfyPoll {
             try await stub.recordPoll(Poll(server: server, topics: topics, since: since))
         }
 

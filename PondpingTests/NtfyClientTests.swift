@@ -63,7 +63,7 @@ struct NtfyClientTests {
         StubURLProtocol.install { _ in .ok(Fixture.data("ntfy-poll", extension: "ndjson")) }
         defer { StubURLProtocol.reset() }
 
-        let messages = try await makeClient().poll(topics: ["alerts"])
+        let messages = try await makeClient().poll(topics: ["alerts"]).messages
         #expect(messages.map(\.id) == ["m0000000001", "m0000000002", "m0000000003"])
     }
 
@@ -75,7 +75,7 @@ struct NtfyClientTests {
         }
         defer { StubURLProtocol.reset() }
 
-        let messages = try await makeClient().poll(topics: ["alerts"])
+        let messages = try await makeClient().poll(topics: ["alerts"]).messages
         #expect(messages.map(\.id) == ["hwQ2YpKdmg"])
     }
 
@@ -83,7 +83,7 @@ struct NtfyClientTests {
     func emptyPoll() async throws {
         StubURLProtocol.install { _ in .ok("") }
         defer { StubURLProtocol.reset() }
-        #expect(try await makeClient().poll(topics: ["alerts"]).isEmpty)
+        #expect(try await makeClient().poll(topics: ["alerts"]).messages.isEmpty)
     }
 
     // MARK: Single message
@@ -416,7 +416,9 @@ struct NtfyClientTests {
         StubURLProtocol.install { _ in exchange }
         defer { StubURLProtocol.reset() }
 
-        let messages = try await makeClient().poll(topics: ["alerts"])
+        let poll = try await makeClient().poll(topics: ["alerts"])
+        let messages = poll.messages
+        #expect(poll.isTruncated, "sync has to know there's more (#100, F-92e9f27c9e)")
 
         // Exactly the lines that fit whole: the limit falls on a line
         // boundary here, so the cut line is the one that starts at it.
@@ -432,7 +434,7 @@ struct NtfyClientTests {
         let exchange = Self.chunked(body)
         StubURLProtocol.install { _ in exchange }
         defer { StubURLProtocol.reset() }
-        #expect(try await makeClient().poll(topics: ["alerts"]).isEmpty)
+        #expect(try await makeClient().poll(topics: ["alerts"]).messages.isEmpty)
     }
 
     // THREAT-MODEL G4

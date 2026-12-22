@@ -49,8 +49,9 @@ is well under that.
 **A poll past its limit isn't an error.** Failing it would fail every retry too, and stop
 the topic syncing for good, the same reasoning as skipping undecodable lines (#3). The
 server sends oldest first, so the complete lines are a prefix of the backlog. The `since=`
-marker moves to the last one kept, and the next catch-up (foreground, pull to refresh,
-background refresh) carries on from there. The cut-off line is dropped, never decoded. A
+marker moves to the last one kept, and since #100 the same catch-up carries on from there, for
+up to four polls (`61-sync-marker.md`). Later ones (foreground, pull to refresh, background
+refresh) do the rest. The cut-off line is dropped, never decoded. A
 poll that's one endless line yields nothing, so that server's topic gets no messages, and
 the other servers still sync.
 

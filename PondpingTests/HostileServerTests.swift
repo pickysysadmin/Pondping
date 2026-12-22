@@ -180,9 +180,10 @@ struct HostileServerTests {
         var client = makeClient()
         client.requestDeadline = .milliseconds(300)
 
-        let messages = try await client.poll(topics: ["alerts"], since: .all)
+        let poll = try await client.poll(topics: ["alerts"], since: .all)
 
-        #expect(messages.map(\.id) == ["m1", "m2"])
+        #expect(poll.messages.map(\.id) == ["m1", "m2"])
+        #expect(poll.isTruncated, "sync has to know there's more (#100, F-92e9f27c9e)")
     }
 
     // THREAT-MODEL I6b
@@ -243,7 +244,7 @@ struct HostileServerTests {
         let body = Data(lines.joined(separator: "\n").utf8)
         StubURLProtocol.install { _ in .ok(body) }
 
-        let polled = try await makeClient().poll(topics: ["alerts"])
+        let polled = try await makeClient().poll(topics: ["alerts"]).messages
         #expect(polled.map(\.id) == ["late", "early", "bigsize", "plain"])
         #expect(polled.first { $0.id == "bigsize" }?.attachment == nil)
         for message in polled { _ = try JSONEncoder().encode(message) }
@@ -349,7 +350,7 @@ struct HostileServerTests {
     func redirectsStillFollowed() async throws {
         for credentials in [NtfyCredentials.token("tk_secret"), nil] {
             StubURLProtocol.installSequence([.redirect(to: URL(string: "https://NTFY.example.com:443/moved/json")!), .ok(Fixture.line("ntfy-message-full"))])
-            #expect(try await makeClient(credentials).poll(topics: ["alerts"]).count == 1)
+            #expect(try await makeClient(credentials).poll(topics: ["alerts"]).messages.count == 1)
             #expect(StubURLProtocol.requests.map(\.url.path) == ["/alerts/json", "/moved/json"])
         }
     }
@@ -399,7 +400,7 @@ struct HostileServerTests {
         let client = NtfyClient(server: plain, credentials: nil, session: StubURLProtocol.makeSession())
         for target in ["https://ntfy.lan/alerts/json", "https://NTFY.lan.:443/alerts/json"] {
             StubURLProtocol.installSequence([.redirect(to: URL(string: target)!, status: 301), .ok(Fixture.line("ntfy-message-full"))])
-            #expect(try await client.poll(topics: ["alerts"]).count == 1, "\(target)")
+            #expect(try await client.poll(topics: ["alerts"]).messages.count == 1, "\(target)")
             #expect(StubURLProtocol.requests.map(\.url.scheme) == ["http", "https"])
         }
         StubURLProtocol.installSequence([.redirect(to: URL(string: "https://ntfy.lan/alerts/json")!, status: 301), .stream([Fixture.line("ntfy-message-full")])])

@@ -32,6 +32,7 @@ each subscription's catch-up poll runs after the stream's `open` event. A messag
 published between the two then lands in one or both, and upsert removes the duplicate.
 The other order leaves a window where a message is in neither. A reconnect after a drop
 doesn't poll again, because `NtfySubscription` already resumes from the last id it saw.
+Since #100 it does poll the topics whose catch-up hasn't succeeded yet.
 
 **When sync runs.**
 - `startLive()` runs at launch (from the root view's `.task`) and on `scenePhase ==
@@ -58,7 +59,8 @@ doesn't poll again, because `NtfySubscription` already resumes from the last id 
 - Events in a batch apply in arrival order, so a message that's republished after a
   delete survives.
 - The since marker only moves on `message` events. A poll that ends on a delete repeats
-  the delete next time, which does no harm.
+  the delete next time, which does no harm. The exception is a poll that was cut short, and
+  live messages don't move it until the topic has caught up (#100, `61-sync-marker.md`).
 - A message the reader deleted on this device (#42) is skipped by `upsert`, through its
   `DeletedMessage` tombstone, until the marker has passed it. See `25-delete-messages.md`.
 

@@ -252,8 +252,22 @@ nonisolated protocol MessageStore: Sendable {
     func clearAttachmentLocalPaths(_ paths: Set<String>) async throws
 
     /// The id to resume `since=` polling from: the newest message ever received
-    /// for the subscription, whether or not it's still stored.
+    /// for the subscription, whether or not it's still stored, or the event a
+    /// poll was cut short at (`resumeSync(after:subscriptionID:)`).
     func lastMessageID(for subscriptionID: UUID) async throws -> String?
+
+    /// Makes the next `since=` poll start after `event`, the last one of a poll
+    /// that was cut short (#100, X-d372aefb08). `upsert` moves the marker only
+    /// for messages, so a cut poll of nothing but deletes and clears left it
+    /// where it was, and every catch-up fetched the same ones again.
+    ///
+    /// Only for a poll cut short. A complete one repeats its few deletes and
+    /// clears harmlessly (`docs/notes/19-read-sync.md`).
+    ///
+    /// Moves the id and not the marker's time, which says how far *messages*
+    /// got: `upsert`'s floor, the tombstones and the sidebar's Recent Activity
+    /// all read it. Does nothing for an event older than that time.
+    func resumeSync(after event: NtfyMessage, subscriptionID: UUID) async throws
 
     /// Applies retention (#11). For each subscription, deletes messages older
     /// than its cutoff (its override, or the app-wide setting), by the

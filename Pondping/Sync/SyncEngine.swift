@@ -12,7 +12,8 @@ import Observation
 /// Two mechanisms, both writing through `MessageStore`:
 ///
 /// - **Catch-up.** One poll per subscription, `since=<last id>` (or `all` for
-///   a topic that has never synced), upserted with `advancesSyncMarker: true`.
+///   a topic that has never synced), upserted with `advancesSyncMarker: true`,
+///   and repeated while the answer is cut short (#100).
 ///   It runs when a server's live stream first connects, and on
 ///   pull-to-refresh (`refresh()`).
 /// - **Live.** While the app is active, one `NtfySubscription` per server on a
@@ -25,6 +26,11 @@ import Observation
 /// published between the two lands in one or both. Upsert dedupes, so both is
 /// harmless. The other order would leave a window where a message is in
 /// neither.
+///
+/// **Live messages move the `since=` marker only once the topic has caught
+/// up** (#100, `topicsBehind`). The marker says everything before it was
+/// fetched. A live message stored after a failed or cut catch-up used to move
+/// it past what was missed, and nothing fetched that again.
 ///
 /// Nothing here reads a `ModelContext` or the Keychain directly: the stores,
 /// the credential store and the API are injected, so the tests drive a
@@ -60,6 +66,15 @@ final class SyncEngine {
     /// got a 400 even at `since=all` (#58) is flagged here too, but stays in
     /// the stream, which doesn't send a marker.
     private(set) var topicProblems: [UUID: SyncProblem] = [:]
+    /// Topics whose stream is open but whose backlog hasn't been fetched to
+    /// the end since. Their live messages are stored without moving the marker,
+    /// so the next catch-up still starts before the gap (#100, F-92e9f27c9e).
+    ///
+    /// The number tells one gap from the next. A poll closes only the gap that
+    /// was open when it started: one sent before the stream connected may have
+    /// missed a message published in between.
+    @ObservationIgnored private var topicsBehind: [UUID: Int] = [:]
+    @ObservationIgnored private var lastGap = 0
     private(set) var isRefreshing = false
     /// True between `startLive()` and `stopLive()`.
     private(set) var isLive = false
@@ -258,11 +273,7 @@ final class SyncEngine {
         guard let api = api(for: server) else { return .other("The server's address is invalid.") }
         for subscription in topics {
             do {
-                let batch = try await pollSinceMarker(subscription, api)
-                // A poll that answers after the cancel isn't stored (#89).
-                // `apply` checks again between chunks.
-                try Task.checkCancellation()
-                try await apply(batch, to: subscription.id)
+                try await catchUp(subscription, api)
                 topicProblems[subscription.id] = nil
             } catch is CancellationError {
                 return nil
@@ -278,8 +289,46 @@ final class SyncEngine {
         return nil
     }
 
-    /// Polls a topic from its stored `since=` marker, and falls back to
-    /// `since=all` when the server refuses the marker (#58).
+    /// Catches up one topic: polls from its stored marker, and again from the
+    /// last event for as long as the answer is cut short (#100).
+    ///
+    /// At most `maxPollsPerCatchUp` times, because a server can cut every
+    /// answer and never run out. A topic still not at the end by then stays in
+    /// `topicsBehind`, and the next catch-up carries on from the marker. That
+    /// isn't shown as a problem: the server is answering, and the topic gets
+    /// further each time.
+    private func catchUp(_ subscription: SubscriptionSnapshot, _ api: any NtfyAPI) async throws {
+        let gap = topicsBehind[subscription.id]
+        var since = try await messages.lastMessageID(for: subscription.id).map(NtfySince.id) ?? .all
+        for _ in 0..<Self.maxPollsPerCatchUp {
+            let poll = try await pollOrWholeCache(subscription, since: since, api)
+            // A poll that answers after the cancel isn't stored (#89).
+            // `apply` checks again between chunks.
+            try Task.checkCancellation()
+            try await apply(poll.messages, to: subscription.id, advancesSyncMarker: true)
+            guard poll.isTruncated else {
+                if topicsBehind[subscription.id] == gap { topicsBehind[subscription.id] = nil }
+                return
+            }
+            // Nothing to carry on from (one endless line), or no further than
+            // last time. Asking again would get the same answer.
+            guard let last = poll.messages.last(where: Message.hasStorableIDs), since != .id(last.id) else { return }
+            try await messages.resumeSync(after: last, subscriptionID: subscription.id)
+            since = .id(last.id)
+        }
+    }
+
+    /// 64 MiB at `NtfyClient.pollBodyLimit`, one poll in memory at a time.
+    static let maxPollsPerCatchUp = 4
+
+    /// Notes that a topic may be missing messages from before now.
+    private func markBehind(_ subscriptionID: UUID) {
+        lastGap += 1
+        topicsBehind[subscriptionID] = lastGap
+    }
+
+    /// Polls a topic from `since`, and falls back to `since=all` when the
+    /// server refuses the marker (#58).
     ///
     /// ntfy answers a well-formed id it doesn't know with its whole cache,
     /// but a malformed one with `400 invalid since parameter` (checked on
@@ -294,8 +343,11 @@ final class SyncEngine {
     /// refused id until a newer message arrives, and until then each catch-up
     /// for the topic polls twice. Resetting it would take a new store call
     /// for a case no real server is known to produce.
-    private func pollSinceMarker(_ subscription: SubscriptionSnapshot, _ api: any NtfyAPI) async throws -> [NtfyMessage] {
-        let since = try await messages.lastMessageID(for: subscription.id).map(NtfySince.id) ?? .all
+    private func pollOrWholeCache(
+        _ subscription: SubscriptionSnapshot,
+        since: NtfySince,
+        _ api: any NtfyAPI
+    ) async throws -> NtfyPoll {
         do {
             return try await api.poll(topics: [subscription.topic], since: since)
         } catch NtfyError.httpFailure(status: 400) where since != .all {
@@ -376,6 +428,9 @@ final class SyncEngine {
         for id in topicProblems.keys where !remaining.contains(id) {
             topicProblems[id] = nil
         }
+        for id in topicsBehind.keys where !remaining.contains(id) {
+            topicsBehind[id] = nil
+        }
         let topics = all.filter { $0.serverID == serverID }
         guard isLive else { return }
         openStream(server, topics)
@@ -427,11 +482,17 @@ final class SyncEngine {
             switch event {
             case .connected:
                 serverStates[server.id] = .live
-                // Once per stream. A reconnect resumes from the last id it
-                // saw (`NtfySubscription`), so it needs no second poll.
-                if !hasCaughtUp {
-                    hasCaughtUp = true
-                    _ = await catchUp(server, topics)
+                // Every topic once per stream. A reconnect resumes from the
+                // last id it saw (`NtfySubscription`), so it only polls the
+                // topics that are still behind (#100). Not a refused one,
+                // which waits for a refresh.
+                if !hasCaughtUp { topics.forEach { markBehind($0.id) } }
+                let behind = hasCaughtUp
+                    ? topics.filter { topicsBehind[$0.id] != nil && topicProblems[$0.id] == nil }
+                    : topics
+                hasCaughtUp = true
+                if !behind.isEmpty {
+                    _ = await catchUp(server, behind)
                     // Cancelled, a newer stream has its own catch-up to do.
                     if !Task.isCancelled { finishCatchUp(server.id) }
                     await didChangeStore()
@@ -440,14 +501,20 @@ final class SyncEngine {
                 // A multi-topic stream says which topic each message is for.
                 guard let subscriptionID = byTopic[message.topic] else { continue }
                 do {
-                    try await apply([message], to: subscriptionID)
+                    try await apply(
+                        [message],
+                        to: subscriptionID,
+                        advancesSyncMarker: topicsBehind[subscriptionID] == nil
+                    )
                     // Not awaited (#17): the next message is applied while the
                     // panes reload, and the app's `CoalescedReload` folds a
                     // burst's reloads into one or two instead of one apiece.
                     Task { await didChangeStore() }
                 } catch {
                     // A store write failing is rare and not the server's
-                    // fault. The next catch-up re-fetches the message.
+                    // fault. The next catch-up re-fetches the message, as long
+                    // as the ones after it don't move the marker (#100).
+                    markBehind(subscriptionID)
                 }
             case .disconnected(let error, _):
                 serverStates[server.id] = .reconnecting(SyncProblem(error))
@@ -507,12 +574,15 @@ final class SyncEngine {
     /// stored (#52). Here rather than inside `upsert`, so the files a trim
     /// orphans go to `didRemove` like a delete's, and the extension's upsert
     /// stays as small as it is: the next prune trims what it adds.
-    private func apply(_ batch: [NtfyMessage], to subscriptionID: UUID) async throws {
+    ///
+    /// `advancesSyncMarker` is false for a live message of a topic in
+    /// `topicsBehind` (#100).
+    private func apply(_ batch: [NtfyMessage], to subscriptionID: UUID, advancesSyncMarker: Bool) async throws {
         var run: [NtfyMessage] = []
         var stored = false
         func flush() async throws {
             guard !run.isEmpty else { return }
-            let inserted = try await messages.upsert(run, subscriptionID: subscriptionID, advancesSyncMarker: true)
+            let inserted = try await messages.upsert(run, subscriptionID: subscriptionID, advancesSyncMarker: advancesSyncMarker)
             stored = stored || !inserted.isEmpty
             run.removeAll()
         }

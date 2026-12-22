@@ -106,7 +106,8 @@ read, and the reader's latest action is what should stand.
   read and the unread lets a replayed clear through. ntfy's events carry nothing better.
 - **Not chosen: moving the catch-up marker past clears and deletes.** It would stop the
   replay, but not a clear first seen after the unread, and `since=<id of a clear>` would
-  lean on how ntfy's cache looks up non-message ids.
+  lean on how ntfy's cache looks up non-message ids. **One exception since #100**, which Eric
+  approved on 2026-12-22: a poll that was cut short (`61-sync-marker.md`).
 
 ## The sender
 

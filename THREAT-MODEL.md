@@ -147,7 +147,7 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   - I5 A streamed message is filed only under the subscription on that server whose topic it names, and a
     server's `message_delete` or `message_clear` touches only that subscription's rows. A server's message
     times decide how far Mark All as Read marks only that subscription: each topic has its own cutoff (#83).
-    Enforced: `Pondping/Sync/SyncEngine.swift` `runStream` (`byTopic`), `apply(_:to:)`;
+    Enforced: `Pondping/Sync/SyncEngine.swift` `runStream` (`byTopic`), `apply(_:to:advancesSyncMarker:)`;
     `Pondping/Persistence/SwiftDataStore.swift` `readCutoffs`, `markAllRead`;
     `Pondping/Features/Messages/MessageListModel.swift` `load`;
     `Pondping/Features/Messages/AllReadMarker.swift` `markAllRead`.
@@ -179,8 +179,15 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     read. Times are whole seconds, so events in the same second apply in arrival order. New content stored in a
     sequence cancels a server delete or read clear still queued for it, and after coming to the front a server's queued deletes
     wait for its catch-up or its failure (#99). Enforced: `Pondping/Persistence/SwiftDataStore.swift` `upsert`,
-    `isSuperseded`, `deleteMessages`, `markRead`; `Pondping/Sync/SyncEngine.swift` `apply(_:to:)`,
+    `isSuperseded`, `deleteMessages`, `markRead`; `Pondping/Sync/SyncEngine.swift` `apply(_:to:advancesSyncMarker:)`,
     `isAwaitingCatchUp`; `Pondping/Sync/OutboxSender.swift` `drain`.
+  - I6e A subscription's sync marker never moves past a message that wasn't fetched. A poll cut short (16 MiB or
+    60 s) says so and is carried on from its last event, delete and clear events included, for at most
+    `maxPollsPerCatchUp` (4) polls a catch-up. Until a topic has caught up since its stream connected, its live
+    messages are stored without moving the marker (#100). ntfy's own `since=` can still leave out a scheduled
+    message. Enforced: `Pondping/Networking/NtfyClient.swift` `poll`, `NtfyPoll`;
+    `Pondping/Sync/SyncEngine.swift` `catchUp`, `topicsBehind`, `maxPollsPerCatchUp`, `runStream`;
+    `Pondping/Persistence/SwiftDataStore.swift` `resumeSync`.
 - sinks: SwiftData upserts, deletes and read marks; `PUT` clear, `DELETE` and `POST` publish to the server.
 
 ### S2 Push payload, Notification Service Extension and loudness

@@ -12,7 +12,7 @@ import Foundation
 /// `ntfy.sh`, which a real client would happily stream from. `NtfyClient`
 /// is the one real conformance.
 nonisolated protocol NtfyAPI: Sendable {
-    func poll(topics: [String], since: NtfySince) async throws -> [NtfyMessage]
+    func poll(topics: [String], since: NtfySince) async throws -> NtfyPoll
     func config() async throws -> NtfyServerConfig?
     func verifyCredentials() async throws
     /// The signed-in account's saved topics (#79). See `NtfyClient.account`.
@@ -48,7 +48,7 @@ nonisolated struct OfflineNtfyAPI: NtfyAPI {
 
     static let factory: NtfyAPIFactory = { server, _ in OfflineNtfyAPI(server: server) }
 
-    func poll(topics: [String], since: NtfySince) async throws -> [NtfyMessage] { [] }
+    func poll(topics: [String], since: NtfySince) async throws -> NtfyPoll { NtfyPoll(messages: []) }
 
     func config() async throws -> NtfyServerConfig? {
         NtfyServerConfig(baseURL: server.string)
