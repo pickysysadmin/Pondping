@@ -161,15 +161,19 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   - I6b One server's slow answers delay only its own work. Every bounded read has a wall-clock deadline
     (`boundedData`'s `deadline`). Catch-up, the outbox drain, the push check and automatic attachment
     downloads give each server, send or step a deadline (`withDeadline`), and a server that runs out goes
-    after the others (#81). The relay counts as a server here: the panes' reload and the return to the
+    after the others (#81). So does one that used half its deadline or budget, or 10 s, however its work ended,
+    and the order is kept across launches. An outbox drain and an attachment sweep also give each server a time
+    budget (60 s), after which the others go first. During iOS's background refresh the limits are short: 5 s a
+    server and 10 s in all for catch-up, 3 s for each outbox, 10 s for a file while other servers' may be
+    waiting (#103). The relay counts as a server here: the panes' reload and the return to the
     front don't wait for it, background refresh waits at most `relayLimit` (10 s), a wait for a registration
     ends when its caller is cancelled, and an old relay's `DELETE` doesn't hold up the relay in use (#102). Enforced:
     `Pondping/Networking/BoundedRead.swift` `boundedData`;
     `Pondping/Networking/Deadline.swift` `withDeadline`; `Pondping/Sync/SyncEngine.swift`
     `catchUpWithinDeadline`; `Pondping/Sync/OutboxSender.swift` `send`; `Pondping/Push/PushHealthCheck.swift`
     `perform`; `Pondping/Attachments/AttachmentDownloader.swift` `sweep`; `Pondping/App/AppEnvironment.swift`
-    `didBecomeActive`; `Pondping/Sync/BackgroundRefresh.swift` `relayLimit`; `Pondping/Push/PushRegistrar.swift`
-    `waitUntilIdle`, `startUnregisters`.
+    `didBecomeActive`; `Pondping/Sync/BackgroundRefresh.swift` `relayLimit`, `outboxLimit`; `Pondping/Push/PushRegistrar.swift`
+    `waitUntilIdle`, `startUnregisters`; `Pondping/Sync/ServerTime.swift` `isSlow`, `slowServers`.
   - I6c A message that isn't stored, has no stored row in its sequence, and is more than
     `lateArrivalAllowance` (60 s) older than its subscription's sync marker is not stored again, whichever path
     returns it: a poll, the stream resuming from its own cursor, or the NSE's fetch by id. Nearer the marker or
@@ -195,6 +199,12 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     Enforced: `Pondping/Networking/NtfyClient.swift` `poll`, `NtfyPoll`;
     `Pondping/Sync/SyncEngine.swift` `catchUp`, `topicsBehind`, `maxPollsPerCatchUp`, `runStream`;
     `Pondping/Persistence/SwiftDataStore.swift` `resumeSync`.
+  - I6f A server or topic the reader removed gets no new requests from work already under way: a refresh, an
+    outbox drain and an attachment sweep each check that the topic and its server are still stored before each
+    poll, send or automatic download, and a refresh reopens streams only from a fresh read (#103). A request
+    already sent runs to its own deadline. Enforced: `Pondping/Persistence/Stores.swift` `isFollowed`;
+    `Pondping/Sync/SyncEngine.swift` `performRefresh`, `catchUp`; `Pondping/Sync/OutboxSender.swift` `drain`;
+    `Pondping/Attachments/AttachmentDownloader.swift` `attempt`.
 - sinks: SwiftData upserts, deletes and read marks; `PUT` clear, `DELETE` and `POST` publish to the server.
 
 ### S2 Push payload, Notification Service Extension and loudness
@@ -380,8 +390,9 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   download queue is read in pages of id, time and attachment fields only (#82). Each stored message keeps at most `StoredMessageLimits` of every field, and a
   message whose id or sequence id is over 64 bytes isn't stored (#71). The cap's trims leave no tombstones,
   and a topic keeps at most 10,000 tombstones without a queued server delete, the oldest going first (#84).
+  A prune also deletes messages, queued clears and tombstones whose topic is gone (#103).
   Enforced:
-  `Pondping/Persistence/SwiftDataStore.swift` `trim`, `trimRows`, `prune`, `messages(matching:)`, `upsert`,
+  `Pondping/Persistence/SwiftDataStore.swift` `trim`, `trimRows`, `prune`, `deleteOrphans`, `messages(matching:)`, `upsert`,
   `messagesAwaitingAttachment`, `tombstonesPerTopic`, `dropTombstonesOverLimit`, `markAllRead`;
   `Pondping/Attachments/AttachmentDownloader.swift` `sweep`;
   `Pondping/Sync/SyncEngine.swift` `apply`; `Pondping/Persistence/Retention.swift`

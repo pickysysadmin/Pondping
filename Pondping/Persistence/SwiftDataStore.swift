@@ -797,6 +797,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     func prune(_ rules: RetentionRules, now: Date) throws -> RemovalResult {
         var result = RemovalResult()
         let readOnly = rules.keepsUnread
+        result.merge(try deleteOrphans())
         for subscription in try fetchSubscriptions() {
             guard let cutoff = rules.messageCutoff(overrideDays: subscription.retentionOverrideDays, now: now) else {
                 continue
@@ -861,6 +862,29 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     }
 
     // MARK: - Helpers
+
+    /// Deletes messages, queued clears and tombstones whose topic is gone
+    /// (#103, X-8c0c495679). The extension checks the topic and stores its
+    /// message in its own process, so a removal can land between the two.
+    /// Everything else that deletes in bulk goes topic by topic, and never
+    /// reached what that left. The caller saves, and has nothing pending.
+    private func deleteOrphans() throws -> RemovalResult {
+        let followed = try fetchSubscriptions().map(\.id)
+        let orphans = #Predicate<Message> { !followed.contains($0.subscriptionID) }
+        let count = try modelContext.fetchCount(FetchDescriptor(predicate: orphans))
+        var paths: [String] = []
+        if count > 0 {
+            var withFiles = FetchDescriptor<Message>(predicate: #Predicate {
+                !followed.contains($0.subscriptionID) && $0.attachmentLocalPath != nil
+            })
+            withFiles.propertiesToFetch = [\.attachmentLocalPath]
+            paths = try modelContext.fetch(withFiles).compactMap(\.attachmentLocalPath)
+            try modelContext.delete(model: Message.self, where: orphans)
+        }
+        try modelContext.delete(model: PendingClear.self, where: #Predicate { !followed.contains($0.subscriptionID) })
+        try modelContext.delete(model: DeletedMessage.self, where: #Predicate { !followed.contains($0.subscriptionID) })
+        return RemovalResult(messageCount: count, attachmentLocalPaths: paths)
+    }
 
     /// The cap (#52), as batch deletes by time, so a store far over it (one
     /// from before the cap, or a flood the extension stored) is trimmed

@@ -62,6 +62,19 @@ nonisolated protocol SubscriptionStore: Sendable {
     func reorderSubscriptions(_ ids: [UUID]) async throws
 }
 
+extension SubscriptionStore {
+    /// Whether the reader still has this topic and its server.
+    ///
+    /// Asked before each request by work that read its list of topics
+    /// earlier (#103). A slow server can stretch a refresh, a drain or a
+    /// sweep over minutes, and one removed meanwhile kept getting requests
+    /// from the old list.
+    func isFollowed(_ subscriptionID: UUID) async throws -> Bool {
+        guard let subscription = try await subscription(id: subscriptionID) else { return false }
+        return try await server(id: subscription.serverID) != nil
+    }
+}
+
 // MARK: - Messages
 
 nonisolated protocol MessageStore: Sendable {
@@ -277,6 +290,9 @@ nonisolated protocol MessageStore: Sendable {
     /// the result, for the caller to delete: the store never touches files.
     /// Each topic is then trimmed to `rules.messagesPerTopic`, as `trim` does,
     /// which catches what the extension stored while the app was closed.
+    ///
+    /// Also deletes what belongs to no topic any more (#103): the extension
+    /// can store a push in the moment its topic is being removed.
     @discardableResult
     func prune(_ rules: RetentionRules, now: Date) async throws -> RemovalResult
 

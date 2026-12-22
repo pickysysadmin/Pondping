@@ -30,7 +30,8 @@ likely for catch-up, but wasn't made for it.
 - **A poll that answers after the cancel isn't stored.** A long batch also stops between chunks
   of 500 messages (#99, `60-sequence-order.md`), but only between events, in order, so the
   `since=` marker never moves past a delete or clear that was never applied.
-- **The server being polled when time ran out goes last next time**, like one that hit its
+- **The server being polled when time ran out goes last next time** (since #103, only if no other used
+  more time, `64-server-time.md`), like one that hit its
   deadline (#81). iOS's limit is shorter than the deadline, so otherwise a dead server would go
   first and use up every background refresh. It isn't shown as failed.
 - **A cancelled refresh doesn't reload the panes.** The reload can start a send to the relay

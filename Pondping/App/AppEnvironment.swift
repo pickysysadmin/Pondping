@@ -363,6 +363,8 @@ final class AppEnvironment {
         } else {
             attachmentFiles = AttachmentFiles.appGroup()
         }
+        // One for everything that visits servers in turn (#103).
+        let serverTime = ServerTime(storage: storage)
         let attachments = AttachmentDownloader(
             messages: store,
             subscriptions: store,
@@ -371,6 +373,7 @@ final class AppEnvironment {
             fetcher: offline ? OfflineAttachmentFetcher() : AttachmentFetcher(),
             preferences: { settings.attachmentPreferences },
             retention: { settings.retentionRules },
+            serverTime: serverTime,
             didChangeStore: reload
         )
         self.attachments = attachments
@@ -397,7 +400,8 @@ final class AppEnvironment {
             credentials: credentials,
             makeAPI: makeAPI,
             didChangeStore: syncDidChange,
-            didRemove: removeFiles
+            didRemove: removeFiles,
+            serverTime: serverTime
         )
         self.sync = sync
         let readSync = OutboxSender.readSync(
@@ -405,7 +409,8 @@ final class AppEnvironment {
             messages: store,
             credentials: credentials,
             makeAPI: makeAPI,
-            isEnabled: { settings.syncsReadState }
+            isEnabled: { settings.syncsReadState },
+            serverTime: serverTime
         )
         self.readSync = readSync
         let deleteSync = OutboxSender.deleteSync(
@@ -415,6 +420,7 @@ final class AppEnvironment {
             makeAPI: makeAPI,
             isEnabled: { settings.syncsDeletes },
             undoWindow: MessageDeleter.undoWindow,
+            serverTime: serverTime,
             isHeld: { [weak sync] in sync?.isAwaitingCatchUp($0) ?? false }
         )
         self.deleteSync = deleteSync
@@ -430,10 +436,11 @@ final class AppEnvironment {
             removeFiles: removeFiles,
             sendServerDeletes: { await deleteSync.send() }
         )
-        self.backgroundRefresh = BackgroundRefresh(steps: [
+        self.backgroundRefresh = BackgroundRefresh(serverTime: serverTime, steps: [
             .stopping { await sync.refreshUntilCancelled() },
-            .leaving { await readSync.send() },
-            .leaving { await deleteSync.send() },
+            // Not for long either (#103, X-53a82563c9).
+            .leaving(atMost: BackgroundRefresh.outboxLimit) { await readSync.send() },
+            .leaving(atMost: BackgroundRefresh.outboxLimit) { await deleteSync.send() },
             // One pass over the store, with no network to wait for.
             .stopping { await pruner.pruneIfDue() },
             // Not for long (#102, X-5c1e643780, X-53176fffbf): a slow relay

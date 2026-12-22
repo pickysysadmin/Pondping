@@ -77,6 +77,9 @@ server with twenty topics:
 read here does (`boundedData` cancels its task, and `AsyncBytes` ends), and the stub's
 gates in the tests sleep, which throws on cancel.
 
+**Extended by #103** (`64-server-time.md`): slow now means time used, not only a missed deadline, and
+the order is kept across launches.
+
 ## What the tests found
 
 - **A held-open response with no `Content-Type` never delivers its headers.**

@@ -95,10 +95,13 @@ final class SyncEngine {
     /// after a subscribe (#91). A parameter so tests can use a short one.
     private let serverDeadline: Duration
 
-    /// Servers whose last catch-up ran out of time. The next refresh polls
-    /// them after every other server, so a server that trickles its answers
-    /// costs the others no more than one deadline, once (#81).
-    private var slowServers: Set<UUID> = []
+    /// The limits while iOS's background time is running (#103).
+    private let shortTime: ShortTime
+    /// Knows whose last catch-up was slow. The next refresh polls those
+    /// after every other server, so a server that trickles its answers costs
+    /// the others no more than one deadline, once (#81).
+    private let serverTime: ServerTime
+    @ObservationIgnored private let clock = ContinuousClock()
 
     private var streamTasks: [UUID: Task<Void, Never>] = [:]
     /// Servers whose stream was opened and that haven't been caught up since.
@@ -119,6 +122,9 @@ final class SyncEngine {
     /// Whether anything but background refresh asked for `refreshTask`, so
     /// iOS ending the background task mustn't stop it (#89).
     private var isRefreshWantedInFront = false
+    /// Set when the refresh under way has stopped polling and left servers
+    /// out for lack of background time, so a reader mustn't join it (#103).
+    @ObservationIgnored private var hasUnfinishedServers = false
 
     init(
         subscriptions: any SubscriptionStore,
@@ -128,8 +134,12 @@ final class SyncEngine {
         didChangeStore: @escaping @MainActor () async -> Void = {},
         didRemove: @escaping @MainActor (RemovalResult) -> Void = { _ in },
         messagesPerTopic: Int = RetentionRules.defaultMessagesPerTopic,
-        serverDeadline: Duration = SyncEngine.serverDeadline
+        serverDeadline: Duration = SyncEngine.serverDeadline,
+        serverTime: ServerTime = ServerTime(),
+        shortTime: ShortTime = ShortTime()
     ) {
+        self.serverTime = serverTime
+        self.shortTime = shortTime
         self.subscriptions = subscriptions
         self.messages = messages
         self.credentials = credentials
@@ -145,6 +155,15 @@ final class SyncEngine {
     /// keeps what its finished topics brought, and the rest wait for the
     /// next refresh.
     static let serverDeadline: Duration = .seconds(120)
+
+    /// What catch-up may take of iOS's 30 s or so of background time (#103,
+    /// F-a865219ce5). `serverDeadline` is four times all of it, so one server
+    /// kept the steps after catch-up from ever starting. A server cut off here
+    /// keeps what its finished topics brought.
+    nonisolated struct ShortTime: Sendable {
+        var server: Duration = .seconds(5)
+        var total: Duration = .seconds(10)
+    }
 
     func state(for serverID: UUID) -> ServerState {
         serverStates[serverID] ?? .idle
@@ -175,7 +194,10 @@ final class SyncEngine {
     func refreshUntilCancelled() async {
         guard !Task.isCancelled else { return }
         let task = await startOrJoinRefresh(inFront: false)
-        await waitUnlessCancelled(for: task)
+        // The reader's own refresh keeps its long deadlines, so background
+        // refresh moves on without it (#103).
+        let limit = serverTime.isShort && isRefreshWantedInFront ? shortTime.total : nil
+        await waitUnlessCancelled(for: task, atMost: limit)
         guard Task.isCancelled, refreshTask == task, !isRefreshWantedInFront else { return }
         task.cancel()
         await task.value
@@ -184,7 +206,8 @@ final class SyncEngine {
     private func startOrJoinRefresh(inFront: Bool) async -> Task<Void, Never> {
         // One that was cancelled is only finishing its last write. Joining it
         // would tell a reader who just opened the app that it had refreshed.
-        while let refreshTask, refreshTask.isCancelled {
+        // The same goes for one that has left servers out (#103).
+        while let refreshTask, refreshTask.isCancelled || (inFront && hasUnfinishedServers) {
             await refreshTask.value
         }
         if let refreshTask {
@@ -192,6 +215,7 @@ final class SyncEngine {
             return refreshTask
         }
         isRefreshWantedInFront = inFront
+        hasUnfinishedServers = false
         let task = Task {
             await performRefresh()
             refreshTask = nil
@@ -203,65 +227,120 @@ final class SyncEngine {
     private func performRefresh() async {
         isRefreshing = true
         defer { isRefreshing = false }
-        guard let (servers, all) = await loadSubscriptions() else { return }
+        guard let (servers, _) = await loadSubscriptions() else { return }
 
         // One server after another, not all at once: each poll can hold up to
         // 16 MB in memory (#48). Each gets a deadline instead, and a server
-        // that ran out last time goes last (#81, F-a865219ce5). Before, one
+        // that was slow last time goes last (#81, F-a865219ce5). Before, one
         // server trickling its poll held this loop, and every refresh joined
         // to it (pull-to-refresh, background refresh, the Mac's scheduler),
         // for days.
-        let ordered = servers.filter { !slowServers.contains($0.id) } + servers.filter { slowServers.contains($0.id) }
-        for server in ordered {
-            let topics = all.filter { $0.serverID == server.id }
-            guard !topics.isEmpty else { continue }
-            let problem = await catchUpWithinDeadline(server, topics)
+        let slow = serverTime.slowServers(.catchUp)
+        var queue = servers.map(\.id).filter { !slow.contains($0) } + slow
+        var unfinished: [UUID] = []
+        var tally = ServerTally()
+        let started = clock.now
+        while true {
+            if queue.isEmpty {
+                // The reader joined after a short deadline cut some servers
+                // off. They're owed the full one.
+                guard isRefreshWantedInFront, !unfinished.isEmpty else { break }
+                queue = unfinished
+                unfinished = []
+            }
+            // Asked for each server, since the reader can join part way.
+            let isShort = serverTime.isShort && !isRefreshWantedInFront
+            var limit = serverDeadline
+            if isShort {
+                let left = shortTime.total - (clock.now - started)
+                guard left > .zero else {
+                    unfinished += queue
+                    break
+                }
+                limit = min(shortTime.server, left)
+            }
+            // Read again each time (#103, F-e10a5ff42f): the reader may have
+            // removed the server while the ones before it were polled.
+            guard let (server, topics) = await currentTopics(of: queue.removeFirst()), !topics.isEmpty else { continue }
+            let outcome = await catchUpWithinDeadline(server, topics, limit: limit, isShort: isShort, tally: &tally)
             // Out of background time (#89). No reload either: it can send to
             // the relay and start a download sweep, and coming to the front
             // reloads the panes anyway.
             if Task.isCancelled { return }
-            if problem == nil { finishCatchUp(server.id) }
-            if let problem {
+            switch outcome {
+            case .finished:
+                finishCatchUp(server.id)
+                if case .failed = state(for: server.id), !isLive {
+                    serverStates[server.id] = .idle
+                }
+            case .failed(let problem):
                 // A live stream reports its own state; a failed poll mustn't
                 // paint a working stream red.
                 if state(for: server.id) != .live {
                     serverStates[server.id] = .failed(problem)
                 }
-            } else if case .failed = state(for: server.id), !isLive {
-                serverStates[server.id] = .idle
+            case .cutShort:
+                unfinished.append(server.id)
             }
         }
+        hasUnfinishedServers = !unfinished.isEmpty
         guard !Task.isCancelled else { return }
         await didChangeStore()
 
         // A pull-to-refresh is how the reader says "try again", so a stream
-        // that had given up gets another go.
-        if isLive {
-            for server in servers where streamTasks[server.id] == nil || state(for: server.id).isFailed {
-                openStream(server, all.filter { $0.serverID == server.id })
-            }
+        // that had given up gets another go. From a fresh read (#103,
+        // F-e10a5ff42f): a server removed during the polls above has no stream
+        // either, and used to get a new one from the old list. This also
+        // forgets the state such a server was given above.
+        guard let (current, topics) = await loadSubscriptions(), isLive else { return }
+        for server in current where streamTasks[server.id] == nil || state(for: server.id).isFailed {
+            openStream(server, topics.filter { $0.serverID == server.id })
         }
     }
 
-    /// `catchUp`, cut off at `serverDeadline` (#81). A server that runs out
-    /// is unreachable as far as the sidebar is concerned, and goes to the
-    /// back of the next refresh. So does one that was being polled when the
-    /// refresh was cancelled (#89): iOS's background time is shorter than the
-    /// deadline, so a server that never answers would otherwise go first, and
-    /// use up all of it, every time.
-    private func catchUpWithinDeadline(_ server: ServerSnapshot, _ topics: [SubscriptionSnapshot]) async -> SyncProblem? {
+    private enum CatchUpOutcome {
+        case finished
+        case failed(SyncProblem)
+        /// The refresh was cancelled, or background refresh's short deadline
+        /// passed. Neither says anything is wrong with the server.
+        case cutShort
+    }
+
+    /// `catchUp`, cut off at `limit` (#81). A server that runs out is
+    /// unreachable as far as the sidebar is concerned, unless the limit was
+    /// background refresh's short one.
+    ///
+    /// Decides whether the server goes last next time, by the time it used
+    /// (#103, X-a69564f27d). Running past the deadline used to be the only
+    /// thing that counted, so one that gave up or answered just before it was
+    /// cleared instead, and went first every time. If iOS ends the refresh
+    /// (#89), the server being polled is marked only if none used more time:
+    /// often it was just the one after the slow one.
+    private func catchUpWithinDeadline(
+        _ server: ServerSnapshot,
+        _ topics: [SubscriptionSnapshot],
+        limit: Duration,
+        isShort: Bool,
+        tally: inout ServerTally
+    ) async -> CatchUpOutcome {
+        let started = clock.now
+        let outcome: CatchUpOutcome
         do {
-            let problem = try await withDeadline(serverDeadline) { await self.catchUp(server, topics) }
-            if Task.isCancelled {
-                slowServers.insert(server.id)
-                return nil
-            }
-            slowServers.remove(server.id)
-            return problem
+            let problem = try await withDeadline(limit) { await self.catchUp(server, topics) }
+            outcome = Task.isCancelled ? .cutShort : problem.map(CatchUpOutcome.failed) ?? .finished
         } catch {
-            slowServers.insert(server.id)
-            return Task.isCancelled ? nil : SyncProblem(error)
+            outcome = Task.isCancelled || isShort ? .cutShort : .failed(SyncProblem(error))
         }
+        tally.add(clock.now - started, for: server.id)
+        let isSlow = ServerTime.isSlow(tally.time(server.id), of: isShort ? shortTime.server : serverDeadline)
+        if isSlow || (Task.isCancelled && tally.usedMost(server.id)) {
+            serverTime.markSlow(server.id, .catchUp)
+        } else if case .cutShort = outcome {
+            // Cut off by the time others used, so it keeps its place.
+        } else {
+            serverTime.clearSlow(server.id, .catchUp)
+        }
+        return outcome
     }
 
     /// Polls one server's subscriptions in turn. Returns the problem that
@@ -273,11 +352,16 @@ final class SyncEngine {
         guard let api = api(for: server) else { return .other("The server's address is invalid.") }
         for subscription in topics {
             do {
+                // Removed since `topics` was read (#103).
+                guard try await subscriptions.isFollowed(subscription.id) else { continue }
                 try await catchUp(subscription, api)
                 topicProblems[subscription.id] = nil
             } catch is CancellationError {
                 return nil
             } catch {
+                // Removed while it was polled: the store has nowhere to put
+                // the answer, which isn't the server's problem.
+                if (try? await subscriptions.isFollowed(subscription.id)) == false { continue }
                 let problem = SyncProblem(error)
                 if problem == .forbidden || error as? NtfyError == .httpFailure(status: 400) {
                     topicProblems[subscription.id] = problem
@@ -351,6 +435,9 @@ final class SyncEngine {
         do {
             return try await api.poll(topics: [subscription.topic], since: since)
         } catch NtfyError.httpFailure(status: 400) where since != .all {
+            guard try await subscriptions.isFollowed(subscription.id) else {
+                throw PersistenceError.subscriptionNotFound(subscription.id)
+            }
             return try await api.poll(topics: [subscription.topic], since: .all)
         }
     }
@@ -374,7 +461,9 @@ final class SyncEngine {
         Task { await didChangeStore() }
         return Task {
             guard let server = try? await subscriptions.server(id: serverID) else { return }
-            if let problem = await catchUpWithinDeadline(server, added), state(for: serverID) != .live {
+            var tally = ServerTally()
+            let outcome = await catchUpWithinDeadline(server, added, limit: serverDeadline, isShort: false, tally: &tally)
+            if case .failed(let problem) = outcome, state(for: serverID) != .live {
                 serverStates[serverID] = .failed(problem)
             }
             await didChangeStore()
@@ -420,6 +509,7 @@ final class SyncEngine {
         guard let server = try? await subscriptions.server(id: serverID) else {
             serverStates[serverID] = nil
             serversAwaitingCatchUp.remove(serverID)
+            serverTime.forget(serverID)
             return
         }
         let all = (try? await subscriptions.subscriptions()) ?? []
@@ -537,6 +627,8 @@ final class SyncEngine {
     private func isolateForbiddenTopics(_ server: ServerSnapshot, _ topics: [SubscriptionSnapshot], _ api: any NtfyAPI) async {
         var refusedAny = false
         for subscription in topics {
+            // Cancelled when the server or a topic is removed (#103).
+            if Task.isCancelled { return }
             do {
                 _ = try await api.poll(topics: [subscription.topic], since: .latest)
             } catch where SyncProblem(error) == .forbidden {
@@ -644,6 +736,13 @@ final class SyncEngine {
             serverStates[id] = nil
         }
         return (servers, all)
+    }
+
+    /// One server and its topics as they are now, or nil if it's gone.
+    private func currentTopics(of serverID: UUID) async -> (ServerSnapshot, [SubscriptionSnapshot])? {
+        guard let server = try? await subscriptions.server(id: serverID),
+              let all = try? await subscriptions.subscriptions() else { return nil }
+        return (server, all.filter { $0.serverID == serverID })
     }
 
     private func api(for server: ServerSnapshot) -> (any NtfyAPI)? {

@@ -75,11 +75,17 @@ final class AttachmentDownloader {
     /// file the server answers 500 for would be fetched again after every
     /// message on every topic. A tap on Try Again still fetches it.
     private var failedAutomatically: Set<MessageID> = []
-    /// Servers whose automatic download ran past its deadline this launch
-    /// (#81). The sweep takes their files after everyone else's, so a server
-    /// that trickles its files holds up other servers' downloads no more
-    /// than once.
-    private var slowServers: Set<UUID> = []
+    /// Knows whose automatic downloads were slow. The sweep takes their
+    /// files after everyone else's, so a server that trickles its files holds
+    /// up other servers' downloads no more than once (#81).
+    private let serverTime: ServerTime
+    /// How long one server's downloads may take before the others get a turn
+    /// (#103). A parameter so tests can use a short one.
+    private let serverBudget: Duration
+    /// The same while iOS's background time is running, and the longest one
+    /// file may take then.
+    private let shortDeadline: Duration
+    @ObservationIgnored private let clock = ContinuousClock()
     /// How long an automatic download of up to `maxBytes` may take. A
     /// parameter so tests can use a short one.
     private let automaticDeadline: @Sendable (Int64) -> Duration
@@ -99,6 +105,9 @@ final class AttachmentDownloader {
         now: @escaping @MainActor () -> Date = { .now },
         measureStorage: (@MainActor () async -> AttachmentStorage)? = nil,
         automaticDeadline: @escaping @Sendable (Int64) -> Duration = AttachmentDownloader.automaticDeadline(maxBytes:),
+        serverTime: ServerTime = ServerTime(),
+        serverBudget: Duration = AttachmentDownloader.serverBudget,
+        shortDeadline: Duration = AttachmentDownloader.shortDeadline,
         didChangeStore: @escaping @MainActor () async -> Void = {}
     ) {
         self.messages = messages
@@ -112,6 +121,9 @@ final class AttachmentDownloader {
         self.now = now
         self.measureStorageOverride = measureStorage
         self.automaticDeadline = automaticDeadline
+        self.serverTime = serverTime
+        self.serverBudget = serverBudget
+        self.shortDeadline = shortDeadline
         self.didChangeStore = didChangeStore
     }
 
@@ -236,11 +248,19 @@ final class AttachmentDownloader {
         return .seconds(min(seconds, 30 * 60))
     }
 
+    nonisolated static let serverBudget: Duration = .seconds(60)
+    nonisolated static let shortDeadline: Duration = .seconds(10)
+
     private enum Outcome {
         /// Downloaded, and this many bytes kept on disk.
         case kept(Int64)
         /// An automatic download ran past `automaticDeadline`.
         case timedOut
+        /// It ran past background refresh's short deadline instead. The file
+        /// stays queued, and its server gets another turn after the others.
+        case cutShort
+        /// The sweep was cancelled during it.
+        case cancelled
         /// Anything else: skipped, failed, or not kept.
         case none
     }
@@ -260,59 +280,130 @@ final class AttachmentDownloader {
             // than walking the folder for every file (#71). The extension
             // writes beside this without telling it, so a pass can overshoot
             // by what the extension kept meanwhile, at most 5 MB a push.
-            var room = await measureStorage()
+            let room = await measureStorage()
             storage = room
             let serverByID = Dictionary(servers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let serverBySubscription = Dictionary(
                 all.compactMap { subscription in serverByID[subscription.serverID].map { (subscription.id, $0) } },
                 uniquingKeysWith: { first, _ in first }
             )
-            // Newest first, but slow servers' files last (#81): a first
-            // read of the queue leaves them out, and a second takes only
-            // theirs. A server that runs out of time sits out the rest of
-            // the pass, so its other files don't each cost the others a
-            // deadline.
-            let slow = slowServers
-            var timedOutThisPass: Set<UUID> = []
-            for takesSlow in slow.isEmpty ? [false] : [false, true] {
-                // In pages (#82, F-b2f2aafcc4): external links stay in the
-                // queue for good, so reading it whole held every one of them
-                // in memory on every pass.
-                var offset = 0
-                while true {
-                    if Task.isCancelled { return }
-                    guard let page = try? await messages.messagesAwaitingAttachment(
-                        now: now(), offset: offset, limit: Self.sweepPageSize
-                    ) else { break }
-                    var recorded = 0
-                    for pending in page.items {
-                        if Task.isCancelled { return }
-                        guard let server = serverBySubscription[pending.id.subscriptionID],
-                              slow.contains(server.id) == takesSlow,
-                              !failedAutomatically.contains(pending.id),
-                              activity[pending.id] != .downloading,
-                              !timedOutThisPass.contains(server.id) else { continue }
-                        switch await attempt(pending, server: server, storage: room, isUserInitiated: false) {
-                        case .kept(let kept):
-                            recorded += 1
-                            room = room.adding(kept)
-                            storage = room
-                        case .timedOut:
-                            timedOutThisPass.insert(server.id)
-                            slowServers.insert(server.id)
-                        case .none:
-                            break
-                        }
-                    }
-                    guard page.fetched == Self.sweepPageSize else { break }
-                    // A recorded file takes its row out of the queue, so the
-                    // rows after it move up. Other changes in the meantime
-                    // (a delete, the extension's download) can make a page
-                    // skip a row; the next pass takes it.
-                    offset += page.fetched - recorded
+            // Slow servers take their turn after everyone else (#81), and
+            // one at a time, so each gets a budget of its own (#103).
+            let slow = serverTime.slowServers(.attachments)
+            var pass = Pass(serverBySubscription: serverBySubscription, slow: Set(slow), room: room)
+            var turns: [UUID?] = [nil] + slow
+            while !turns.isEmpty {
+                let turn = turns.removeFirst()
+                let before = turn.map(pass.tally.time) ?? .zero
+                turns += await takeTurn(turn, &pass)
+                if Task.isCancelled { return }
+                // After a slow server's turn, look for new files before the
+                // next one's: they'd otherwise wait for all of them.
+                if let turn, needsAnotherSweep, ServerTime.isSlow(pass.tally.time(turn) - before, of: serverBudget) {
+                    break
                 }
             }
+            for id in pass.delivered where !pass.timedOut.contains(id)
+                && !ServerTime.isSlow(pass.tally.time(id), of: serverBudget) {
+                serverTime.clearSlow(id, .attachments)
+            }
         } while needsAnotherSweep
+    }
+
+    /// What one pass over the queue keeps track of.
+    private struct Pass {
+        let serverBySubscription: [UUID: ServerSnapshot]
+        /// Left out of the first turn. Each has a turn of its own.
+        let slow: Set<UUID>
+        var room: AttachmentStorage
+        /// Out for the rest of the pass, so a server's other files don't each
+        /// cost the others a deadline.
+        var timedOut: Set<UUID> = []
+        /// Servers that a file arrived from.
+        var delivered: Set<UUID> = []
+        var tally = ServerTally()
+    }
+
+    /// Goes through the queue once, newest first, for the slow server `only`,
+    /// or with nil for every server that isn't slow. Returns the servers that
+    /// need another turn.
+    ///
+    /// A server's turn ends once it has used `serverBudget`, however its
+    /// downloads went (#103, F-ba47405925). Only outlasting a file's deadline
+    /// used to count, so a server that stalled or finished just inside it
+    /// took minutes a file from the others, whose files can expire meanwhile.
+    /// It gets another turn rather than being dropped for the pass, because
+    /// an honest server with large files uses its budget too.
+    private func takeTurn(_ only: UUID?, _ pass: inout Pass) async -> [UUID] {
+        var used = ServerTally()
+        var waiting: [UUID] = []
+        // In pages (#82, F-b2f2aafcc4): external links stay in the queue for
+        // good, so reading it whole held every one of them in memory on every
+        // pass.
+        var offset = 0
+        while true {
+            if Task.isCancelled { return waiting }
+            guard let page = try? await messages.messagesAwaitingAttachment(
+                now: now(), offset: offset, limit: Self.sweepPageSize
+            ) else { return waiting }
+            var recorded = 0
+            for pending in page.items {
+                if Task.isCancelled { return waiting }
+                guard let server = pass.serverBySubscription[pending.id.subscriptionID],
+                      only.map({ $0 == server.id }) ?? !pass.slow.contains(server.id),
+                      !waiting.contains(server.id),
+                      !pass.timedOut.contains(server.id),
+                      !failedAutomatically.contains(pending.id),
+                      activity[pending.id] != .downloading else { continue }
+                // Short only while others may be waiting. A slow server's
+                // turn comes last, so it can have what's left of the time.
+                let isShort = serverTime.isShort && only == nil
+                let budget = isShort ? min(serverBudget, shortDeadline) : serverBudget
+                let started = clock.now
+                let outcome = await attempt(
+                    pending, server: server, storage: pass.room, isUserInitiated: false,
+                    shortDeadline: isShort ? shortDeadline : nil
+                )
+                let took = clock.now - started
+                used.add(took, for: server.id)
+                pass.tally.add(took, for: server.id)
+                var isSlow = ServerTime.isSlow(pass.tally.time(server.id), of: budget)
+                switch outcome {
+                case .kept(let kept):
+                    recorded += 1
+                    pass.room = pass.room.adding(kept)
+                    storage = pass.room
+                    pass.delivered.insert(server.id)
+                case .timedOut:
+                    pass.timedOut.insert(server.id)
+                    isSlow = true
+                case .cutShort:
+                    waiting.append(server.id)
+                    isSlow = true
+                case .cancelled:
+                    // iOS's time ran out (#103, X-067dbb9fdc). Its limit is
+                    // shorter than a file's deadline, so without this the same
+                    // stalled file went first in every background refresh.
+                    isSlow = isSlow || pass.tally.usedMost(server.id)
+                case .none:
+                    // A failure that took this long is a stall: the session's
+                    // idle timeout is shorter than most files' deadline.
+                    if ServerTime.isSlow(took, of: budget) { pass.timedOut.insert(server.id) }
+                }
+                if isSlow { serverTime.markSlow(server.id, .attachments) }
+                if used.time(server.id) >= budget, !pass.timedOut.contains(server.id), !waiting.contains(server.id) {
+                    waiting.append(server.id)
+                }
+                // Nobody else's files to look for.
+                if let only, waiting.contains(only) || pass.timedOut.contains(only) { return waiting }
+            }
+            guard page.fetched == Self.sweepPageSize else { return waiting }
+            // A recorded file takes its row out of the queue, so the rows
+            // after it move up. Other changes in the meantime (a delete, the
+            // extension's download) can make a page skip a row; the next pass
+            // takes it.
+            offset += page.fetched - recorded
+        }
     }
 
     /// Downloads one file if the policy allows, and says how it went.
@@ -321,7 +412,8 @@ final class AttachmentDownloader {
         _ message: PendingAttachment,
         server: ServerSnapshot,
         storage: AttachmentStorage,
-        isUserInitiated: Bool
+        isUserInitiated: Bool,
+        shortDeadline: Duration? = nil
     ) async -> Outcome {
         guard let files,
               let url = URL(string: message.attachment.url),
@@ -340,6 +432,19 @@ final class AttachmentDownloader {
         )
         guard case .download(let allowsExpensiveNetwork, let maxBytes) = decision else { return .none }
 
+        // The sweep read its page of rows, and its list of servers, before
+        // the downloads ahead of this one. The reader may have removed the
+        // message, topic or server since (#103, X-181d17e236), or the
+        // extension fetched the file. After the policy, so the external links
+        // it skips don't each cost a read.
+        if !isUserInitiated {
+            guard let current = try? await messages.message(id: message.id),
+                  current.attachment?.url == attachment.url,
+                  current.attachment?.localPath == nil,
+                  (try? await subscriptions.isFollowed(message.id.subscriptionID)) == true,
+                  activity[message.id] != .downloading else { return .none }
+        }
+
         // The reader's credentials go to their own server and nowhere else.
         var stored: NtfyCredentials?
         if origin == .server, server.authKind != .none, let address = try? NtfyServerURL(server.baseURL) {
@@ -347,6 +452,8 @@ final class AttachmentDownloader {
         }
 
         let id = message.id
+        let fullDeadline = automaticDeadline(maxBytes)
+        let deadline = min(fullDeadline, shortDeadline ?? fullDeadline)
         activity[id] = .downloading
         // Every way out deletes it (#101): a failed install, a cancelled
         // sweep, and a fetch that finishes just as its deadline passes, whose
@@ -371,7 +478,7 @@ final class AttachmentDownloader {
             if isUserInitiated {
                 try await fetch()
             } else {
-                try await withDeadline(automaticDeadline(maxBytes), operation: fetch)
+                try await withDeadline(deadline, operation: fetch)
             }
             let path = AttachmentFiles.relativePath(for: id, name: attachment.name, type: attachment.type)
             let installed = try files.install(temporary, at: path)
@@ -390,9 +497,14 @@ final class AttachmentDownloader {
             activity[id] = .waitingForWiFi
         } catch is CancellationError {
             activity[id] = nil
+            if Task.isCancelled { return .cancelled }
         } catch let error as URLError where error.code == .timedOut && !isUserInitiated {
             // Only `withDeadline` throws a bare `URLError`: the fetcher
             // translates its own.
+            if deadline < fullDeadline {
+                activity[id] = nil
+                return .cutShort
+            }
             failedAutomatically.insert(id)
             activity[id] = .failed(Self.tooSlowDescription)
             return .timedOut

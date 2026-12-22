@@ -29,6 +29,19 @@ final class BackgroundRefresh {
     static let interval: TimeInterval = 30 * 60
     /// How long a refresh waits for the relay, out of iOS's 30 s or so (#102).
     static let relayLimit: Duration = .seconds(10)
+    /// How long it waits for each outbox (#103, X-53a82563c9), and the
+    /// longest one clear or delete may take meanwhile.
+    static let outboxLimit: Duration = .seconds(3)
+
+    /// Whether the system ends a refresh after about 30 s. The Mac's
+    /// scheduler doesn't, so servers keep their full deadlines there.
+    static var isTimeLimited: Bool {
+        #if os(iOS)
+        true
+        #else
+        false
+        #endif
+    }
 
     /// One part of a refresh, and what happens to it when time runs out.
     struct Step {
@@ -52,13 +65,24 @@ final class BackgroundRefresh {
     }
 
     private let steps: [Step]
+    private let serverTime: ServerTime?
+    private let isTimeLimited: Bool
     private let now: () -> Date
     #if os(macOS)
     private var activity: NSBackgroundActivityScheduler?
     #endif
 
-    init(now: @escaping () -> Date = Date.init, steps: [Step]) {
+    /// - Parameter serverTime: told while a refresh runs that time is short,
+    ///   so no server can use up what the later steps need (#103).
+    init(
+        now: @escaping () -> Date = Date.init,
+        serverTime: ServerTime? = nil,
+        isTimeLimited: Bool = BackgroundRefresh.isTimeLimited,
+        steps: [Step]
+    ) {
         self.now = now
+        self.serverTime = serverTime
+        self.isTimeLimited = isTimeLimited
         self.steps = steps
     }
 
@@ -69,6 +93,8 @@ final class BackgroundRefresh {
     /// this returns, and may end the app if it doesn't (#89). No step starts
     /// after that.
     func run() async {
+        serverTime?.isShort = isTimeLimited
+        defer { serverTime?.isShort = false }
         for step in steps {
             if Task.isCancelled { return }
             await step.run()
