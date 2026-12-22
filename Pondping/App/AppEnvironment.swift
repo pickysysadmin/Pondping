@@ -507,6 +507,11 @@ final class AppEnvironment {
     /// starting the schedulers a second time.
     func startServices() async {
         if launchServices == nil {
+            // Not awaited: nothing at launch depends on it (#97). A test run
+            // leaves the developer's own stores alone.
+            if !isUITesting, !Self.isHostingTests {
+                Task { await SharedSessionLeftovers.purge() }
+            }
             launchServices = Task {
                 await prepareStore()
                 LaunchLog.logger.notice("launch: services start")

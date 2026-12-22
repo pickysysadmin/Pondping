@@ -129,7 +129,13 @@ nonisolated struct NtfyClient: Sendable {
     /// reused, and anything past it is dropped unread (#48).
     static let discardedBodyLimit = 64 << 10
 
-    init(server: NtfyServerURL, credentials: NtfyCredentials? = nil, session: URLSession = .shared) {
+    /// Every server's requests and streams, for the app's whole run. Never
+    /// `URLSession.shared`, which put credentials and messages in a cache
+    /// file and sent one server's cookies to another under the same parent
+    /// domain (#97). Timeouts are set on each request.
+    static let sharedSession = URLSession.keepingNothing()
+
+    init(server: NtfyServerURL, credentials: NtfyCredentials? = nil, session: URLSession = NtfyClient.sharedSession) {
         self.server = server
         self.credentials = credentials
         self.session = session

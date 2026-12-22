@@ -139,10 +139,7 @@ nonisolated struct RelayClient: Sendable {
     static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 20
-        configuration.httpCookieStorage = nil
-        configuration.httpShouldSetCookies = false
-        configuration.urlCache = nil
-        return URLSession(configuration: configuration)
+        return .keepingNothing(configuration)
     }()
 
     /// Sent on every relay request in place of the system's own. Left unset,

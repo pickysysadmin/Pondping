@@ -78,6 +78,7 @@ outline is eric/Pondping#1.
 | `55-icon-quick-action.md` | Mark All as Read in the Home Screen icon's touch-and-hold menu (#94): why it always opens the app, and the App Shortcut that wouldn't; the scene delegate SwiftUI needs for it; cold launches and upgrades; the tests |
 | `56-http-action-confirmation.md` | An http action does what its confirmation says (#95): the methods accepted, and why a publisher's `Host` header is dropped |
 | `57-add-server-sign-in.md` | A sign-in stays with the server it was typed for (#96): pasted links, adding a server again, and Cancel stopping a pending add, subscribe or import |
+| `58-private-sessions.md` | Sessions that keep nothing (#97): one factory with no cookies, cache or credential storage, and the check that every session uses it; clearing what earlier builds left in the shared cache; the extension invalidating its session; what CFNetwork was measured to keep |
 | `server-setup.md` | For ntfy server admins: `upstream-base-url`, why `base-url` must match the address users type, the trade-off with the official iOS app, privacy, load, and checking it works |
 
 ## Conventions

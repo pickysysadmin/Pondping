@@ -35,6 +35,7 @@
             "Networking/NtfyError.swift",
             "Networking/NtfyMessage.swift",
             "Networking/NtfyServer.swift",
+            "Networking/PrivateSession.swift",
             "Networking/SameOriginRedirect.swift",
             "Networking/UntrustedText.swift",
             "Persistence/Models.swift",

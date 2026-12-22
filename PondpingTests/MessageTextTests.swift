@@ -214,6 +214,11 @@ struct MessageTextTests {
         #expect(configuration.urlCache == nil)
     }
 
+    @Test("X-604617b4d7: the action session keeps no credentials, so one action's sign-in isn't used by a later one (#97)")
+    func x_604617b4d7_actionSessionKeepsNoCredentials() {
+        #expect(MessageDetailView.actionSession.configuration.urlCredentialStorage == nil)
+    }
+
     // THREAT-MODEL I19
     @Test("F-c4924de193: the action's redirect rule keeps a confirmed request on the host it showed")
     func f_c4924de193_actionRedirectStaysOnHost() {

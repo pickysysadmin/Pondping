@@ -63,7 +63,8 @@ nonisolated struct AttachmentFetcher: AttachmentFetching {
     /// lives, and this one lives for the whole app run. A host's `Set-Cookie`
     /// came back on every later download from it, from any message, topic or
     /// server, and a cookie set for a parent domain rode along with
-    /// credentialed downloads from the reader's server under it.
+    /// credentialed downloads from the reader's server under it. A
+    /// `user:password@` from a URL or a redirect was kept too (#97).
     ///
     /// The request timeout only counts idle time, and the default resource
     /// timeout is seven days, so a server trickling bytes kept a download
@@ -74,10 +75,7 @@ nonisolated struct AttachmentFetcher: AttachmentFetching {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 60
         configuration.timeoutIntervalForResource = resourceTimeout
-        configuration.httpCookieStorage = nil
-        configuration.httpShouldSetCookies = false
-        configuration.urlCache = nil
-        return URLSession(configuration: configuration)
+        return .keepingNothing(configuration)
     }()
 
     static let resourceTimeout: TimeInterval = 30 * 60

@@ -67,6 +67,9 @@ nonisolated final class NotificationService: UNNotificationServiceExtension {
         probe.mark("store")
         let credentials = KeychainCredentialStore()
         let session = makeSession()
+        // The system reuses this process for later pushes, and a session is
+        // only sure to be released once it's invalidated (#97).
+        defer { session.finishTasksAndInvalidate() }
 
         let preferences = ExtensionPreferences.appGroup()
         let handler = PushHandler(
@@ -150,14 +153,14 @@ nonisolated final class NotificationService: UNNotificationServiceExtension {
         )
     }
 
-    /// Ephemeral, so nothing is cached on disk, with timeouts that fit the
+    /// Keeps nothing, in memory or on disk (#97), with timeouts that fit the
     /// extension's budget. One session for the message and the image.
     private static func makeSession() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = requestTimeout
         configuration.timeoutIntervalForResource = resourceTimeout
         configuration.waitsForConnectivity = false
-        return URLSession(configuration: configuration)
+        return .keepingNothing(configuration)
     }
 }
 

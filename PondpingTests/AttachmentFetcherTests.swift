@@ -152,4 +152,9 @@ struct AttachmentFetcherTests {
         #expect(!configuration.httpShouldSetCookies)
         #expect(configuration.urlCache == nil)
     }
+
+    @Test("X-62311c82eb: the attachment session keeps no credentials, so a host can't link one download to the next (#97)")
+    func x_62311c82eb_attachmentSessionKeepsNoCredentials() {
+        #expect(AttachmentFetcher.sharedSession.configuration.urlCredentialStorage == nil)
+    }
 }

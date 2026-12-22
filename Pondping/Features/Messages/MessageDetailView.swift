@@ -378,18 +378,16 @@ struct MessageDetailView: View {
     /// F-6c76d1bf6d): it still keeps cookies in memory for as long as the
     /// session lives, and this one lives as long as the app, so a host's
     /// `Set-Cookie` came back with every later action to it, from any message
-    /// or topic, and linked them to one device.
+    /// or topic, and linked them to one device. A `user:password@` in one
+    /// action's URL signed in later actions to that host the same way (#97).
     ///
     /// The resource timeout bounds the whole exchange (#48). The default is
     /// seven days, and the request timeout only counts idle time, so a host
     /// that trickled its answer would leave "Sending…" up for good.
     nonisolated static let actionSession: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.httpCookieStorage = nil
-        configuration.httpShouldSetCookies = false
-        configuration.urlCache = nil
         configuration.timeoutIntervalForResource = actionTimeout
-        return URLSession(configuration: configuration)
+        return .keepingNothing(configuration)
     }()
 
     nonisolated static let actionTimeout: TimeInterval = 60
