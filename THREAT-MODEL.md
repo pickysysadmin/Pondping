@@ -210,7 +210,8 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     `AttachmentPolicy.decide`, `AttachmentOrigin.of`.
   - I15 Credentials are attached only when the attachment is ntfy's file route on the server's origin (#68). A
     redirect to another origin is refused with credentials and for every automatic download; only a tap without
-    credentials follows one (#50). The app's attachment session keeps no cookie store or cache (#82). Enforced:
+    credentials follows one (#50). The app's attachment session keeps no cookie store, cache (#82) or
+    credential storage (#97). Enforced:
     `Pondping/Attachments/AttachmentDownloader.swift` `attempt`;
     `Pondping/Push/PushAttachmentLoader.swift` `load`; `Pondping/Attachments/AttachmentFetcher.swift`
     `redirectPolicy`, `sharedSession`; `Pondping/Networking/SameOriginRedirect.swift`.
@@ -252,8 +253,8 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     as plain text without a parse, and the rendered block tree is at most `MarkdownDocument.maxDepth` (32) levels
     deep (#74). Enforced: `Pondping/Features/Messages/MarkdownDocument.swift` `quotesTooDeep`, `cappedPath`.
   - I19 An `http` action is sent only after the reader confirms it, only to an `http`/`https` URL, on an
-    ephemeral session without the reader's credentials and with no cookie store or cache (#73), and a redirect
-    is followed only on the confirmed scheme, host and port (#50). Enforced: `Pondping/Features/Messages/MessageDetailView.swift`
+    ephemeral session without the reader's credentials and with no cookie store, cache (#73) or credential
+    storage (#97), and a redirect is followed only on the confirmed scheme, host and port (#50). Enforced: `Pondping/Features/Messages/MessageDetailView.swift`
     `perform` (`pendingHTTPAction`), `sendHTTPAction`, `actionSession`, `followsActionRedirect`;
     `Pondping/Networking/BoundedRead.swift` `boundedData`; `Pondping/Features/Messages/MessageText.swift`
     `NtfyAction.httpRequest`, `URL.isWebURL`;
@@ -290,8 +291,10 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
 - input: credentials typed by the reader; launch arguments (UI-test hooks)
 - invariants:
   - I23 Credentials live only in the data-protection Keychain, in the shared access group, keyed by the normalised
-    server address, added as `AfterFirstUnlockThisDeviceOnly`. Enforced: `Pondping/Networking/NtfyCredentialStore.swift`
-    `KeychainCredentialStore.baseQuery`, `save`.
+    server address, added as `AfterFirstUnlockThisDeviceOnly`; ntfy requests use a session with no cookie store,
+    cache or credential storage (#97). Enforced: `Pondping/Networking/NtfyCredentialStore.swift`
+    `KeychainCredentialStore.baseQuery`, `save`; `Pondping/Networking/NtfyClient.swift` `sharedSession`;
+    `Pondping/Networking/PrivateSession.swift` `keepingNothing`.
   - I24 Credentials are loaded only for the server being contacted, and not at all when its auth kind is none.
     Enforced: `Pondping/Push/PushHandler.swift` `handle(_:)`; `Pondping/Attachments/AttachmentDownloader.swift` `attempt`.
   - I25 Both targets build sandboxed with the hardened runtime; ATS is relaxed only for local networking,
@@ -315,7 +318,7 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     `init`, `hashes`;
     `Pondping/Networking/NtfyServer.swift` `NtfyTopicHash.hash`, `isNtfySH` (#85: ntfy.sh by host, in any
     spelling).
-  - I27 Relay requests use an ephemeral session with no cookies and no cache, to an `http`/`https` URL with no
+  - I27 Relay requests use an ephemeral session with no cookies, cache or credential storage (#97), to an `http`/`https` URL with no
     user info, query or fragment. Enforced: `Pondping/Push/RelayClient.swift` `session`, `normalizedURL`.
 - sinks: `PUT` and `DELETE /v1/registrations` on the relay.
 

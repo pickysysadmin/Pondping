@@ -153,6 +153,7 @@ struct AttachmentFetcherTests {
         #expect(configuration.urlCache == nil)
     }
 
+    // THREAT-MODEL I15
     @Test("X-62311c82eb: the attachment session keeps no credentials, so a host can't link one download to the next (#97)")
     func x_62311c82eb_attachmentSessionKeepsNoCredentials() {
         #expect(AttachmentFetcher.sharedSession.configuration.urlCredentialStorage == nil)

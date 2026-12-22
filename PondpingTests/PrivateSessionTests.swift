@@ -31,6 +31,7 @@ struct PrivateSessionTests {
         expectKeepsNothing(.keepingNothing())
     }
 
+    // THREAT-MODEL I23
     @Test("F-3a7ab79f71: the app's ntfy client keeps no cookies and isn't on the shared session (#97)")
     func f_3a7ab79f71_ntfyClientKeepsNoCookies() throws {
         let client = try #require(NtfyClient.factory(server, .token("tk_secret")) as? NtfyClient)

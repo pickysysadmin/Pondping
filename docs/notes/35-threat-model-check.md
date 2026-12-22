@@ -86,8 +86,8 @@ Tagged: I10 (`CriticalAlertsTests`), I19 (`MessageTextTests`, `HostileServerTest
 (`PushRegistrarTests`, `RelayTargetsTests`). New tests: I23 `storedAttributes` (the Keychain
 item is `AfterFirstUnlockThisDeviceOnly` in the shared group), I27 `relaySessionKeepsNothing`,
 and user info and fragment cases for `normalizesURL`. An ephemeral session still has an
-in-memory credential store, so I27's test checks only cookies and cache, which is all I27
-promises.
+in-memory credential store, so I27's test checked only cookies and cache, which was all I27
+promised until #97 (`58-private-sessions.md`).
 
 Breaking one clause of each (I10's mute check, I19's redirect rule, I23's accessibility, I26's
 mute filter and 200 cap, I27's cookie store and user-info check) failed 8 tests, at least one

@@ -37,6 +37,11 @@ Five findings of audit 4, about what a `URLSession` remembers between requests.
   same instance, though the disk is empty. The purge test uses one instance per
   "launch" for that reason.
 
+## Threat model
+
+Eric approved these (2026-12-22): I15, I19 and I27 now promise no credential storage
+as well as no cookies or cache, and I23 says the same of the ntfy client's session.
+
 ## Tests
 
 `PrivateSessionTests`, `x_604617b4d7_actionSessionKeepsNoCredentials`,

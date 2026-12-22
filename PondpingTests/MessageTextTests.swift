@@ -214,6 +214,7 @@ struct MessageTextTests {
         #expect(configuration.urlCache == nil)
     }
 
+    // THREAT-MODEL I19
     @Test("X-604617b4d7: the action session keeps no credentials, so one action's sign-in isn't used by a later one (#97)")
     func x_604617b4d7_actionSessionKeepsNoCredentials() {
         #expect(MessageDetailView.actionSession.configuration.urlCredentialStorage == nil)

@@ -653,12 +653,13 @@ struct PushRegistrarTests {
     }
 
     // THREAT-MODEL I27
-    @Test("The relay's session keeps no cookies and no cache, so nothing ties one registration to the next")
+    @Test("The relay's session keeps no cookies, cache or credentials, so nothing ties one registration to the next")
     func relaySessionKeepsNothing() {
         let configuration = RelayClient.session.configuration
         #expect(configuration.httpCookieStorage == nil)
         #expect(!configuration.httpShouldSetCookies)
         #expect(configuration.urlCache == nil)
+        #expect(configuration.urlCredentialStorage == nil)
     }
 
     // THREAT-MODEL I26
