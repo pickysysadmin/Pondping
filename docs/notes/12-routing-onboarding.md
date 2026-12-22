@@ -141,7 +141,7 @@ Written 2026-11-29. Builds on #8's deep link (`07-last-read.md`) and #12's push
   `.standard`). Sending on every refresh would spend the shared relay's request budget
   (#20) for nothing. A background launch has no token, so it calls
   `registerForRemoteNotifications`. The token's arrival sends the registration, and
-  `keepFresh` waits up to 10 s for it.
+  `keepFresh` waits up to 10 s for it. The refresh itself moves on after 10 s (#102).
 
 ## Onboarding
 

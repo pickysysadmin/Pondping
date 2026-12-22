@@ -3,6 +3,10 @@
 The third security audit found three ways a relay could keep, or newly get, more than
 Principle 1 allows. All three were confirmed against the code before fixing.
 
+**Changed by #102** (`63-slow-relay.md`): the new relay's `PUT` now goes before the old
+relay's `DELETE`, `DELETE`s run beside registrations instead of inside `pass`, and each one
+names the token that relay was sent. The text below is updated where it differed.
+
 ## The old relay forgets the device (X-068b3e2c25, X-8b8de2daa5)
 
 `docs/notes/11-push.md` promised that changing the relay URL sends `DELETE` to the old
@@ -20,13 +24,12 @@ relay first, then `PUT` to the new one. That broke in three cases:
 ### What changed
 
 - **The `DELETE` is queued, not sent from `relayURLDidChange`.** `PushRegistrar` keeps
-  `pendingUnregisters`, a list of `{url, since}` saved as JSON under
+  `pendingUnregisters`, a list of `{url, token, since}` (`token` since #102) saved as JSON under
   `ca.pickysysadmin.Pondping.push.pendingUnregisters` in the app's settings store. It's
   only ever the app's own relay URLs, kept on the device.
-- **It goes out from `pass`, before the `PUT`.** So it's one send at a time with
-  registrations, always after a `PUT` already under way, and still "old relay first, then
-  the new one". A pass with no token sends nothing; the token's arrival (`didRegister`)
-  forces a pass that sends it.
+- **It goes out after a pass's `PUT`** (before it, until #102), in a task of its own. It
+  never overlaps a `PUT` to the same relay. A pass with no token sends nothing; the token's
+  arrival (`didRegister`) forces a pass that sends it.
 - **Kept until a 2xx.** The relay answers `204` for an unknown token too (its
   `docs/API.md`), so a 2xx always means done. On a retryable error (`429`, `5xx`,
   transport) the entry waits `unregisterRetryDelay` (15 minutes, in memory) before a store
@@ -42,20 +45,19 @@ relay first, then `PUT` to the new one. That broke in three cases:
   from the list, and `pass` drops any entry equal to the current relay before sending.
 - **A pass stops when the URL moves under it.** Before each attempt, `pass` returns if
   `relayURL()` no longer equals the URL it started with. `relayURLDidChange` has already
-  set `needsAnotherPass`, so the next pass sends the `DELETE` and then the `PUT` to the
-  new relay.
+  set `needsAnotherPass`, so the next pass sends the `PUT` to the new relay, and the
+  `DELETE` follows.
 - **A `PUT` accepted after the move is followed by a `DELETE`.** If the move lands while a
-  `PUT` is on the wire, the old relay holds the device again, so the URL is queued (with a
-  fresh `since`) and another pass runs. `accepted` isn't set for the old URL.
-- `retryIfDue` sends a due `DELETE` with an unforced pass, and still returns `false`: a
+  `PUT` is on the wire, the old relay holds the device again, so its `DELETE` is held back
+  until that `PUT` ends, and another pass runs. `accepted` isn't set for the old URL.
+- `retryIfDue` sends a due `DELETE`, and still returns `false`: a
   `DELETE` isn't a registration, so `keepFresh` still checks whether one is stale.
 
 ### What's still out of reach
 
-- **A rotated APNs token.** The `DELETE` carries the current token. If APNs gave the
-  device a new one between the old relay's registration and the `DELETE`, the old relay
-  holds the old token until APNs reports it dead or the 60-day expiry. Rare, and the old
-  token stops working anyway.
+- **A rotated APNs token, at the relay in use.** It holds the old token until APNs reports
+  it dead or the 60-day expiry. An old relay's `DELETE` names the token it was given, since
+  #102.
 - **A hostile old relay** can ignore the `DELETE`. The audit rated these low for that
   reason: the fix keeps the promise to an honest relay; it doesn't add access control.
 - The `over_capacity` refusal of a `DELETE` is the relay's choice (Pondping-Relay

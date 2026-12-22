@@ -124,6 +124,11 @@ final class AppEnvironment {
     /// and no badge, so a run can't register a simulator with the relay or
     /// leave a number on the developer's icon.
     let isPushEnabled: Bool
+    /// Whether store changes reach the registrar. Apart from `isPushEnabled`
+    /// so a unit test can give a registrar with a stubbed relay, without the
+    /// badge, the delivered notifications or APNs, which belong to the app
+    /// installed on the machine running it (#102).
+    private let usesRelay: Bool
     private var storeChangeToken: Int32?
 
     /// The reload after the extension's Darwin signal, folded and at most
@@ -213,7 +218,8 @@ final class AppEnvironment {
     init(
         location: PondpingSchema.Location? = nil,
         defaults: UserDefaults? = nil,
-        tips: (any TipStoring)? = nil
+        tips: (any TipStoring)? = nil,
+        makePush: (@MainActor (SwiftDataStore) -> PushRegistrar)? = nil
     ) {
         let arguments = ProcessInfo.processInfo.arguments
         let uiTesting = arguments.contains(Self.uiTestingArgument)
@@ -273,7 +279,10 @@ final class AppEnvironment {
             extensionPreferences: pushEnabled ? ExtensionPreferences.appGroup() : nil
         )
         self.settings = settings
-        let push = PushRegistrar(subscriptions: store, relayURL: { settings.relayURL }, storage: storage)
+        let push = makePush?(store)
+            ?? PushRegistrar(subscriptions: store, relayURL: { settings.relayURL }, storage: storage)
+        let usesRelay = pushEnabled || makePush != nil
+        self.usesRelay = usesRelay
         // Falls back to the app's own suite if the App Group won't open. The
         // extension can't read that, so its topics are never critical: the
         // safe way to fail.
@@ -335,9 +344,11 @@ final class AppEnvironment {
             }
             await messageList.load()
             if settings.showsMenuBarExtra { await menuBar.load() }
-            guard pushEnabled else { return }
-            await Self.updateBadge(store: store)
-            await push.storeDidChange()
+            if pushEnabled { await Self.updateBadge(store: store) }
+            // Never awaited (#102, F-910324437d): the relay decides how long
+            // this takes, up to minutes, and every refresh, stream and
+            // subscribe waits for this reload.
+            if usesRelay { Task { await push.storeDidChange() } }
         }
         let reload: @MainActor () async -> Void = { await panes() }
 
@@ -425,10 +436,15 @@ final class AppEnvironment {
             .leaving { await deleteSync.send() },
             // One pass over the store, with no network to wait for.
             .stopping { await pruner.pruneIfDue() },
-            .leaving {
-                guard pushEnabled else { return }
-                PushTokenBroker.shared.listen(Self.tokenHandler(push))
-                await push.keepFresh(registerForRemote: AppDelegate.registerForRemoteNotifications)
+            // Not for long (#102, X-5c1e643780, X-53176fffbf): a slow relay
+            // would use the time the downloads below need. What it hasn't
+            // finished by then carries on beside them.
+            .leaving(atMost: BackgroundRefresh.relayLimit) {
+                guard usesRelay else { return }
+                if pushEnabled { PushTokenBroker.shared.listen(Self.tokenHandler(push)) }
+                await push.keepFresh(registerForRemote: {
+                    if pushEnabled { AppDelegate.registerForRemoteNotifications() }
+                })
             },
             // Awaited, and last (#33). Sync queues a sweep only when it wrote
             // something, and a message the extension already stored isn't
@@ -762,11 +778,15 @@ final class AppEnvironment {
     /// Back in front, which can be after the extension wrote while the app
     /// was suspended and missed the signal.
     func didBecomeActive() async {
-        guard isPushEnabled else { return }
-        await extensionDidChangeStore()
-        await push.refreshAuthorization()
-        // After a day the relay was at capacity (#37).
-        await push.retryIfDue()
+        if isPushEnabled {
+            await extensionDidChangeStore()
+            await push.refreshAuthorization()
+        }
+        // After a day the relay was at capacity (#37), or a failed send. Never
+        // awaited: `RootView` opens the live streams after this returns, and
+        // the relay could hold them back for minutes (#102, X-37a0470b3d,
+        // X-fe96c6fd77).
+        if usesRelay { Task { await push.retryIfDue() } }
     }
 
     /// The relay URL setting was saved.

@@ -33,13 +33,13 @@ likely for catch-up, but wasn't made for it.
 - **The server being polled when time ran out goes last next time**, like one that hit its
   deadline (#81). iOS's limit is shorter than the deadline, so otherwise a dead server would go
   first and use up every background refresh. It isn't shown as failed.
-- **A cancelled refresh doesn't reload the panes.** The reload can send to the relay and start
-  a download sweep. Coming to the front reloads them anyway. The badge can lag until then.
+- **A cancelled refresh doesn't reload the panes.** The reload can start a send to the relay
+  and a download sweep. Coming to the front reloads them anyway. The badge can lag until then.
 - **`BackgroundRefresh` takes a list of steps** and starts none once cancelled. A `.stopping`
   step ends by itself and is awaited (catch-up, prune, downloads). A `.leaving` step isn't
   waited for past the cancel (the two outboxes, the push registration): it may be shared with
   the app in front, and waits on continuations that ignore cancellation. What it hadn't sent
-  stays queued.
+  stays queued. The relay's step isn't waited for past 10 s either (#102).
 - **The next refresh is requested first, not last**, so one that's cut short can't end the
   chain.
 

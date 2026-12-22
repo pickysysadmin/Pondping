@@ -70,12 +70,13 @@ NSE: store the message, rewrite the notification, set the badge
 - **Recompute after every store change, send only on a difference.** The relay keeps
   exactly the last set sent per token, so instead of hooking subscribe, unsubscribe,
   remove-server and mute separately, `AppEnvironment`'s `reload` asks the registrar to
-  recompute. It sends when the set, the token or the relay URL differs from what the
+  recompute, without waiting for it (#102). It sends when the set, the token or the relay URL differs from what the
   relay last accepted. A new token, the launch and a relay URL change always send, which
   also resets the relay's 60-day expiry.
 - **Unregistering is an empty set.** Unsubscribing from the last relay topic sends
   `hashes: []`, which the relay treats as `DELETE`. Changing the relay URL sends
-  `DELETE` to the old relay first, then `PUT` to the new one. Since #85 the `DELETE` is
+  `PUT` to the new relay, then `DELETE` to the old one (the other way round until #102,
+  `63-slow-relay.md`). Since #85 the `DELETE` is
   queued and saved until the old relay answers 2xx, a `PUT` waiting to retry stops when
   the URL moves, and a `PUT` the old relay accepts after the move is followed by a
   `DELETE` (`51-relay-moves.md`).

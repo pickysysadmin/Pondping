@@ -431,7 +431,7 @@ struct PushRegistrarTests {
         #expect(registrar.status == .failed("The relay refused the registration (400)."))
     }
 
-    @Test("Moving to another relay unregisters from the old one, then registers with the new")
+    @Test("Moving to another relay registers with the new one, then unregisters from the old (#102)")
     func movesRelay() async {
         StubURLProtocol.install { _ in .status(204) }
         var current = Self.relay
@@ -440,12 +440,13 @@ struct PushRegistrarTests {
 
         current = URL(string: "https://own-relay.example.org")!
         await registrar.relayURLDidChange(from: Self.relay)
+        await registrar.waitForUnregisters()
 
         let requests = StubURLProtocol.requests.map { "\($0.method) \($0.url.host() ?? "")" }
         #expect(requests == [
             "PUT relay.example.com",
-            "DELETE relay.example.com",
             "PUT own-relay.example.org",
+            "DELETE relay.example.com",
         ])
     }
 
@@ -469,6 +470,7 @@ struct PushRegistrarTests {
             let old = self.url
             self.url = url
             await registrar?.relayURLDidChange(from: old)
+            await registrar?.waitForUnregisters()
         }
     }
 
@@ -507,7 +509,7 @@ struct PushRegistrarTests {
         let first = registrar(setting, storage: storage)
         await first.didRegister(deviceToken: Self.token)
         await setting.move(to: Self.newRelay)
-        #expect(log() == ["PUT relay.example.com", "DELETE relay.example.com", "PUT own-relay.example.org"])
+        #expect(log() == ["PUT relay.example.com", "PUT own-relay.example.org", "DELETE relay.example.com"])
         #expect(storage.string(forKey: PushRegistrar.pendingUnregistersKey) != nil)
 
         // A store change inside the retry delay doesn't send it again.
@@ -518,12 +520,14 @@ struct PushRegistrarTests {
         // The next launch, with the same saved settings.
         let second = registrar(setting, storage: storage)
         await second.didRegister(deviceToken: Self.token)
-        #expect(log().suffix(2) == ["DELETE relay.example.com", "PUT own-relay.example.org"])
+        await second.waitForUnregisters()
+        #expect(log().suffix(2) == ["PUT own-relay.example.org", "DELETE relay.example.com"])
         #expect(storage.string(forKey: PushRegistrar.pendingUnregistersKey) == nil, "forgotten after a 2xx")
 
         // And the one after sends no DELETE at all.
         let third = registrar(setting, storage: storage)
         await third.didRegister(deviceToken: Self.token)
+        await third.waitForUnregisters()
         #expect(log().last == "PUT own-relay.example.org")
         #expect(log().filter { $0.hasPrefix("DELETE") }.count == 2)
     }
@@ -544,6 +548,7 @@ struct PushRegistrarTests {
 
         clock.now = clock.now.addingTimeInterval(PushRegistrar.unregisterRetryDelay + 1)
         #expect(await !registrar.retryIfDue(), "a DELETE doesn't count as registering")
+        await registrar.waitForUnregisters()
         #expect(log().last == "DELETE relay.example.com")
         #expect(log().filter { $0.hasPrefix("DELETE") }.count == 2)
     }
@@ -554,12 +559,14 @@ struct PushRegistrarTests {
         let storage = InMemorySettingsStore()
         let setting = Setting()
         // Registered with the old relay in an earlier launch.
+        await registrar(setting, storage: storage).didRegister(deviceToken: Self.token)
         let registrar = registrar(setting, storage: storage)
         await setting.move(to: Self.newRelay)
-        #expect(StubURLProtocol.requests.isEmpty)
+        #expect(log() == ["PUT relay.example.com"])
 
         await registrar.didRegister(deviceToken: Self.token)
-        #expect(log() == ["DELETE relay.example.com", "PUT own-relay.example.org"])
+        await registrar.waitForUnregisters()
+        #expect(log().dropFirst() == ["PUT own-relay.example.org", "DELETE relay.example.com"])
     }
 
     @Test("X-068b3e2c25: moving back to a relay never sends it a DELETE (#85)")
@@ -572,12 +579,13 @@ struct PushRegistrarTests {
         await setting.move(to: Self.relay)
         #expect(log() == [
             "PUT relay.example.com",
-            "DELETE relay.example.com",
             "PUT own-relay.example.org",
-            "DELETE own-relay.example.org",
+            "DELETE relay.example.com",
             "PUT relay.example.com",
+            "DELETE own-relay.example.org",
         ])
         await registrar.didRegister(deviceToken: Self.token)
+        await registrar.waitForUnregisters()
         #expect(log().last == "PUT relay.example.com")
         #expect(!log().dropFirst(5).contains("DELETE relay.example.com"))
     }
@@ -598,8 +606,10 @@ struct PushRegistrarTests {
         StubURLProtocol.install { _ in .status(204) }
         let later = registrar(setting, storage: storage, now: { clock.now })
         await setting.move(to: Self.relay)
+        #expect(storage.string(forKey: PushRegistrar.pendingUnregistersKey) != nil, "queued, with no token yet")
         clock.now = clock.now.addingTimeInterval(PushRegistrar.relayExpiry + 1)
         await later.didRegister(deviceToken: Self.token)
+        await later.waitForUnregisters()
         #expect(log() == ["PUT relay.example.com"])
         #expect(storage.string(forKey: PushRegistrar.pendingUnregistersKey) == nil)
     }
@@ -616,7 +626,8 @@ struct PushRegistrarTests {
             await Self.moveOnce(setting)
         })
         await registrar.didRegister(deviceToken: Self.token)
-        #expect(log() == ["PUT relay.example.com", "DELETE relay.example.com", "PUT own-relay.example.org"])
+        await registrar.waitForUnregisters()
+        #expect(log() == ["PUT relay.example.com", "PUT own-relay.example.org", "DELETE relay.example.com"])
         #expect(registrar.status == .registered(topicCount: 1))
     }
 
@@ -644,7 +655,8 @@ struct PushRegistrarTests {
             sleep: { _ in }
         )
         await registrar.didRegister(deviceToken: Self.token)
-        #expect(log() == ["PUT relay.example.com", "DELETE relay.example.com", "PUT own-relay.example.org"])
+        await registrar.waitForUnregisters()
+        #expect(log() == ["PUT relay.example.com", "PUT own-relay.example.org", "DELETE relay.example.com"])
     }
 
     // THREAT-MODEL I27

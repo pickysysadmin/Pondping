@@ -27,6 +27,8 @@ final class BackgroundRefresh {
 
     nonisolated static let taskIdentifier = "ca.pickysysadmin.Pondping.refresh"
     static let interval: TimeInterval = 30 * 60
+    /// How long a refresh waits for the relay, out of iOS's 30 s or so (#102).
+    static let relayLimit: Duration = .seconds(10)
 
     /// One part of a refresh, and what happens to it when time runs out.
     struct Step {
@@ -41,8 +43,11 @@ final class BackgroundRefresh {
         /// Shared with the app in front, or waiting on something that ignores
         /// cancellation. It isn't waited for once time is up, and whatever it
         /// hadn't sent stays queued for next time.
-        static func leaving(_ work: @escaping @MainActor () async -> Void) -> Step {
-            Step { await waitUnlessCancelled(for: Task { await work() }) }
+        ///
+        /// With `limit`, the next step starts after that long even so, and
+        /// the work carries on beside it.
+        static func leaving(atMost limit: Duration? = nil, _ work: @escaping @MainActor () async -> Void) -> Step {
+            Step { await waitUnlessCancelled(for: Task { await work() }, atMost: limit) }
         }
     }
 

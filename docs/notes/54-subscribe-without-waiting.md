@@ -18,8 +18,9 @@ every topic.
 - **`SyncEngine.didSubscribe(_:serverID:)` doesn't wait.** It starts the reload that shows
   the topics and returns the catch-up's task, which only the tests wait for. Bounding the
   wait instead would still have held the sheet for up to two minutes.
-- **The reload isn't waited for either.** The app's reload ends with the relay registration,
-  so a slow relay would have held the sheet too.
+- **The reload isn't waited for either.** The app's reload ended with the relay registration,
+  so a slow relay would have held the sheet too. Since #102 the reload doesn't wait for the
+  relay.
 - **The catch-up goes through `catchUpWithinDeadline`**, as in a refresh. A server that runs
   out shows as unreachable unless its stream is live, goes last in the next refresh, and
   its stream still reconnects with the new topics.

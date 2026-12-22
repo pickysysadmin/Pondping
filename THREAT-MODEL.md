@@ -161,10 +161,15 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   - I6b One server's slow answers delay only its own work. Every bounded read has a wall-clock deadline
     (`boundedData`'s `deadline`). Catch-up, the outbox drain, the push check and automatic attachment
     downloads give each server, send or step a deadline (`withDeadline`), and a server that runs out goes
-    after the others (#81). Enforced: `Pondping/Networking/BoundedRead.swift` `boundedData`;
+    after the others (#81). The relay counts as a server here: the panes' reload and the return to the
+    front don't wait for it, background refresh waits at most `relayLimit` (10 s), a wait for a registration
+    ends when its caller is cancelled, and an old relay's `DELETE` doesn't hold up the relay in use (#102). Enforced:
+    `Pondping/Networking/BoundedRead.swift` `boundedData`;
     `Pondping/Networking/Deadline.swift` `withDeadline`; `Pondping/Sync/SyncEngine.swift`
     `catchUpWithinDeadline`; `Pondping/Sync/OutboxSender.swift` `send`; `Pondping/Push/PushHealthCheck.swift`
-    `perform`; `Pondping/Attachments/AttachmentDownloader.swift` `sweep`.
+    `perform`; `Pondping/Attachments/AttachmentDownloader.swift` `sweep`; `Pondping/App/AppEnvironment.swift`
+    `didBecomeActive`; `Pondping/Sync/BackgroundRefresh.swift` `relayLimit`; `Pondping/Push/PushRegistrar.swift`
+    `waitUntilIdle`, `startUnregisters`.
   - I6c A message that isn't stored, has no stored row in its sequence, and is more than
     `lateArrivalAllowance` (60 s) older than its subscription's sync marker is not stored again, whichever path
     returns it: a poll, the stream resuming from its own cursor, or the NSE's fetch by id. Nearer the marker or
@@ -352,6 +357,10 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     `init`, `hashes`;
     `Pondping/Networking/NtfyServer.swift` `NtfyTopicHash.hash`, `isNtfySH` (#85: ntfy.sh by host, in any
     spelling).
+  - I26a A `DELETE` to a relay carries only a device token that relay was already sent in a `PUT`; a relay
+    never sent one gets no `DELETE` (#102). The tokens sent are kept in the app's own preferences: the
+    relay in use's while it's in use, an old relay's until its `DELETE` is settled or 60 days pass.
+    Enforced: `Pondping/Push/PushRegistrar.swift` `SentTokens`, `PendingUnregister`, `queueUnregister`.
   - I27 Relay requests use an ephemeral session with no cookies, cache or credential storage (#97), to an `http`/`https` URL with no
     user info, query or fragment. Enforced: `Pondping/Push/RelayClient.swift` `session`, `normalizedURL`.
 - sinks: `PUT` and `DELETE /v1/registrations` on the relay.

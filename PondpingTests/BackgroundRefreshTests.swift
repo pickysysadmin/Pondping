@@ -72,4 +72,23 @@ struct BackgroundRefreshTests {
         release?.resume()
         #expect(await eventually { finished }, "the work itself carries on")
     }
+
+    @Test("X-53176fffbf: a step with a limit lets the next one start, and carries on (#102)", .timeLimit(.minutes(1)))
+    func x_53176fffbf_limitedStepDoesNotHoldUpTheNext() async {
+        var release: CheckedContinuation<Void, Never>?
+        var finished = false
+        var ranLater = false
+        await BackgroundRefresh(steps: [
+            .leaving(atMost: .milliseconds(100)) {
+                await withCheckedContinuation { release = $0 }
+                finished = true
+            },
+            .stopping { ranLater = true },
+        ]).run()
+
+        #expect(ranLater)
+        #expect(!finished)
+        release?.resume()
+        #expect(await eventually { finished })
+    }
 }
