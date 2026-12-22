@@ -24,6 +24,7 @@
             "Attachments/AttachmentFetcher.swift",
             "Attachments/AttachmentFiles.swift",
             "Attachments/AttachmentPolicy.swift",
+            "Attachments/AttachmentTemporaryFiles.swift",
             "Features/Messages/AlignedText.swift",
             "Features/Messages/MarkdownDocument.swift",
             "Features/Messages/MessageText.swift",

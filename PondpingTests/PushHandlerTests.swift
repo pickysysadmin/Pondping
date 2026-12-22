@@ -27,7 +27,7 @@ struct PushHandlerTests {
     private var payload: [AnyHashable: Any] { PushSample.userInfo(hash: RelayTargetsTests.alertsHash) }
 
     private func handler(_ fetch: @escaping PushHandler.FetchMessage) -> PushHandler {
-        PushHandler(subscriptions: store, messages: store, credentials: credentials, fetchMessage: fetch, emojiTable: [:])
+        PushHandler(subscriptions: store, messages: store, credentials: credentials, fetchMessage: fetch, removeFiles: { _ in }, emojiTable: [:])
     }
 
     // THREAT-MODEL I8, I24

@@ -53,6 +53,10 @@ final class AttachmentDownloader {
     private let subscriptions: any SubscriptionStore
     private let credentials: any NtfyCredentialStoring
     private let fetcher: any AttachmentFetching
+    private let temporaryFiles: AttachmentTemporaryFiles
+    /// When this was made, by the device's clock. Nothing downloads before
+    /// that, so an older temporary file is a dead process's (#101).
+    private let createdAt = Date.now
     private let preferences: @MainActor () -> AttachmentPreferences
     /// Retention (#11), so a file the attachment setting removed isn't
     /// downloaded again by the next sweep.
@@ -89,6 +93,7 @@ final class AttachmentDownloader {
         credentials: any NtfyCredentialStoring,
         files: AttachmentFiles?,
         fetcher: any AttachmentFetching,
+        temporaryFiles: AttachmentTemporaryFiles = AttachmentTemporaryFiles(),
         preferences: @escaping @MainActor () -> AttachmentPreferences,
         retention: @escaping @MainActor () -> RetentionRules = { RetentionRules() },
         now: @escaping @MainActor () -> Date = { .now },
@@ -101,6 +106,7 @@ final class AttachmentDownloader {
         self.credentials = credentials
         self.files = files
         self.fetcher = fetcher
+        self.temporaryFiles = temporaryFiles
         self.preferences = preferences
         self.retention = retention
         self.now = now
@@ -342,22 +348,31 @@ final class AttachmentDownloader {
 
         let id = message.id
         activity[id] = .downloading
+        // Every way out deletes it (#101): a failed install, a cancelled
+        // sweep, and a fetch that finishes just as its deadline passes, whose
+        // result `withDeadline` drops. It waits for the fetch to end first,
+        // so nothing writes the file after this. Once installed, it's gone.
+        let temporary = temporaryFiles.newFile()
+        defer { temporaryFiles.remove(temporary) }
         do {
             // Only the reader's tap may end on another host (#50): the sweep
             // chose this file for its origin, so a redirect can't move it.
             let fetcher = self.fetcher
-            let fetch: @Sendable () async throws -> URL = { [stored] in
+            let fetch: @Sendable () async throws -> Void = { [stored] in
                 try await fetcher.fetch(
                     url,
                     credentials: stored,
                     followsRedirectsOffOrigin: isUserInitiated && stored == nil,
                     allowsExpensiveNetwork: allowsExpensiveNetwork,
-                    maxBytes: maxBytes
+                    maxBytes: maxBytes,
+                    to: temporary
                 )
             }
-            let temporary = isUserInitiated
-                ? try await fetch()
-                : try await withDeadline(automaticDeadline(maxBytes), operation: fetch)
+            if isUserInitiated {
+                try await fetch()
+            } else {
+                try await withDeadline(automaticDeadline(maxBytes), operation: fetch)
+            }
             let path = AttachmentFiles.relativePath(for: id, name: attachment.name, type: attachment.type)
             let installed = try files.install(temporary, at: path)
             installCount += 1
@@ -396,13 +411,14 @@ final class AttachmentDownloader {
 
     /// Deletes the files a delete or prune orphaned. Every caller that gets a
     /// `RemovalResult` from the store passes it here: sync's `message_delete`,
-    /// unsubscribing, removing a server, and retention (#11).
+    /// an update that replaced a file (#101), unsubscribing, removing a server, and retention (#11).
     func removeFiles(_ result: RemovalResult) {
         guard !result.attachmentLocalPaths.isEmpty else { return }
         files?.remove(result.attachmentLocalPaths)
     }
 
-    /// Deletes files no message points to, and lets the queue take again
+    /// Deletes files no message points to, the temporary files an earlier run
+    /// was killed before deleting (#101), and lets the queue take again
     /// any row whose file is missing. Run once at launch, before the first
     /// sweep.
     ///
@@ -419,6 +435,7 @@ final class AttachmentDownloader {
     /// its path cleared, so the queue (path is nil) fetches it again while
     /// the server still has it, instead of it saying Expired by morning.
     func removeOrphans() async {
+        temporaryFiles.removeLeftovers(before: createdAt)
         guard let files else { return }
         // The device's clock, not `now`: file dates are on it.
         let cutoff = Date.now.addingTimeInterval(-Self.orphanGrace)

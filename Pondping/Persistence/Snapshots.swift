@@ -264,6 +264,17 @@ nonisolated struct RemovalResult: Sendable, Equatable {
     var attachmentLocalPaths: [String] = []
 }
 
+/// What an upsert did.
+nonisolated struct UpsertResult: Sendable, Equatable {
+    /// The messages that weren't in the store before, updates included.
+    var inserted: [MessageID] = []
+    /// Downloaded files whose message now has another attachment, or none, for
+    /// the caller to delete (#101). The row was the only thing that knew the
+    /// path, so without this the file outlived the message, the topic and the
+    /// server, and counted against the storage total, until the next launch.
+    var supersededAttachmentPaths: [String] = []
+}
+
 /// One request waiting in an outbox for the server (`OutboxSender`): a
 /// sequence in a topic. The pair is also its identity in the store.
 nonisolated struct OutboxItem: Sendable, Hashable {
@@ -366,7 +377,7 @@ nonisolated extension Message {
     convenience init?(_ message: NtfyMessage, subscriptionID: UUID) {
         guard message.event == .message else { return nil }
         self.init(subscriptionID: subscriptionID, ntfyID: message.id, time: message.time)
-        apply(message)
+        _ = apply(message)
     }
 
     /// Copies the server's fields onto the row, leaving the local ones (read
@@ -376,7 +387,11 @@ nonisolated extension Message {
     ///
     /// Every field goes through `StoredMessageLimits` (#71), so a message
     /// keeps a bounded number of bytes whatever the server sends.
-    func apply(_ message: NtfyMessage) {
+    ///
+    /// - Returns: the downloaded file the row no longer points to, if any
+    ///   (#101).
+    func apply(_ message: NtfyMessage) -> String? {
+        let previousPath = attachmentLocalPath
         sequenceID = message.effectiveSequenceID
         time = message.time
         title = message.title.map { StoredMessageLimits.truncated($0, maxBytes: StoredMessageLimits.titleBytes) }
@@ -401,7 +416,7 @@ nonisolated extension Message {
         } else {
             // An update with no attachment, or none that can be stored, must
             // not show the replaced message's file as its own (#99,
-            // F-f365bfed38). The orphan sweep removes the file.
+            // F-f365bfed38).
             attachmentName = nil
             attachmentType = nil
             attachmentSize = nil
@@ -409,6 +424,7 @@ nonisolated extension Message {
             attachmentURL = nil
             attachmentLocalPath = nil
         }
+        return attachmentLocalPath == nil ? previousPath : nil
     }
 
     /// The server sends `encoding: base64` when the published body wasn't valid

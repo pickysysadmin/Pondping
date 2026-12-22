@@ -14,6 +14,7 @@ it until the message itself is deleted, or pruned (#11).
 | `Attachments/AttachmentPolicy.swift` | `AttachmentDownloadPolicy`, `AttachmentSizeLimit`, `AttachmentPreferences`, `AttachmentOrigin` (own server or external), and `AttachmentPolicy.decide`, the pure decision |
 | `Attachments/AttachmentFiles.swift` | The on-disk layout, path safety, install (backup exclusion and file protection), remove, the orphan sweep and the size total |
 | `Attachments/AttachmentFetcher.swift` | `AttachmentFetching`, the `URLSession` fetcher that streams to a temporary file under a cap, its redirect rule, and `OfflineAttachmentFetcher` |
+| `Attachments/AttachmentTemporaryFiles.swift` | Downloads under way and the notification image's copy, and the sweep for what a killed process left (#101) |
 | `Attachments/AttachmentDownloader.swift` | The app's `@Observable` queue: sweeps, taps, failures, removal, orphans. `AttachmentState` is what the detail shows |
 | `Features/Messages/AttachmentView.swift` | `AttachmentSection` (the detail's slot), `AttachmentImage` and `AttachmentImageCache` (ImageIO downsampling) |
 
@@ -116,8 +117,8 @@ delete, makes it return false, and the downloader deletes the file it just insta
 `AttachmentDownloader.removeFiles`: sync's `message_delete`, unsubscribing, and removing a
 server. **#11 must do the same with `prune`.** At launch, `removeOrphans()` deletes any
 file under `Attachments/` that no row points to. That covers what the per-delete cleanup
-can't see: an update that changed the URL (upsert clears the path without reporting it),
-and a crash between install and record. It's skipped if a download ran while it was
+can't see: a download whose store write failed, and a crash between install and record. (An
+update that changed the URL was on this list until #101; `upsert` now reports the old file.) It's skipped if a download ran while it was
 reading the paths.
 
 **A stored path whose file is missing is fetched again** (#82, which replaced the

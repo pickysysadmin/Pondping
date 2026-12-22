@@ -49,6 +49,9 @@ nonisolated struct PushHandler: Sendable {
     let messages: any MessageStore
     let credentials: any NtfyCredentialStoring
     let fetchMessage: FetchMessage
+    /// Deletes the downloaded files an update replaced (#101). No default, so
+    /// a caller can't forget them.
+    let removeFiles: @Sendable ([String]) -> Void
     var emojiTable: [String: String] = EmojiTags.table
     /// `ExtensionPreferences.pendingPushCheckHash`, read when the push arrives.
     var pushCheckHash: String?
@@ -94,7 +97,8 @@ nonisolated struct PushHandler: Sendable {
         do {
             // Never moves the `since=` marker (#4): if an earlier push was
             // dropped, the next catch-up still has to fetch it.
-            try await messages.upsert([fetched], subscriptionID: target.subscription.id, advancesSyncMarker: false)
+            let result = try await messages.upsert([fetched], subscriptionID: target.subscription.id, advancesSyncMarker: false)
+            removeFiles(result.supersededAttachmentPaths)
             guard let row = try await messages.message(id: id) else { return .generic(.storeFailed) }
             snapshot = row
         } catch {

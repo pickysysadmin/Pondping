@@ -58,6 +58,9 @@ nonisolated final class NotificationService: UNNotificationServiceExtension {
 
     private static func rewrite(_ payload: PushPayload, into delivery: Delivery) async {
         let probe = delivery.probe
+        // What an earlier push left when the system ended the process mid-way
+        // (#101). `expire()` doesn't wait for the cancelled download.
+        AttachmentTemporaryFiles().removeLeftovers(before: .now.addingTimeInterval(-PushAttachmentLoader.leftoverAge))
         guard let container = try? PondpingSchema.container(.appGroup) else {
             log.error("Couldn't open the shared store")
             delivery.setOutcome("storeUnopened")
@@ -72,6 +75,7 @@ nonisolated final class NotificationService: UNNotificationServiceExtension {
         defer { session.finishTasksAndInvalidate() }
 
         let preferences = ExtensionPreferences.appGroup()
+        let files = AttachmentFiles.appGroup()
         let handler = PushHandler(
             subscriptions: store,
             messages: store,
@@ -80,6 +84,7 @@ nonisolated final class NotificationService: UNNotificationServiceExtension {
                 try await NtfyClient(server: server, credentials: login, session: session)
                     .message(id: id, topic: topic)
             },
+            removeFiles: { files?.remove($0) },
             pushCheckHash: preferences?.pendingPushCheckHash,
             criticalAlerts: await criticalAlertGate(preferences),
             checkpoint: { probe.mark($0) }
@@ -114,13 +119,14 @@ nonisolated final class NotificationService: UNNotificationServiceExtension {
         // The app's panes reload, if it's running, to show what was stored.
         StoreChangeSignal.post()
 
-        guard !Task.isCancelled, let files = AttachmentFiles.appGroup() else { return }
+        guard !Task.isCancelled, let files else { return }
         let loader = PushAttachmentLoader(
             files: files,
             fetcher: AttachmentFetcher(session: session),
             credentials: credentials,
             messages: store,
-            preferences: ExtensionPreferences.appGroup()?.attachmentPreferences ?? AttachmentPreferences()
+            preferences: preferences?.attachmentPreferences ?? AttachmentPreferences(),
+            retention: preferences?.attachmentRetentionRules ?? RetentionRules()
         )
         // Every type is kept (#33), so the app has it after the server's copy
         // expires. Only an image goes on the notification.
@@ -131,11 +137,12 @@ nonisolated final class NotificationService: UNNotificationServiceExtension {
             delivery.setOutcome("rewritten.file")
             return
         }
-        guard let copy = PushAttachmentLoader.notificationCopy(of: file),
-              let attachment = try? UNNotificationAttachment(identifier: "image", url: copy)
-        else { return }
-        delivery.update { $0.attachments = [attachment] }
-        delivery.setOutcome("rewritten.image")
+        // Out of time, the content has already gone back without it.
+        guard !Task.isCancelled else { return }
+        let isAttached = PushAttachmentLoader.attach(file) { attachment in
+            delivery.update { $0.attachments = [attachment] }
+        }
+        if isAttached { delivery.setOutcome("rewritten.image") }
     }
 
     /// What `CriticalAlerts` needs from this device (#15). Without the build
@@ -193,11 +200,15 @@ nonisolated private final class Delivery: @unchecked Sendable {
         lock.withLock { work = task }
     }
 
-    func update(_ edit: (UNMutableNotificationContent) -> Void) {
+    /// Whether the edit was made. False once the content has been handed back,
+    /// so a caller can clean up what the edit would have used (#101).
+    @discardableResult
+    func update(_ edit: (UNMutableNotificationContent) -> Void) -> Bool {
         lock.withLock {
-            guard handler != nil, let copy = best.mutableCopy() as? UNMutableNotificationContent else { return }
+            guard handler != nil, let copy = best.mutableCopy() as? UNMutableNotificationContent else { return false }
             edit(copy)
             best = copy
+            return true
         }
     }
 

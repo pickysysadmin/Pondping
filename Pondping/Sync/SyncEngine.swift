@@ -582,8 +582,11 @@ final class SyncEngine {
         var stored = false
         func flush() async throws {
             guard !run.isEmpty else { return }
-            let inserted = try await messages.upsert(run, subscriptionID: subscriptionID, advancesSyncMarker: advancesSyncMarker)
-            stored = stored || !inserted.isEmpty
+            let result = try await messages.upsert(run, subscriptionID: subscriptionID, advancesSyncMarker: advancesSyncMarker)
+            stored = stored || !result.inserted.isEmpty
+            if !result.supersededAttachmentPaths.isEmpty {
+                didRemove(RemovalResult(attachmentLocalPaths: result.supersededAttachmentPaths))
+            }
             run.removeAll()
         }
         var wasCancelled = false

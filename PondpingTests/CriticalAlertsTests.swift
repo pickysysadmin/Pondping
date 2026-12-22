@@ -163,6 +163,7 @@ struct CriticalAlertsTests {
                 fetchMessage: { _, _, id, topic in
                     NtfyMessage(id: id, time: TestDate.reference, topic: topic, message: "Water detected", priority: priority, apple: apple)
                 },
+                removeFiles: { _ in },
                 emojiTable: [:],
                 criticalAlerts: gate
             )

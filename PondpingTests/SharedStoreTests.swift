@@ -44,8 +44,8 @@ struct SharedStoreTests {
         let fromExtension = try await nse.upsert([Sample.message("m")], subscriptionID: sub.id, advancesSyncMarker: false)
         let fromStream = try await app.upsert([Sample.message("m")], subscriptionID: sub.id, advancesSyncMarker: true)
 
-        #expect(fromExtension.count == 1)
-        #expect(fromStream.isEmpty)
+        #expect(fromExtension.inserted.count == 1)
+        #expect(fromStream.inserted.isEmpty)
         #expect(try await app.rowCount(MessageID(subscriptionID: sub.id, ntfyID: "m")) == 1)
     }
 

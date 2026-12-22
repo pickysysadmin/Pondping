@@ -204,7 +204,7 @@ struct DeleteMessageTests {
         serve(cache)
         await makeEngine().refresh()
 
-        #expect(late.isEmpty, "the extension sees nothing new to show")
+        #expect(late.inserted.isEmpty, "the extension sees nothing new to show")
         #expect(try await ids() == ["a1", "a3"])
     }
 

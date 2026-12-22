@@ -14,9 +14,9 @@ import Foundation
 /// on every change, and `AppSettings` stays the one owner. The copy uses the
 /// same keys, so a reader of the suite sees what Settings shows.
 ///
-/// Today that's the attachment policy and size cap (#10): an image the reader
-/// has said not to download by itself mustn't be fetched by the extension
-/// either.
+/// That's the attachment policy and size cap (#10), and how long attachments
+/// are kept (#101): a file the reader has said not to download by itself, or
+/// not to keep this long, mustn't be fetched by the extension either.
 nonisolated struct ExtensionPreferences: Sendable {
 
     /// `AppSettings.Key`'s strings, repeated rather than referenced so the
@@ -25,6 +25,8 @@ nonisolated struct ExtensionPreferences: Sendable {
     enum Key {
         static let attachmentPolicy = "ca.pickysysadmin.Pondping.attachments.policy"
         static let attachmentSizeLimit = "ca.pickysysadmin.Pondping.attachments.sizeLimit"
+        static let attachmentRetention = "ca.pickysysadmin.Pondping.retention.attachments"
+        static let keepsUnread = "ca.pickysysadmin.Pondping.retention.keepsUnread"
         /// The push health check's topic hash while a check runs (#13).
         static let pushCheckPending = "ca.pickysysadmin.Pondping.pushCheck.pending"
         /// The hash of the last check push the extension saw.
@@ -61,6 +63,23 @@ nonisolated struct ExtensionPreferences: Sendable {
     func write(_ preferences: AttachmentPreferences) {
         storage.setString(preferences.policy.rawValue, forKey: Key.attachmentPolicy)
         storage.setString(preferences.sizeLimit.rawValue, forKey: Key.attachmentSizeLimit)
+    }
+
+    /// The attachment half of the reader's retention (#101). The message half
+    /// stays at its defaults: the extension never prunes. Without a mirrored
+    /// value, files are kept as long as their messages, as in `AppSettings`.
+    var attachmentRetentionRules: RetentionRules {
+        var rules = RetentionRules()
+        if let kept = storage.string(forKey: Key.attachmentRetention).flatMap(AttachmentRetention.init(rawValue:)) {
+            rules.attachments = kept
+        }
+        if let keepsUnread = storage.bool(forKey: Key.keepsUnread) { rules.keepsUnread = keepsUnread }
+        return rules
+    }
+
+    func writeAttachmentRetention(_ rules: RetentionRules) {
+        storage.setString(rules.attachments.rawValue, forKey: Key.attachmentRetention)
+        storage.setBool(rules.keepsUnread, forKey: Key.keepsUnread)
     }
 
     // MARK: - Push health check (#13)

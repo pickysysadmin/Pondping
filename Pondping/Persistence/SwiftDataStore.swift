@@ -238,12 +238,12 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         _ messages: [NtfyMessage],
         subscriptionID: UUID,
         advancesSyncMarker: Bool
-    ) throws -> [MessageID] {
+    ) throws -> UpsertResult {
         let subscription = try requireSubscription(subscriptionID)
         // An id that isn't ntfy's shape is dropped, not cut: it's the row's
         // identity (#71).
         let incoming = messages.filter { $0.event == .message && Message.hasStorableIDs($0) }
-        guard !incoming.isEmpty else { return [] }
+        guard !incoming.isEmpty else { return UpsertResult() }
 
         var known = try fetchMessages(withNtfyIDs: incoming.map(\.id), subscriptionID: subscriptionID)
         let sequenceIDs = incoming.map(\.effectiveSequenceID)
@@ -255,7 +255,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         // Sequences that got new content, whose queued clears are dropped in
         // one go at the end.
         var updated: Set<String> = []
-        var inserted: [MessageID] = []
+        var result = UpsertResult()
         let markerBefore = subscription.newestMessageTime
         // Behind the marker means removed (#84), but not while the marker is
         // in the future: a server whose clock ran ahead would otherwise
@@ -272,7 +272,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
                 // never moved, or the extension fetching it late. It still
                 // moves the marker below, which is what lets the tombstone go.
             } else if let row = known[message.id] {
-                row.apply(message)
+                if let path = row.apply(message) { result.supersededAttachmentPaths.append(path) }
                 if current[sequenceID] == nil { current[sequenceID] = row }
             } else if let row = current[sequenceID], Self.isSuperseded(message, by: row) {
                 // Older than what its sequence already holds (#99): a push
@@ -289,7 +289,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
                 // as new for the extension, which should show it.
                 known.removeValue(forKey: row.ntfyID)
                 row.ntfyID = message.id
-                row.apply(message)
+                if let path = row.apply(message) { result.supersededAttachmentPaths.append(path) }
                 row.isRead = false
                 row.readAt = nil
                 // A clear queued for the old content would name this
@@ -297,7 +297,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
                 // (#28).
                 updated.insert(sequenceID)
                 known[message.id] = row
-                inserted.append(row.messageID)
+                result.inserted.append(row.messageID)
             } else if let floor, message.time < floor {
                 // Not stored, and well behind the marker (#84). Everything up
                 // to there was stored when the marker moved, so this one was
@@ -321,7 +321,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
                 tombstones[sequenceID]?.awaitsServerDelete = false
                 // The same for a clear queued before the old row went.
                 if sequenceID != message.id { updated.insert(sequenceID) }
-                inserted.append(row.messageID)
+                result.inserted.append(row.messageID)
             }
 
             // In arrival order, so among messages in the same second the last
@@ -340,7 +340,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
             try dropPassedTombstones(subscriptionID: subscriptionID, marker: marker)
         }
         try modelContext.save()
-        return inserted
+        return result
     }
 
     func messages(matching query: MessageQuery) throws -> [MessageSnapshot] {

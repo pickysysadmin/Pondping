@@ -23,7 +23,7 @@ nonisolated enum AttachmentFetchError: Error, Equatable {
     case transport(String)
 }
 
-/// Downloads one attachment to a temporary file.
+/// Downloads one attachment to a file the caller chose.
 nonisolated protocol AttachmentFetching: Sendable {
     /// - Parameters:
     ///   - credentials: sent only when the file is on the reader's own server.
@@ -35,14 +35,18 @@ nonisolated protocol AttachmentFetching: Sendable {
     ///     `credentials` is set.
     ///   - maxBytes: enforced while reading, as well as against
     ///     `Content-Length`.
-    /// - Returns: a temporary file the caller moves into place.
+    ///   - destination: where the bytes go
+    ///     (`AttachmentTemporaryFiles.newFile()`). **The caller deletes it,
+    ///     whether this throws or not** (#101): a returned URL could be lost
+    ///     on the way back, and the file with it.
     func fetch(
         _ url: URL,
         credentials: NtfyCredentials?,
         followsRedirectsOffOrigin: Bool,
         allowsExpensiveNetwork: Bool,
-        maxBytes: Int64?
-    ) async throws -> URL
+        maxBytes: Int64?,
+        to destination: URL
+    ) async throws
 }
 
 /// The real thing, over `URLSession`.
@@ -92,8 +96,9 @@ nonisolated struct AttachmentFetcher: AttachmentFetching {
         credentials: NtfyCredentials?,
         followsRedirectsOffOrigin: Bool,
         allowsExpensiveNetwork: Bool,
-        maxBytes: Int64?
-    ) async throws -> URL {
+        maxBytes: Int64?,
+        to destination: URL
+    ) async throws {
         var request = URLRequest(url: url)
         request.allowsExpensiveNetworkAccess = allowsExpensiveNetwork
         request.allowsConstrainedNetworkAccess = allowsExpensiveNetwork
@@ -126,15 +131,10 @@ nonisolated struct AttachmentFetcher: AttachmentFetching {
             throw AttachmentFetchError.overSizeLimit
         }
 
-        let temporary = FileManager.default.temporaryDirectory
-            .appending(path: "attachment-\(UUID().uuidString)", directoryHint: .notDirectory)
-        guard FileManager.default.createFile(atPath: temporary.path(percentEncoded: false), contents: nil) else {
+        guard FileManager.default.createFile(atPath: destination.path(percentEncoded: false), contents: nil) else {
             throw AttachmentFetchError.transport("Couldn't create a temporary file.")
         }
-        var keep = false
-        defer { if !keep { try? FileManager.default.removeItem(at: temporary) } }
-
-        let handle = try FileHandle(forWritingTo: temporary)
+        let handle = try FileHandle(forWritingTo: destination)
         defer { try? handle.close() }
         var buffer: [UInt8] = []
         buffer.reserveCapacity(Self.chunkSize)
@@ -155,8 +155,6 @@ nonisolated struct AttachmentFetcher: AttachmentFetching {
         total += Int64(buffer.count)
         if let maxBytes, total > maxBytes { throw AttachmentFetchError.overSizeLimit }
         try handle.write(contentsOf: buffer)
-        keep = true
-        return temporary
     }
 
     /// Credentials win over the flag, so a caller can't send them off the
@@ -185,8 +183,9 @@ nonisolated struct OfflineAttachmentFetcher: AttachmentFetching {
         credentials: NtfyCredentials?,
         followsRedirectsOffOrigin: Bool,
         allowsExpensiveNetwork: Bool,
-        maxBytes: Int64?
-    ) async throws -> URL {
+        maxBytes: Int64?,
+        to destination: URL
+    ) async throws {
         throw AttachmentFetchError.offline
     }
 }

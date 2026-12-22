@@ -251,6 +251,20 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     (64 million), and one decode runs at a time (#74, #87). Enforced:
     `Pondping/Features/Messages/AttachmentView.swift` `AttachmentImageCache.isRefused`, `pixelCount`,
     `bytesPerChannel`, `decodeWeight`, `decodeQueue`.
+  - I16c An attachment file outside `Attachments/`, or one no message points to, doesn't stay (#101): a download's
+    temporary file is deleted unless it was installed, and a notification image's copy unless the notification took
+    it; what a killed process left goes when the app next launches or the extension next starts on a push (files
+    over five minutes old there); and an update that replaces or drops an attachment deletes the old file. Enforced:
+    `Pondping/Attachments/AttachmentTemporaryFiles.swift` `withCopy`, `removeLeftovers`;
+    `Pondping/Attachments/AttachmentDownloader.swift` `attempt`, `removeOrphans`, `removeFiles`;
+    `Pondping/Push/PushAttachmentLoader.swift` `load`, `attach`;
+    `PondpingNotificationService/NotificationService.swift` `rewrite`;
+    `Pondping/Persistence/Snapshots.swift` `Message.apply`; `Pondping/Persistence/SwiftDataStore.swift` `upsert`;
+    `Pondping/Sync/SyncEngine.swift` `apply`; `Pondping/Push/PushHandler.swift` `handle`.
+  - I16d The extension, like the app, doesn't download an attachment that is past the reader's attachment
+    retention, so a replayed or late push can't bring a removed file back (#101). Enforced:
+    `Pondping/Push/PushAttachmentLoader.swift` `load`, `decide`; `Pondping/Push/ExtensionPreferences.swift`
+    `attachmentRetentionRules`; `Pondping/Persistence/Retention.swift` `attachmentHasAgedOut`.
   - I17 A file's path is built from the sanitised message ID and file name, and a stored relative path with an
     empty, `.` or `..` segment resolves to nothing. Files get `completeUntilFirstUserAuthentication` protection and
     are excluded from backup. Enforced: `Pondping/Attachments/AttachmentFiles.swift` `relativePath`,

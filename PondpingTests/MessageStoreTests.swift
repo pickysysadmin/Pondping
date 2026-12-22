@@ -16,9 +16,9 @@ struct MessageStoreTests {
     func upsertInserts() async throws {
         let (store, sub) = try await makeStoreWithSubscription()
 
-        let inserted = try await store.upsert(Sample.messages(3), subscriptionID: sub.id, advancesSyncMarker: true)
+        let result = try await store.upsert(Sample.messages(3), subscriptionID: sub.id, advancesSyncMarker: true)
 
-        #expect(inserted.map(\.ntfyID) == ["m0", "m1", "m2"])
+        #expect(result.inserted.map(\.ntfyID) == ["m0", "m1", "m2"])
         let stored = try await store.messages(matching: MessageQuery(scope: .subscription(sub.id)))
         // Newest first.
         #expect(stored.map(\.ntfyID) == ["m2", "m1", "m0"])
@@ -35,7 +35,7 @@ struct MessageStoreTests {
             advancesSyncMarker: true
         )
 
-        #expect(second.map(\.ntfyID) == ["b"])
+        #expect(second.inserted.map(\.ntfyID) == ["b"])
         let id = MessageID(subscriptionID: sub.id, ntfyID: "a")
         #expect(try await store.rowCount(id) == 1)
         #expect(try await store.message(id: id)?.title == "Edited")
@@ -45,13 +45,13 @@ struct MessageStoreTests {
     func batchDedupes() async throws {
         let (store, sub) = try await makeStoreWithSubscription()
 
-        let inserted = try await store.upsert(
+        let result = try await store.upsert(
             [Sample.message("a"), Sample.message("a", title: "Later")],
             subscriptionID: sub.id,
             advancesSyncMarker: true
         )
 
-        #expect(inserted.count == 1)
+        #expect(result.inserted.count == 1)
         let id = MessageID(subscriptionID: sub.id, ntfyID: "a")
         #expect(try await store.rowCount(id) == 1)
         #expect(try await store.message(id: id)?.title == "Later")
@@ -89,7 +89,7 @@ struct MessageStoreTests {
     func skipsNonMessageEvents() async throws {
         let (store, sub) = try await makeStoreWithSubscription()
 
-        let inserted = try await store.upsert(
+        let result = try await store.upsert(
             [
                 Sample.message("o", event: .open),
                 Sample.message("k", event: .keepalive),
@@ -101,7 +101,7 @@ struct MessageStoreTests {
             advancesSyncMarker: true
         )
 
-        #expect(inserted.isEmpty)
+        #expect(result.inserted.isEmpty)
         #expect(try await store.messages(matching: MessageQuery()).isEmpty)
         #expect(try await store.lastMessageID(for: sub.id) == nil)
     }

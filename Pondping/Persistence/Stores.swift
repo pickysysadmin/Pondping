@@ -85,14 +85,14 @@ nonisolated protocol MessageStore: Sendable {
     ///   **False for the extension's single-message fetch** (`poll=1&id=`, #12):
     ///   if a push before this one was dropped, advancing past it would make
     ///   the next catch-up skip the dropped message for good.
-    /// - Returns: the messages that weren't in the store before, so the
-    ///   extension can tell a new message from one the app already had.
+    /// - Returns: the messages that weren't in the store before, and the
+    ///   downloaded files the caller has to delete (#101).
     @discardableResult
     func upsert(
         _ messages: [NtfyMessage],
         subscriptionID: UUID,
         advancesSyncMarker: Bool
-    ) async throws -> [MessageID]
+    ) async throws -> UpsertResult
 
     /// Newest first.
     func messages(matching query: MessageQuery) async throws -> [MessageSnapshot]

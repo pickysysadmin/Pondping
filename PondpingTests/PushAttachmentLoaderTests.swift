@@ -34,7 +34,7 @@ struct PushAttachmentLoaderTests {
     }
 
     private func loader(_ preferences: AttachmentPreferences = AttachmentPreferences()) -> PushAttachmentLoader {
-        PushAttachmentLoader(files: files, fetcher: fetcher, credentials: credentials, messages: store, preferences: preferences)
+        PushAttachmentLoader(files: files, fetcher: fetcher, credentials: credentials, messages: store, preferences: preferences, retention: RetentionRules())
     }
 
     private func attachment(
@@ -122,7 +122,7 @@ struct PushAttachmentLoaderTests {
         for limit in AttachmentSizeLimit.allCases {
             let decision = PushAttachmentLoader.decide(
                 file, origin: .server, preferences: AttachmentPreferences(policy: .always, sizeLimit: limit),
-                storage: .unlimited, now: TestDate.reference
+                storage: .unlimited, now: TestDate.reference, isAgedOut: false
             )
             let expected = min(limit.bytes ?? .max, AttachmentSizeLimit.mb5.bytes ?? .max)
             #expect(decision == .download(allowsExpensiveNetwork: true, maxBytes: expected), "\(limit)")

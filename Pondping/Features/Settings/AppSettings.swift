@@ -311,12 +311,18 @@ final class AppSettings {
     }
 
     var attachmentRetention: AttachmentRetention = .default {
-        didSet { storage.setString(attachmentRetention.rawValue, forKey: Key.attachmentRetention) }
+        didSet {
+            storage.setString(attachmentRetention.rawValue, forKey: Key.attachmentRetention)
+            extensionPreferences?.writeAttachmentRetention(retentionRules)
+        }
     }
 
     /// Unread messages are never pruned while this is on.
     var keepsUnread = true {
-        didSet { storage.setBool(keepsUnread, forKey: Key.keepsUnread) }
+        didSet {
+            storage.setBool(keepsUnread, forKey: Key.keepsUnread)
+            extensionPreferences?.writeAttachmentRetention(retentionRules)
+        }
     }
 
     var retentionRules: RetentionRules {
@@ -422,6 +428,7 @@ final class AppSettings {
         // Once per launch as well as on every change, so the copy also
         // exists for a reader who set the policy before #12 shipped.
         extensionPreferences?.write(attachmentPreferences)
+        extensionPreferences?.writeAttachmentRetention(retentionRules)
     }
 
     nonisolated private static func clamp(_ size: Double) -> Double {

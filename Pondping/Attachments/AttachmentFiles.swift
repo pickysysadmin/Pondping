@@ -124,9 +124,8 @@ nonisolated struct AttachmentFiles: Sendable {
     /// Deletes every file under `Attachments/` that no message points to, and
     /// returns how many went.
     ///
-    /// Catches what the per-delete cleanup can't: an update that changed the
-    /// attachment URL (the store clears the path without reporting it), a
-    /// download whose store write failed, and a crash between the two.
+    /// Catches what the per-delete cleanup can't: a download whose store
+    /// write failed, and a crash between a store write and its cleanup.
     ///
     /// - Parameter installedBefore: only files installed before this go
     ///   (#82, X-1eaebd1f08). The extension installs and records files
@@ -293,12 +292,17 @@ nonisolated struct AttachmentFiles: Sendable {
 
     /// Letters (any script), digits, spaces, `-`, `_` and `.`, with no
     /// leading dot, so the result is never `.`, `..` or a hidden file.
+    ///
+    /// Leading dots and spaces go together, one scalar at a time (#101,
+    /// F-e98e4e1928). Dots first and spaces after turned `! ..` into `..`,
+    /// which `url(for:)` refuses, so a publisher could make every install
+    /// fail. And a dot with a combining mark is one `Character` that isn't
+    /// ".", but the file system still sees a name that starts with a dot.
     private static func safeFileName(_ name: String) -> String {
         let allowed = name.unicodeScalars.filter { scalar in
             CharacterSet.alphanumerics.contains(scalar) || " -_.".unicodeScalars.contains(scalar)
         }
-        var result = String(String.UnicodeScalarView(allowed))
-        while result.hasPrefix(".") { result.removeFirst() }
+        var result = String(String.UnicodeScalarView(allowed.drop { $0 == "." || $0 == " " }))
         result = result.trimmingCharacters(in: .whitespaces)
         // Keep the extension when shortening a long name.
         if result.count > 120 {

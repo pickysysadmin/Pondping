@@ -16,6 +16,8 @@ struct ExtensionPreferencesTests {
     func keysMatch() {
         #expect(ExtensionPreferences.Key.attachmentPolicy == AppSettings.Key.attachmentPolicy)
         #expect(ExtensionPreferences.Key.attachmentSizeLimit == AppSettings.Key.attachmentSizeLimit)
+        #expect(ExtensionPreferences.Key.attachmentRetention == AppSettings.Key.attachmentRetention)
+        #expect(ExtensionPreferences.Key.keepsUnread == AppSettings.Key.keepsUnread)
     }
 
     @Test("Settings writes the attachment policy to the mirror at launch and on every change")
@@ -29,6 +31,21 @@ struct ExtensionPreferencesTests {
         settings.attachmentPolicy = .wifiOnly
         settings.attachmentSizeLimit = .mb50
         #expect(mirror.attachmentPreferences == AttachmentPreferences(policy: .wifiOnly, sizeLimit: .mb50))
+    }
+
+    @Test("X-87651d28a7: Settings writes attachment retention to the mirror at launch and on every change (#101)")
+    func x_87651d28a7_mirrorsRetention() {
+        let mirror = ExtensionPreferences(storage: InMemorySettingsStore())
+        #expect(mirror.attachmentRetentionRules == RetentionRules(), "an app that hasn't launched since the update")
+        let stored = InMemorySettingsStore()
+        AppSettings(storage: stored).attachmentRetention = .oneWeek
+
+        let settings = AppSettings(storage: stored, extensionPreferences: mirror)
+        #expect(mirror.attachmentRetentionRules == RetentionRules(attachments: .oneWeek, keepsUnread: true))
+
+        settings.attachmentRetention = .oneDay
+        settings.keepsUnread = false
+        #expect(mirror.attachmentRetentionRules == RetentionRules(attachments: .oneDay, keepsUnread: false))
     }
 
     @Test("The relay URL is stored only when it isn't the default")

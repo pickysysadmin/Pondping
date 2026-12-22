@@ -369,7 +369,7 @@ struct SyncEngineTests {
         try await store.upsert([ntfyEvent("a1", sequenceID: "s1", message: "50%")], subscriptionID: alerts.id, advancesSyncMarker: true)
         try await store.setRead(MessageID(subscriptionID: alerts.id, ntfyID: "a1"), true)
 
-        let inserted = try await store.upsert(
+        let result = try await store.upsert(
             [ntfyEvent("a2", sequenceID: "s1", time: 1_700_000_010, message: "100%")],
             subscriptionID: alerts.id,
             advancesSyncMarker: true
@@ -380,7 +380,7 @@ struct SyncEngineTests {
         #expect(stored.first?.id.ntfyID == "a2")
         #expect(stored.first?.body == "100%")
         #expect(stored.first?.isRead == false)
-        #expect(inserted == [MessageID(subscriptionID: alerts.id, ntfyID: "a2")])
+        #expect(result.inserted == [MessageID(subscriptionID: alerts.id, ntfyID: "a2")])
         #expect(try await store.lastMessageID(for: alerts.id) == "a2")
     }
 

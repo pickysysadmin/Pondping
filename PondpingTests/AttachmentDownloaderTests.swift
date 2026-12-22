@@ -47,8 +47,9 @@ nonisolated final class FakeAttachmentFetcher: AttachmentFetching, @unchecked Se
         credentials: NtfyCredentials?,
         followsRedirectsOffOrigin: Bool,
         allowsExpensiveNetwork: Bool,
-        maxBytes: Int64?
-    ) async throws -> URL {
+        maxBytes: Int64?,
+        to destination: URL
+    ) async throws {
         let (responder, hook, stalls) = lock.withLock { () -> (@Sendable (URL) throws -> Data, (@Sendable () async -> Void)?, @Sendable (URL) -> Bool) in
             recorded.append(Request(
                 url: url,
@@ -62,8 +63,33 @@ nonisolated final class FakeAttachmentFetcher: AttachmentFetching, @unchecked Se
         if stalls(url) { try await Task.sleep(for: .seconds(3600)) }
         await hook?()
         let data = try responder(url)
-        let file = FileManager.default.temporaryDirectory.appending(path: "fake-\(UUID().uuidString)")
-        try data.write(to: file)
+        try data.write(to: destination)
+    }
+}
+
+extension AttachmentFetching {
+    /// Fetches to a file of its own, which the test deletes.
+    func fetch(
+        _ url: URL,
+        credentials: NtfyCredentials?,
+        followsRedirectsOffOrigin: Bool,
+        allowsExpensiveNetwork: Bool,
+        maxBytes: Int64?
+    ) async throws -> URL {
+        let file = FileManager.default.temporaryDirectory.appending(path: "fetched-\(UUID().uuidString)")
+        do {
+            try await fetch(
+                url,
+                credentials: credentials,
+                followsRedirectsOffOrigin: followsRedirectsOffOrigin,
+                allowsExpensiveNetwork: allowsExpensiveNetwork,
+                maxBytes: maxBytes,
+                to: file
+            )
+        } catch {
+            try? FileManager.default.removeItem(at: file)
+            throw error
+        }
         return file
     }
 }

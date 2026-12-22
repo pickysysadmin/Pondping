@@ -42,13 +42,13 @@ struct SequenceOrderTests {
     /// The push path: the extension never moves the marker.
     @discardableResult
     private func push(_ message: NtfyMessage) async throws -> [MessageID] {
-        try await store.upsert([message], subscriptionID: alerts.id, advancesSyncMarker: false)
+        try await store.upsert([message], subscriptionID: alerts.id, advancesSyncMarker: false).inserted
     }
 
     /// The sync path: a poll or the stream, which moves the marker.
     @discardableResult
     private func sync(_ messages: [NtfyMessage]) async throws -> [MessageID] {
-        try await store.upsert(messages, subscriptionID: alerts.id, advancesSyncMarker: true)
+        try await store.upsert(messages, subscriptionID: alerts.id, advancesSyncMarker: true).inserted
     }
 
     private func makeEngine(messagesPerTopic: Int = 10_000) -> SyncEngine {
