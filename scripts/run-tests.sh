@@ -31,7 +31,7 @@
 #      machine and crashed unrelated system processes. Before each device this
 #      script shuts down every other simulator, and it shuts the device down
 #      when it's done. The unit target runs with `-parallel-testing-enabled NO`,
-#      so there's no clone at all. Ask Eric before a second heavy run in a row.
+#      so there's no clone at all.
 #
 #   6. macOS UI tests need Eric at the machine to grant the automation
 #      permission. "Timed out while enabling automation mode" means nobody
