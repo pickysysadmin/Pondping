@@ -490,6 +490,7 @@ final class AppEnvironment {
         if storePreparation == nil {
             storePreparation = Task {
                 await seedUITestFixtureIfRequested()
+                await skipWelcomeIfServerAdded()
                 await sidebar.load()
                 await refreshMenuBar()
             }
@@ -575,15 +576,38 @@ final class AppEnvironment {
         !hasSeenWelcome && environmentHasNoServers
     }
 
+    /// A server was added without the welcome, which a topic link's sheet had
+    /// replaced (#110). The welcome never shows once there's a server, so
+    /// nothing else would ask for permission. `RootView` finishes it when no
+    /// sheet is up.
+    var hasServerBeforeWelcome: Bool {
+        !hasSeenWelcome && sidebar.hasLoaded && sidebar.serverCount > 0
+    }
+
     private var environmentHasNoServers: Bool {
         sidebar.hasLoaded && sidebar.serverCount == 0
     }
 
-    /// The welcome was finished or skipped. Asks for notification permission
-    /// now that the reader knows what it's for; the system prompts only once.
-    func finishWelcome() async {
+    /// At launch, having a server counts as having finished the welcome
+    /// (#110), so `startPush` asks for permission. This repairs installs that
+    /// added their server from a link before the fix, or that quit before the
+    /// sheet closed. Before the sidebar load, so `hasServerBeforeWelcome`
+    /// isn't briefly true and doesn't ask, and register, a second time.
+    private func skipWelcomeIfServerAdded() async {
+        guard !hasSeenWelcome, let servers = try? await store.servers(), !servers.isEmpty else { return }
+        markWelcomeSeen()
+    }
+
+    private func markWelcomeSeen() {
         hasSeenWelcome = true
         storage.setBool(true, forKey: Self.welcomeSeenKey)
+    }
+
+    /// The welcome was finished or skipped, or a server was added without it
+    /// (#110). Asks for notification permission now that the reader knows what
+    /// it's for; the system prompts only once.
+    func finishWelcome() async {
+        markWelcomeSeen()
         guard isPushEnabled else { return }
         await push.requestAuthorizationAndRegister(registerForRemote: AppDelegate.registerForRemoteNotifications)
     }

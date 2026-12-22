@@ -153,6 +153,18 @@ Written 2026-11-29. Builds on #8's deep link (`07-last-read.md`) and #12's push
   `finishWelcome()` asks for permission. That way the prompt comes after the reader knows
   what notifications are for. Every later launch asks as before (the system shows the
   prompt only once).
+- **A server added without the welcome finishes it (#110).** A topic link replaces the
+  welcome (`15-links.md`), and once its sheet had added a server the welcome never showed
+  again, so nothing ever asked for permission. Two places now treat having a server as
+  having finished the welcome:
+  - `RootView` calls `finishWelcome()` once no sheet is up and there's a server. That's
+    after the Subscribe step, so the prompt doesn't cover it, and it comes even if the
+    reader cancels that step.
+  - `prepareStore()` marks it seen at launch, before `startPush()` decides whether to ask.
+    This repairs installs already in that state, and covers a Mac login launch, which has
+    no window. If the store can't be read, nothing is marked.
+  - The welcome itself isn't shown afterwards. Its button is Add Your Server, which the
+    reader has done.
 - **Instant Push** (`PushSetupView`): how it works, the `server.yml` lines with the
   server's own stored address as `base-url` and the relay URL from Settings, a Copy
   button, and the check. **Add Server pushes it after adding a self-hosted server**
@@ -197,7 +209,9 @@ message from its own user, and the relay gets one more random topic hash.
 
 ## By hand, on a device
 
-1. Fresh install: the welcome shows, then the notification prompt after it closes.
+1. Fresh install: the welcome shows, then the notification prompt after it closes. On
+   another fresh install, open an `ntfy://` link first and add its server: the prompt comes
+   when the sheet closes (#110).
 2. Add a self-hosted server that points at the relay. Instant Push opens, and Check reports
    **Working**. Do the same with a server that doesn't point at the relay: **Not
    configured**. Settings' row shows each result.

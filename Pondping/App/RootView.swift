@@ -140,6 +140,13 @@ struct RootView: View {
                 // the app behind Settings changed theme and the sheet didn't (#9).
                 .preferredColorScheme(environment.settings.theme.colorScheme)
         }
+        // A first launch from a topic link adds its server without the welcome,
+        // so the permission prompt comes here instead (#110). Once the sheet
+        // has closed, so it doesn't cover the Subscribe step. Watching both
+        // also catches an add that finishes after its sheet was closed.
+        .onChange(of: sheet == nil && environment.hasServerBeforeWelcome) { _, isDue in
+            if isDue { Task { await environment.finishWelcome() } }
+        }
         // An unsubscribed or removed topic mustn't stay selected, or Pane 2
         // would go on showing a topic that isn't there (#6).
         .onChange(of: environment.sidebar.sections) {
@@ -324,8 +331,9 @@ struct RootView: View {
 
     /// A topic link (#14): open the topic if it's subscribed, or show the
     /// sheet that subscribes to it, filled in (`LinkDestination`). It
-    /// replaces whatever sheet is up, the welcome included, which comes back
-    /// at the next launch: the reader opened the link to get to the topic.
+    /// replaces whatever sheet is up, the welcome included: the reader opened
+    /// the link to get to the topic. The welcome comes back at the next launch
+    /// unless the link added a server, which finishes it (#110).
     private func handleLink(_ request: LinkRequest) async {
         guard request.token != handledLinkToken else { return }
         handledLinkToken = request.token

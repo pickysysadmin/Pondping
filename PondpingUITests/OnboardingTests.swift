@@ -64,6 +64,47 @@ nonisolated final class OnboardingTests: XCTestCase {
         XCTAssertFalse(UITest.element("welcome.root", in: relaunched).exists, "the welcome is shown once")
     }
 
+    /// A first launch from a link whose server is added counts as the welcome,
+    /// which is what asks for permission (#110). The store is in memory, so
+    /// the relaunch has no servers and shows the welcome unless closing the
+    /// sheet marked it seen.
+    @MainActor
+    func testServerAddedFromLinkFinishesTheWelcome() throws {
+        let app = UITest.launch(UITest.base, extra: [Self.showWelcome])
+        XCTAssertTrue(UITest.element("welcome.addServer", in: app).waitForExistence(timeout: 10))
+        UITest.open(try XCTUnwrap(URL(string: "ntfy://ntfy.example.com/fresh-7k")), in: app)
+
+        XCTAssertTrue(UITest.element("addServer.linkNote", in: app).waitForExistence(timeout: 10),
+                      "the link replaces the welcome")
+        UITest.element("addServer.add", in: app).tapOrClick()
+        XCTAssertTrue(UITest.waitForText("fresh-7k", of: UITest.element("subscribe.topic", in: app)))
+        UITest.element("subscribe.submit", in: app).tapOrClick()
+        XCTAssertTrue(UITest.element("sidebar.topic.fresh-7k", in: app).waitForExistence(timeout: 10))
+
+        app.terminate()
+        let relaunched = UITest.launch(UITest.base, extra: [Self.showWelcome, UITest.keepSettings])
+        XCTAssertTrue(UITest.element("sidebar.empty.addServer", in: relaunched).waitForExistence(timeout: 10))
+        XCTAssertFalse(UITest.element("welcome.root", in: relaunched).exists,
+                       "adding the link's server finished the welcome")
+    }
+
+    /// A link closed without adding its server leaves the welcome, and its
+    /// permission prompt, for the next launch (#14, #110).
+    @MainActor
+    func testCancelledLinkKeepsTheWelcome() throws {
+        let app = UITest.launch(UITest.base, extra: [Self.showWelcome])
+        XCTAssertTrue(UITest.element("welcome.addServer", in: app).waitForExistence(timeout: 10))
+        UITest.open(try XCTUnwrap(URL(string: "ntfy://ntfy.example.com/fresh-7k")), in: app)
+        XCTAssertTrue(UITest.element("addServer.linkNote", in: app).waitForExistence(timeout: 10))
+        UITest.element("addServer.cancel", in: app).tapOrClick()
+        XCTAssertTrue(UITest.element("sidebar.empty.addServer", in: app).waitForExistence(timeout: 10))
+
+        app.terminate()
+        let relaunched = UITest.launch(UITest.base, extra: [Self.showWelcome, UITest.keepSettings])
+        XCTAssertTrue(UITest.element("welcome.addServer", in: relaunched).waitForExistence(timeout: 10),
+                      "nothing was added, so the welcome is still due")
+    }
+
     /// A server with no relay wiring is reported as not configured, from its
     /// row in Settings, and the row says so afterwards.
     @MainActor

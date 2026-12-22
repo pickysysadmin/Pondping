@@ -63,9 +63,10 @@ I21 in `THREAT-MODEL.md` states the bound (approved by Eric), and the link test 
   and the requests that follow are the ones Test, Add and Subscribe always made.
 - **A link that doesn't parse is ignored**, as Android ignores it. There's no sheet to
   explain it in. Paste does explain, inline under the button (`NtfyLinkError.message`).
-- **It replaces any sheet that's up, the welcome included.** The welcome comes back at
-  the next launch. That means a first launch from a QR code skips the welcome and its
-  notification prompt this once. The reader opened the link to get to the topic.
+- **It replaces any sheet that's up, the welcome included.** The reader
+  opened the link to get to the topic. If they leave without adding a server, the welcome
+  comes back at the next launch. If they add one, the welcome is finished and the
+  notification prompt comes when the sheet closes (#110, `12-routing-onboarding.md`).
 
 ## Add Server opened from a link
 
