@@ -53,12 +53,54 @@ nonisolated enum MarkdownDocument {
             interpretedSyntax: .full,
             failurePolicy: .returnPartiallyParsedIfPossible
         )
-        guard !quotesTooDeep(source),
+        guard !quotesTooDeep(source), !tablesTooLarge(source),
               let parsed = try? AttributedString(markdown: source, options: options)
         else {
             return [.paragraph(AttributedString(source))]
         }
         return blocks(from: parsed, linkingURLs: linkingURLs)
+    }
+
+    /// The blocks the detail draws: `source` parsed, or the whole of it as
+    /// one plain paragraph when it would take more than `maxDrawnTexts` views
+    /// (#104). Previews don't come through here, since they draw no blocks.
+    static func drawnBlocks(from source: String) -> [MarkdownBlock] {
+        drawable(blocks(from: source), source: source)
+    }
+
+    /// `blocks`, unless they'd take more than `maxDrawnTexts` views: then
+    /// `source` as one paragraph, with its links. Shared with
+    /// `AlignedText.plainBlocks`, which splits a plain body at blank lines
+    /// and so can make as many blocks as markdown can.
+    static func drawable(_ blocks: [MarkdownBlock], source: String) -> [MarkdownBlock] {
+        drawnTexts(blocks) > maxDrawnTexts ? [.paragraph(PlainText.linkified(source))] : blocks
+    }
+
+    /// The most texts `MarkdownView` builds for one message (#104,
+    /// X-aba64a1b07).
+    ///
+    /// **Why a cap.** Its stacks and grids aren't lazy, and layout runs on the
+    /// main thread. On a Mac each paragraph or table cell took about 0.23 ms
+    /// and each list item (a marker and a paragraph) 0.5 ms, so a 32 KB body
+    /// of `- a` lines froze the app for about 4 s when it was opened. At
+    /// 1,000 it's about a quarter of a second, and one `Text` holding 28 KB
+    /// takes 0.05 s. Lazy stacks weren't used instead because they don't
+    /// nest, and a `Grid` has no lazy form that lines its columns up.
+    /// See `docs/notes/65-markdown-limits.md`.
+    static let maxDrawnTexts = 1_000
+
+    /// The views `blocks` take, near enough: one for each block, table cell
+    /// and list marker.
+    static func drawnTexts(_ blocks: [MarkdownBlock]) -> Int {
+        blocks.reduce(0) { total, block in
+            let texts = switch block {
+            case .heading, .paragraph, .aligned, .code, .rule: 1
+            case .quote(let inner): 1 + drawnTexts(inner)
+            case .list(_, let items): items.reduce(0) { $0 + 1 + drawnTexts($1.blocks) }
+            case .table(let header, let rows): rows.reduce(header.count) { $0 + $1.count }
+            }
+            return total + texts
+        }
     }
 
     /// The block tree for an already parsed string. Separate so a test can
@@ -142,10 +184,16 @@ nonisolated enum MarkdownDocument {
     /// A GFM footnote definition (`[^a]: >>>…`) isn't a container here:
     /// Foundation parsed it as one plain paragraph, so it isn't counted.
     /// See `docs/notes/42-image-size-and-markdown-depth.md`.
+    ///
+    /// **One byte order mark at the start is skipped (#104, F-714ea60e6b)**,
+    /// because the parser skips it: with one in front, 16,000 `>` parsed
+    /// 16,000 deep. A second one, or one on a later line, is text to the
+    /// parser and the quotes after it don't open, so those aren't skipped.
     static func quotesTooDeep(_ source: String) -> Bool {
         var markers = 0
         var inPrefix = true
-        for byte in source.utf8 {
+        let bytes = source.utf8
+        for byte in bytes.starts(with: [0xEF, 0xBB, 0xBF]) ? bytes.dropFirst(3) : bytes[...] {
             if byte == 0x0A || byte == 0x0D {
                 markers = 0
                 inPrefix = true
@@ -159,6 +207,67 @@ nonisolated enum MarkdownDocument {
             }
         }
         return false
+    }
+
+    /// The most table cells a body may ask the parser for before it's shown
+    /// as plain text instead (#104, F-c12acf0c12).
+    ///
+    /// **Why a check before the parse.** The parser fills each short row up to
+    /// the header's column count, and gives up only near 500,000 cells. The
+    /// filled cells never reach the `AttributedString`, but they're built
+    /// first: a 4 KB body of 680 columns and 686 one-letter rows took about
+    /// 90 MB. A row of real cells costs at least two bytes a cell, so 10,000
+    /// is a 20 KB table with nothing but single letters in it.
+    static let maxTableCells = 10_000
+
+    /// Whether the tables `source` could hold add up to more than
+    /// `maxTableCells`. One pass over the bytes.
+    ///
+    /// **An upper bound, not a parse.** A blank line ends a table, so every
+    /// stretch of lines between blank ones counts as one, at its widest
+    /// line's pipes plus one for every line. Finding the real header and
+    /// delimiter rows would be closer, and would be one more place to
+    /// disagree with the parser, which is what #80 and the byte order mark
+    /// were. Lines without a pipe in their stretch cost nothing.
+    static func tablesTooLarge(_ source: String) -> Bool {
+        var cells = 0
+        var lines = 0
+        var widest = 0
+        var pipes = 0
+        var isBlank = true
+        var previous: UInt8 = 0
+
+        /// Closes a line, and the stretch with it when the line is blank.
+        /// Neither count can pass the body's length, so nothing overflows.
+        func endLine() {
+            if isBlank {
+                cells += widest == 0 ? 0 : (widest + 1) * lines
+                lines = 0
+                widest = 0
+            } else {
+                lines += 1
+                widest = max(widest, pipes)
+            }
+            pipes = 0
+            isBlank = true
+        }
+
+        for byte in source.utf8 {
+            switch byte {
+            // The second half of CRLF, not a blank line of its own.
+            case 0x0A where previous == 0x0D: break
+            case 0x0A, 0x0D: endLine()
+            case 0x20, 0x09: break
+            default:
+                isBlank = false
+                if byte == UInt8(ascii: "|") { pipes += 1 }
+            }
+            previous = byte
+        }
+        endLine()
+        // The last line may not have been blank, so its stretch is still open.
+        endLine()
+        return cells > maxTableCells
     }
 
     /// Spaces and tabs, which CommonMark allows before each marker, and the

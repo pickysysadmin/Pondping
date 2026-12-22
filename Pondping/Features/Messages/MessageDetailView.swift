@@ -293,7 +293,7 @@ struct MessageDetailView: View {
         }
         if found != message {
             message = found
-            blocks = found.isMarkdown ? MarkdownDocument.blocks(from: found.body) : []
+            blocks = found.isMarkdown ? MarkdownDocument.drawnBlocks(from: found.body) : []
         }
         hasLoaded = true
 

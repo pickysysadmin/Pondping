@@ -70,10 +70,11 @@ nonisolated enum AlignedText {
     /// A plain (not `text/markdown`) body as blocks (#31). A body with no
     /// columns stays one paragraph, drawn exactly as before. One with columns
     /// is split at its blank lines, so only the aligned parts go monospaced
-    /// and the prose around them keeps its font.
+    /// and the prose around them keeps its font. One with too many chunks to
+    /// lay out stays one paragraph too (#104).
     static func plainBlocks(_ body: String) -> [MarkdownBlock] {
         guard isAligned(body) else { return [.paragraph(PlainText.linkified(body))] }
-        return body
+        let chunks: [MarkdownBlock] = body
             .split(separator: /\n[ \t]*\n/)
             .map { String($0).trimmingCharacters(in: .newlines) }
             .filter { !$0.isEmpty }
@@ -81,5 +82,6 @@ nonisolated enum AlignedText {
                 let text = PlainText.linkified(chunk)
                 return isAligned(chunk) ? .aligned(expandingTabs(text)) : .paragraph(text)
             }
+        return MarkdownDocument.drawable(chunks, source: body)
     }
 }

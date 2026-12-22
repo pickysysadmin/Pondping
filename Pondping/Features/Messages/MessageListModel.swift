@@ -568,20 +568,20 @@ final class MessageListModel {
                 results = Self.splice(sticky, into: results)
             }
 
-            // A newer load started while this one was in the store.
+            let built = await Self.rows(for: results, reusing: rowCache)
+            // Kept even if a newer load has started, so that load doesn't
+            // build the same rows again. Under a flood of arrivals each load
+            // could otherwise be overtaken before the slow rows were done.
+            rowCache = built
+
+            // A newer load started while this one was in the store, or while
+            // its rows were being built.
             guard token == loadToken else { return }
 
             let divider = query.scope == visitScope
                 ? Self.dividerMessageID(in: results, marker: visitMarker)
                 : nil
-            var built: [MessageID: MessageRow] = [:]
-            built.reserveCapacity(results.count)
-            var rows = results.map { snapshot in
-                let row = rowCache[snapshot.id].flatMap { $0.message == snapshot ? $0 : nil } ?? MessageRow(snapshot)
-                built[snapshot.id] = row
-                return row
-            }
-            rowCache = built
+            var rows = results.compactMap { built[$0.id] }
             if order == .oldestFirst { rows.reverse() }
             // The older end: the bottom newest-first, the top oldest-first.
             let olderEnd = order == .newestFirst ? rows.suffix(Self.olderPageMargin) : rows.prefix(Self.olderPageMargin)
@@ -630,6 +630,26 @@ final class MessageListModel {
         }
         hasLoaded = true
         revision += 1
+    }
+
+    /// A row for each message, reusing the ones that haven't changed.
+    ///
+    /// **Off the main actor (#104, F-5b75463d3c).** A markdown row is a parse,
+    /// and a page is 500 of them. `MessageRow.previewBytes` bounds each one,
+    /// but a page crafted to be slow still adds up to seconds, which froze
+    /// the app at every launch.
+    @concurrent
+    nonisolated static func rows(
+        for messages: [MessageSnapshot],
+        reusing cache: [MessageID: MessageRow]
+    ) async -> [MessageID: MessageRow] {
+        var rows: [MessageID: MessageRow] = [:]
+        rows.reserveCapacity(messages.count)
+        for message in messages {
+            let cached = cache[message.id].flatMap { $0.message == message ? $0 : nil }
+            rows[message.id] = cached ?? MessageRow(message)
+        }
+        return rows
     }
 
     /// The opened message, when the Unread filter has just dropped it. Nil

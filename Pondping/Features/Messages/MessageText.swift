@@ -93,19 +93,30 @@ nonisolated struct MessageRow: Identifiable, Hashable, Sendable {
     var id: MessageID { message.id }
     var time: Date { message.time }
 
+    /// The most of a body a row reads (#104, F-5b75463d3c, F-a90e06fb59).
+    ///
+    /// **Why not all of it.** A row draws three lines of headline and two of
+    /// preview, but parsed the whole stored body, up to 32 KB, for each of
+    /// the 500 rows in a page. A 32 KB body of nested lists takes about 0.4 s
+    /// and hundreds of megabytes; 1 KB of it takes about 10 ms. The detail
+    /// still parses the whole body, and so does the notification extension
+    /// (#92 settled that).
+    static let previewBytes = 1_024
+
     init(_ message: MessageSnapshot, table: [String: String] = EmojiTags.table) {
         self.message = message
         let tags = EmojiTags.split(message.tags, table: table)
         tagWords = tags.words
 
-        let body = message.isMarkdown
-            ? MarkdownDocument.plainText(from: message.body)
-            : message.body
-        let flattened = body
+        let start = StoredMessageLimits.truncated(message.body, maxBytes: Self.previewBytes)
+        let body = message.isMarkdown ? MarkdownDocument.plainText(from: start) : start
+        var flattened = body
             .split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
             .joined(separator: " ")
+        // So VoiceOver, which reads all of it, says it isn't the whole body.
+        if start.utf8.count < message.body.utf8.count { flattened += "…" }
 
         let title = message.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let base: String

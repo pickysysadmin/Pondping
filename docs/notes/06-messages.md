@@ -267,4 +267,5 @@ back, and the detail stayed open. The test now clicks the toolbar's Back button.
 - **#16:** ⌘[ doesn't go back from the detail on the Mac. Add a Go Back command
   (⌘[) that pops `RootView.path`.
 - **#17:** `MessageRow` parses markdown once per load. A 500-row list of long markdown
-  bodies is the place to measure first.
+  bodies is the place to measure first. (Done in #104: a row reads the first 1 KB, off the main
+  actor. See `65-markdown-limits.md`.)
