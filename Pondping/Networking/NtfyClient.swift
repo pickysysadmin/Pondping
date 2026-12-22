@@ -50,7 +50,7 @@ nonisolated extension Date {
 nonisolated struct NtfyPoll: Sendable {
     /// Oldest first, `open` and `keepalive` left out.
     let messages: [NtfyMessage]
-    /// The response was cut at `NtfyClient.pollBodyLimit` or
+    /// The response was cut at `NtfyClient.pollBodyLimit`, `maxPollLines` or
     /// `requestDeadline`, so the server has more after these. A caller that
     /// treats a cut poll as the whole backlog, and then stores something newer
     /// from the stream, loses what's in between for good (F-92e9f27c9e).
@@ -132,7 +132,23 @@ nonisolated struct NtfyClient: Sendable {
     /// the topic for good.
     static let pollBodyLimit = 16 << 20
 
-    /// A response that holds one message or the server's config. The same as
+    /// The most lines decoded from one poll (#105, F-3feba2da4d). 16 MiB can
+    /// hold millions of `{}` lines, each a failed decode of its own. Twice what
+    /// a topic keeps (#52), and a poll cut here is carried on from its last
+    /// event like one cut at `pollBodyLimit`, so a long backlog loses nothing.
+    static let maxPollLines = 20_000
+
+    /// The most of a poll by id read into memory (#105, X-932ea824b7). The
+    /// extension has about 24 MB, and decoded JSON takes several times its
+    /// size on the wire. Four times the most Pondping stores of a message
+    /// (`StoredMessageLimits`). A longer one shows the generic text, and the
+    /// app's next catch-up stores it.
+    static let messageBodyLimit = 256 << 10
+
+    /// The most lines looked through for the one message a response holds.
+    static let maxSingleLines = 64
+
+    /// A response that holds a published message or the server's config. The same as
     /// a stream line: anything longer isn't one (#48).
     static let singleBodyLimit = maxLineBytes
 
@@ -162,8 +178,7 @@ nonisolated struct NtfyClient: Sendable {
         let url = try server.url(topics: topics, suffix: "json")
         let request = makeRequest(url, query: [("poll", "1"), ("since", since.queryValue)], timeout: Self.pollTimeout)
         let (data, isTruncated) = try await read(request, limit: Self.pollBodyLimit, overflow: .truncate)
-        let messages = Self.decodeLines(isTruncated ? Self.completeLines(data) : data).filter { !$0.event.isControl }
-        return NtfyPoll(messages: messages, isTruncated: isTruncated)
+        return try await Self.decodePoll(data, isTruncated: isTruncated)
     }
 
     /// One message by ID (`GET <base>/<topic>/json?poll=1&id=…`), or nil if
@@ -171,8 +186,8 @@ nonisolated struct NtfyClient: Sendable {
     /// Extension makes when a push only carries a poll ID (#12).
     func message(id: String, topic: String) async throws -> NtfyMessage? {
         let url = try server.url(topics: [topic], suffix: "json")
-        let data = try await fetch(url, query: [("poll", "1"), ("id", id)], limit: Self.singleBodyLimit)
-        return Self.decodeLines(data).first { $0.id == id && !$0.event.isControl }
+        let data = try await fetch(url, query: [("poll", "1"), ("id", id)], limit: Self.messageBodyLimit)
+        return try await Self.firstMessage(in: data) { $0.id == id && !$0.event.isControl }
     }
 
     /// `GET /v1/config`, or nil when the server doesn't have the endpoint (an
@@ -186,7 +201,7 @@ nonisolated struct NtfyClient: Sendable {
         } catch NtfyError.httpFailure(let status) where status == 404 {
             return nil
         }
-        return try? JSONDecoder().decode(NtfyServerConfig.self, from: data)
+        return try? await Self.decode(NtfyServerConfig.self, from: data)
     }
 
     /// Checks the credentials with `GET /v1/account` (#6). It answers 200 for a
@@ -222,7 +237,7 @@ nonisolated struct NtfyClient: Sendable {
             return nil
         }
         do {
-            return try JSONDecoder().decode(NtfyAccount.self, from: data)
+            return try await Self.decode(NtfyAccount.self, from: data)
         } catch {
             throw NtfyError.malformedResponse("not an ntfy account")
         }
@@ -282,7 +297,7 @@ nonisolated struct NtfyClient: Sendable {
         if let title { request.setValue(title, forHTTPHeaderField: "Title") }
         if !tags.isEmpty { request.setValue(tags.joined(separator: ","), forHTTPHeaderField: "Tags") }
         let (data, _) = try await read(request, limit: Self.singleBodyLimit, overflow: .fail)
-        return Self.decodeLines(data).first
+        return try await Self.firstMessage(in: data) { _ in true }
     }
 
     /// One streaming connection (`GET <base>/<topics>/json`), yielding every
@@ -435,15 +450,72 @@ nonisolated struct NtfyClient: Sendable {
         }
     }
 
-    /// Decodes newline-delimited JSON, **skipping** lines that don't decode.
+    // MARK: Decoding
+
+    // Everything here that takes a whole body is `@concurrent` (#105): a plain
+    // `async` function runs on its caller's actor, and sync is on the main one.
+
+    /// Decodes a poll's newline-delimited JSON, **skipping** lines that don't
+    /// decode, and stops after `maxLines` or when cancelled, so `withDeadline`
+    /// covers the decode too (F-3feba2da4d).
     ///
     /// Skipping is deliberate. A caller resumes from the last ID it saw, so a
     /// line that fails the whole response would fail every retry too, and
     /// one bad message would stop the topic syncing for good. `NtfyMessage`
     /// already tolerates unknown fields and events, so a line that still fails
     /// is genuinely broken.
-    static func decodeLines(_ data: Data) -> [NtfyMessage] {
-        data.split(separator: 0x0A).compactMap { decodeLine($0) }
+    @concurrent
+    static func decodePoll(_ body: Data, isTruncated: Bool, maxLines: Int = maxPollLines) async throws -> NtfyPoll {
+        var messages: [NtfyMessage] = []
+        let hasMore = try visitLines(of: isTruncated ? completeLines(body) : body, atMost: maxLines) { line in
+            if let message = decodeLine(line), !message.event.isControl { messages.append(message) }
+            return true
+        }
+        return NtfyPoll(messages: messages, isTruncated: isTruncated || hasMore)
+    }
+
+    /// The first message that `matches`. Nothing after it is decoded.
+    @concurrent
+    static func firstMessage(
+        in body: Data,
+        where matches: @Sendable (NtfyMessage) -> Bool
+    ) async throws -> NtfyMessage? {
+        var found: NtfyMessage?
+        _ = try visitLines(of: body, atMost: maxSingleLines) { line in
+            found = decodeLine(line).flatMap { matches($0) ? $0 : nil }
+            return found == nil
+        }
+        return found
+    }
+
+    @concurrent
+    private static func decode<Value: Decodable & Sendable>(_ type: Value.Type, from body: Data) async throws -> Value {
+        try JSONDecoder().decode(type, from: body)
+    }
+
+    /// Calls `visit` with each line until it returns false. Blank lines count
+    /// towards `limit`, and a line longer than the stream would take isn't
+    /// visited: decoding can't be cancelled part way through one.
+    ///
+    /// - Returns: whether lines were left at the limit.
+    private static func visitLines(
+        of body: Data,
+        atMost limit: Int,
+        _ visit: (Slice<UnsafeRawBufferPointer>) -> Bool
+    ) throws -> Bool {
+        try body.withUnsafeBytes { bytes in
+            var start = bytes.startIndex
+            var count = 0
+            while start < bytes.endIndex {
+                guard count < limit else { return true }
+                try Task.checkCancellation()
+                let end = bytes[start...].firstIndex(of: 0x0A) ?? bytes.endIndex
+                if end - start <= maxLineBytes, !visit(bytes[start..<end]) { return false }
+                start = end + 1
+                count += 1
+            }
+            return false
+        }
     }
 
     private static func decodeLine<Bytes: Collection<UInt8>>(_ line: Bytes) -> NtfyMessage? {

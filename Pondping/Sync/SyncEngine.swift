@@ -651,19 +651,22 @@ final class SyncEngine {
 
     // MARK: - Applying events
 
-    /// Writes a batch in arrival order. Consecutive messages are upserted
-    /// together; a delete or a clear acts on what came before it, so a
-    /// message that's published and deleted in one poll ends up gone, and one
-    /// republished after a delete stays.
+    /// Writes a batch in arrival order. Consecutive events of one kind go to
+    /// the store together; a delete or a clear acts on what came before it, so
+    /// a message that's published and deleted in one poll ends up gone, and
+    /// one republished after a delete stays.
     ///
-    /// Long runs go in chunks of `upsertChunk`, with a cancellation check
-    /// between them (#99, F-ef17750bfb): one upsert of a 16 MB poll kept the
-    /// store from every other server, and past this server's deadline. It only
-    /// stops between events, in order, so the marker never passes a delete or
+    /// Long runs go in chunks of `storeChunk`, with a cancellation check after
+    /// each store call (#99, F-ef17750bfb; #105, F-e56004b513): one upsert of
+    /// a 16 MB poll, or a call for each of its deletes, kept the store from
+    /// every other server, and past this server's deadline. It only stops
+    /// between events, in order, so the marker never passes a delete or
     /// clear that wasn't applied (#89), and the next catch-up carries on.
     ///
-    /// Ends by trimming the topic to `messagesPerTopic` when anything new was
-    /// stored (#52). Here rather than inside `upsert`, so the files a trim
+    /// Trims the topic to `messagesPerTopic` for every chunk's worth of new
+    /// messages, and at the end (#52). Not only at the end: messages that
+    /// share one time are trimmed by id, and a whole poll of them held the
+    /// store too (#105, X-1a632b575f). Here rather than inside `upsert`, so the files a trim
     /// orphans go to `didRemove` like a delete's, and the extension's upsert
     /// stays as small as it is: the next prune trims what it adds.
     ///
@@ -671,60 +674,55 @@ final class SyncEngine {
     /// `topicsBehind` (#100).
     private func apply(_ batch: [NtfyMessage], to subscriptionID: UUID, advancesSyncMarker: Bool) async throws {
         var run: [NtfyMessage] = []
-        var stored = false
-        func flush() async throws {
-            guard !run.isEmpty else { return }
-            let result = try await messages.upsert(run, subscriptionID: subscriptionID, advancesSyncMarker: advancesSyncMarker)
-            stored = stored || !result.inserted.isEmpty
-            if !result.supersededAttachmentPaths.isEmpty {
-                didRemove(RemovalResult(attachmentLocalPaths: result.supersededAttachmentPaths))
-            }
-            run.removeAll()
-        }
-        var wasCancelled = false
-        for message in batch {
-            switch message.event {
-            case .message:
-                if run.count >= Self.upsertChunk {
-                    try await flush()
-                    if Task.isCancelled {
-                        wasCancelled = true
-                        break
-                    }
-                }
-                run.append(message)
-            case .messageDelete:
-                try await flush()
-                let removed = try await messages.deleteMessages(
-                    sequenceIDs: [message.effectiveSequenceID],
-                    deletedAt: message.time,
-                    subscriptionID: subscriptionID
-                )
-                didRemove(removed)
-            case .messageClear:
-                try await flush()
-                try await messages.markRead(
-                    sequenceIDs: [message.effectiveSequenceID],
-                    clearedAt: message.time,
-                    subscriptionID: subscriptionID
-                )
-            default:
-                continue
-            }
-            if wasCancelled { break }
-        }
-        try await flush()
-        if stored {
+        var untrimmed = 0
+        func trim() async throws {
+            guard untrimmed > 0 else { return }
+            untrimmed = 0
             let trimmed = try await messages.trim(subscriptionID: subscriptionID, keeping: messagesPerTopic)
             if trimmed.messageCount > 0 { didRemove(trimmed) }
         }
-        // After the trim, so the chunks already stored count towards the cap.
-        if wasCancelled { throw CancellationError() }
+        func flush() async throws {
+            guard let kind = run.first?.event else { return }
+            switch kind {
+            case .messageDelete:
+                didRemove(try await messages.deleteMessages(deletedAt: Self.newestTimes(run), subscriptionID: subscriptionID))
+            case .messageClear:
+                try await messages.markRead(clearedAt: Self.newestTimes(run), subscriptionID: subscriptionID)
+            default:
+                let result = try await messages.upsert(run, subscriptionID: subscriptionID, advancesSyncMarker: advancesSyncMarker)
+                untrimmed += result.inserted.count
+                if !result.supersededAttachmentPaths.isEmpty {
+                    didRemove(RemovalResult(attachmentLocalPaths: result.supersededAttachmentPaths))
+                }
+            }
+            run.removeAll()
+            if untrimmed >= Self.storeChunk { try await trim() }
+        }
+        for message in batch {
+            guard [.message, .messageDelete, .messageClear].contains(message.event) else { continue }
+            if let kind = run.first?.event, kind != message.event || run.count >= Self.storeChunk {
+                try await flush()
+                if Task.isCancelled {
+                    // What's stored counts towards the cap all the same.
+                    try await trim()
+                    throw CancellationError()
+                }
+            }
+            run.append(message)
+        }
+        try await flush()
+        try await trim()
     }
 
-    /// The most messages one store call takes. The store looks ids up in
+    /// Each sequence's newest event time in a run of deletes or clears. An
+    /// older one of the same kind would change nothing after it.
+    private static func newestTimes(_ run: [NtfyMessage]) -> [String: Date] {
+        Dictionary(run.map { ($0.effectiveSequenceID, $0.time) }, uniquingKeysWith: max)
+    }
+
+    /// The most events one store call takes. The store looks ids up in
     /// batches of the same size.
-    static let upsertChunk = 500
+    static let storeChunk = 500
 
     // MARK: - Helpers
 

@@ -256,9 +256,9 @@ nonisolated struct NtfyServerConfig: Decodable, Sendable, Equatable {
 /// - Each entry carries its own `base_url`, which the server reports. It
 ///   decides nothing until `topics(on:)` holds it to the added origin.
 ///
-/// Decoding is lossy per entry, like `NtfyClient.decodeLines`: one entry
+/// Decoding is lossy per entry, like `NtfyClient.decodePoll`: one entry
 /// that doesn't decode is skipped rather than hiding the rest. At most
-/// `maxEntries` are kept, and a display name is cut to
+/// `maxEntries` are read, and a display name is cut to
 /// `maxDisplayNameLength`.
 nonisolated struct NtfyAccount: Decodable, Sendable, Equatable {
 
@@ -298,7 +298,8 @@ nonisolated struct NtfyAccount: Decodable, Sendable, Equatable {
         }
     }
 
-    /// The most entries kept from one answer. A reader with more saved
+    /// The most entries read from one answer, bad ones included (#105,
+    /// X-d80fe16d08). A reader with more saved
     /// topics than this is far past what a sidebar is for, and the cap keeps
     /// a hostile list from filling the import sheet and the store (#54).
     static let maxEntries = 500
@@ -398,7 +399,7 @@ nonisolated struct NtfyAccount: Decodable, Sendable, Equatable {
         role = try? c.decodeIfPresent(String.self, forKey: .role)
         var entries: [Entry] = []
         if var list = try? c.nestedUnkeyedContainer(forKey: .subscriptions) {
-            while !list.isAtEnd, entries.count < Self.maxEntries {
+            for _ in 0..<Self.maxEntries where !list.isAtEnd {
                 if let entry = try? list.decode(Entry.self) {
                     entries.append(entry)
                 } else if (try? list.decode(Skipped.self)) == nil {

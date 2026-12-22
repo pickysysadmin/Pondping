@@ -161,7 +161,7 @@ struct TombstoneLifecycleTests {
         try await store.setRead([id("cleared")], true)
         try await store.deleteAllRead()
         // A server's message_delete, which never writes one.
-        try await store.deleteMessages(sequenceIDs: ["onServer"], deletedAt: Date(timeIntervalSince1970: 1_700_000_030), subscriptionID: alerts.id)
+        try await store.deleteMessages(deletedAt: ["onServer": Date(timeIntervalSince1970: 1_700_000_030)], subscriptionID: alerts.id)
         #expect(try tombstoneCount() == 0)
 
         for late in [ntfyEvent("byHand"), ntfyEvent("cleared", time: 1_700_000_010), ntfyEvent("onServer", time: 1_700_000_020)] {

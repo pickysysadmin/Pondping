@@ -36,7 +36,8 @@ because the whole bitmap is built and then scaled. An interlaced 30000×30000 RG
 (I14). It's decoded each time its row is drawn. GIF and WebP weren't measured, since ImageIO
 writes neither at that size.
 
-**The fix** (`AttachmentImageCache` in `AttachmentView.swift`):
+**The fix** (`AttachmentImageCache` in `AttachmentView.swift`; since #105 the limits are in
+`AttachmentImageLimits.swift` and also cover notification images):
 
 - The pixel size is read with `CGImageSourceCopyPropertiesAtIndex` before any decode, in every
   format, since which formats stream is ImageIO's business and may change. Over

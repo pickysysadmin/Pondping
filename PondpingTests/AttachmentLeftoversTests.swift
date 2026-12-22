@@ -154,12 +154,15 @@ struct AttachmentLeftoversTests {
 
     // MARK: - The notification's copy
 
+    private static let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+
     // THREAT-MODEL I16c
     @Test("F-2c1dbb5760, F-c93bfe8d71, F-a7d6922f2f: a copy the system refuses is deleted")
     func f_2c1dbb5760_refusedImage() throws {
         let kept = files.root.appending(path: "x.notanimage")
         try FileManager.default.createDirectory(at: files.root, withIntermediateDirectories: true)
-        try Data("not an image".utf8).write(to: kept)
+        // A real image, so it's the system that refuses, for its extension.
+        try #require(Data(base64Encoded: Self.png)).write(to: kept)
         var applied = false
 
         #expect(!PushAttachmentLoader.attach(kept, temporaryFiles: temporary) { _ in applied = true; return true })
@@ -173,8 +176,7 @@ struct AttachmentLeftoversTests {
     func x_400c642fae_tooLateForTheNotification() throws {
         let kept = files.root.appending(path: "a.png")
         try FileManager.default.createDirectory(at: files.root, withIntermediateDirectories: true)
-        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
-        try #require(Data(base64Encoded: png)).write(to: kept)
+        try #require(Data(base64Encoded: Self.png)).write(to: kept)
         var offered = 0
 
         #expect(!PushAttachmentLoader.attach(kept, temporaryFiles: temporary) { _ in offered += 1; return false })
@@ -249,6 +251,7 @@ struct AttachmentLeftoversTests {
         )
 
         await engine.refresh()
+        await downloader.finishRemovals()
 
         #expect(try await stored("a2").attachment?.localPath == nil)
         #expect(files.existingFile(for: old) == nil)

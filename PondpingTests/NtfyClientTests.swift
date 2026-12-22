@@ -438,16 +438,16 @@ struct NtfyClientTests {
     }
 
     // THREAT-MODEL G4
-    @Test("F-fece639150: a single-message response past 1 MB is refused, the extension's path")
+    @Test("F-fece639150: a single-message response past its limit (256 KB since #105) is refused, the extension's path")
     func f_fece639150_messageTooLarge() async throws {
         var body = Fixture.data("ntfy-message-full")
         body.append(contentsOf: [0x0A])
-        body.append(Data(repeating: 0x20, count: NtfyClient.singleBodyLimit))
+        body.append(Data(repeating: 0x20, count: NtfyClient.messageBodyLimit))
         let exchange = Self.chunked(body)
         StubURLProtocol.install { _ in exchange }
         defer { StubURLProtocol.reset() }
 
-        await #expect(throws: NtfyError.malformedResponse("the response exceeded \(NtfyClient.singleBodyLimit) bytes")) {
+        await #expect(throws: NtfyError.malformedResponse("the response exceeded \(NtfyClient.messageBodyLimit) bytes")) {
             try await makeClient().message(id: "sPs71M8A2T", topic: "backups")
         }
     }

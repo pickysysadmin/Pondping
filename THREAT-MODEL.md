@@ -143,7 +143,7 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     reconnects from the last message taken (#70). Enforced: `Pondping/Networking/NtfyClient.swift`
     `stream`, `maxLineBytes`, `maxBufferedStreamLines`; `Pondping/Networking/NtfySubscription.swift` `events`.
   - I4 A line that does not decode is skipped rather than failing the response, and control events are dropped
-    from polls. Enforced: `Pondping/Networking/NtfyClient.swift` `decodeLines`, `poll`.
+    from polls. Enforced: `Pondping/Networking/NtfyClient.swift` `decodePoll`, `poll`.
   - I5 A streamed message is filed only under the subscription on that server whose topic it names, and a
     server's `message_delete` or `message_clear` touches only that subscription's rows. A server's message
     times decide how far Mark All as Read marks only that subscription: each topic has its own cutoff (#83).
@@ -165,14 +165,16 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     and the order is kept across launches. An outbox drain and an attachment sweep also give each server a time
     budget (60 s), after which the others go first. During iOS's background refresh the limits are short: 5 s a
     server and 10 s in all for catch-up, 3 s for each outbox, 10 s for a file while other servers' may be
-    waiting (#103). The relay counts as a server here: the panes' reload and the return to the
+    waiting (#103). Storing an answer goes in calls of at most `storeChunk` (500) events and stops between them when
+    cancelled, so the deadline covers it, and a server's stream reloads the panes at most every
+    `arrivalInterval` (250 ms) (#105). The relay counts as a server here: the panes' reload and the return to the
     front don't wait for it, background refresh waits at most `relayLimit` (10 s), a wait for a registration
     ends when its caller is cancelled, and an old relay's `DELETE` doesn't hold up the relay in use (#102). Enforced:
     `Pondping/Networking/BoundedRead.swift` `boundedData`;
     `Pondping/Networking/Deadline.swift` `withDeadline`; `Pondping/Sync/SyncEngine.swift`
-    `catchUpWithinDeadline`; `Pondping/Sync/OutboxSender.swift` `send`; `Pondping/Push/PushHealthCheck.swift`
+    `catchUpWithinDeadline`, `apply`, `storeChunk`; `Pondping/Sync/OutboxSender.swift` `send`; `Pondping/Push/PushHealthCheck.swift`
     `perform`; `Pondping/Attachments/AttachmentDownloader.swift` `sweep`; `Pondping/App/AppEnvironment.swift`
-    `didBecomeActive`; `Pondping/Sync/BackgroundRefresh.swift` `relayLimit`, `outboxLimit`; `Pondping/Push/PushRegistrar.swift`
+    `didBecomeActive`, `arrivalReload`; `Pondping/Sync/BackgroundRefresh.swift` `relayLimit`, `outboxLimit`; `Pondping/Push/PushRegistrar.swift`
     `waitUntilIdle`, `startUnregisters`; `Pondping/Sync/ServerTime.swift` `isSlow`, `slowServers`.
   - I6c A message that isn't stored, has no stored row in its sequence, and is more than
     `lateArrivalAllowance` (60 s) older than its subscription's sync marker is not stored again, whichever path
@@ -191,7 +193,7 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     `isSuperseded`, `deleteMessages`, `markRead`; `Pondping/Sync/SyncEngine.swift` `apply(_:to:advancesSyncMarker:)`,
     `isAwaitingCatchUp`; `Pondping/Sync/OutboxSender.swift` `drain`.
   - I6e A subscription's sync marker never moves past a message that wasn't fetched, except one ntfy left out
-    of its answer. A poll Pondping cuts short (16 MiB or 60 s) says so and is carried on from its last event,
+    of its answer. A poll Pondping cuts short (16 MiB, 60 s or 20,000 lines) says so and is carried on from its last event,
     delete and clear events included, for at most `maxPollsPerCatchUp` (4) polls a catch-up. Until a topic has caught up since its stream connected, its live
     messages are stored without moving the marker (#100). Not covered, because ntfy leaves them out of the
     answer: a scheduled message whose time is before the marker's, and the oldest messages of a replay over
@@ -205,6 +207,12 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     already sent runs to its own deadline. Enforced: `Pondping/Persistence/Stores.swift` `isFollowed`;
     `Pondping/Sync/SyncEngine.swift` `performRefresh`, `catchUp`; `Pondping/Sync/OutboxSender.swift` `drain`;
     `Pondping/Attachments/AttachmentDownloader.swift` `attempt`.
+  - I6g Decoding a response is bounded by counts as well as bytes, and a poll's runs off the main actor and stops
+    when cancelled (#105): at most `maxPollLines` (20,000) lines of a poll, none over 1 MiB; at most 256 KB and
+    64 lines of a poll by id, up to the first match; and at most 20 tags and 8 actions of a message, bad ones
+    counted, with an action of over 100 headers or extras dropped. Enforced:
+    `Pondping/Networking/NtfyClient.swift` `decodePoll`, `firstMessage`, `visitLines`, `messageBodyLimit`;
+    `Pondping/Networking/NtfyMessage.swift` `TagList`, `ActionList`, `maxFields`.
 - sinks: SwiftData upserts, deletes and read marks; `PUT` clear, `DELETE` and `POST` publish to the server.
 
 ### S2 Push payload, Notification Service Extension and loudness
@@ -262,10 +270,12 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     `AttachmentStorage`; `Pondping/Attachments/AttachmentDownloader.swift` `sweep`;
     `Pondping/Push/PushAttachmentLoader.swift` `load`.
   - I16b An attachment image is decoded only when its header gives a width × height × bytes per channel
-    (1, 2 or 4, from the header's depth; 4 when there is none) of at most `AttachmentImageCache.maxPixels`
-    (64 million), and one decode runs at a time (#74, #87). Enforced:
-    `Pondping/Features/Messages/AttachmentView.swift` `AttachmentImageCache.isRefused`, `pixelCount`,
-    `bytesPerChannel`, `decodeWeight`, `decodeQueue`.
+    (1, 2 or 4, from the header's depth; 4 when there is none) of at most `AttachmentImageLimits.maxPixels`
+    (64 million), and one decode runs at a time (#74, #87). One whose view has gone is skipped, and an image over
+    the limit isn't put on a notification either (#105). Enforced:
+    `Pondping/Attachments/AttachmentImageLimits.swift` `AttachmentImageLimits.isRefused`, `pixelCount`,
+    `bytesPerChannel`, `decodeWeight`; `Pondping/Features/Messages/AttachmentView.swift`
+    `AttachmentImageCache.image`, `decodeQueue`; `Pondping/Push/PushAttachmentLoader.swift` `attach`.
   - I16c An attachment file outside `Attachments/`, or one no message points to, doesn't stay (#101): a download's
     temporary file is deleted unless it was installed, and a notification image's copy unless the notification took
     it; what a killed process left goes when the app next launches or the extension next starts on a push (files
@@ -280,6 +290,11 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     retention, so a replayed or late push can't bring a removed file back (#101). Enforced:
     `Pondping/Push/PushAttachmentLoader.swift` `load`, `decide`; `Pondping/Push/ExtensionPreferences.swift`
     `attachmentRetentionRules`; `Pondping/Persistence/Retention.swift` `attachmentHasAgedOut`.
+  - I16e The app deletes attachment files, sweeps for orphans and measures the folder off the main actor, and
+    deleting a file doesn't list its topic's folder (#105). Enforced:
+    `Pondping/Attachments/AttachmentFiles.swift` `removeOffMain`, `sweepOrphans`, `measureStorage`,
+    `sizeBySubscription`, `removeFolderIfEmpty`; `Pondping/Attachments/AttachmentDownloader.swift` `removeFiles`,
+    `removeOrphans`.
   - I17 A file's path is built from the sanitised message ID and file name, and a stored relative path with an
     empty, `.` or `..` segment resolves to nothing. Files get `completeUntilFirstUserAuthentication` protection and
     are excluded from backup. Enforced: `Pondping/Attachments/AttachmentFiles.swift` `relativePath`,
@@ -399,10 +414,12 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   download queue is read in pages of id, time and attachment fields only (#82). Each stored message keeps at most `StoredMessageLimits` of every field, and a
   message whose id or sequence id is over 64 bytes isn't stored (#71). The cap's trims leave no tombstones,
   and a topic keeps at most 10,000 tombstones without a queued server delete, the oldest going first (#84).
+  A topic keeps at most 10,000 queued read clears, the oldest going first, and a prune clears aged-out
+  attachments in pages (#105).
   A prune also deletes messages, queued clears and tombstones whose topic is gone (#103).
   Enforced:
   `Pondping/Persistence/SwiftDataStore.swift` `trim`, `trimRows`, `prune`, `deleteOrphans`, `messages(matching:)`, `upsert`,
-  `messagesAwaitingAttachment`, `tombstonesPerTopic`, `dropTombstonesOverLimit`, `markAllRead`;
+  `messagesAwaitingAttachment`, `tombstonesPerTopic`, `dropTombstonesOverLimit`, `markAllRead`, `dropClearsOverLimit`, `clearAgedOutPaths`;
   `Pondping/Attachments/AttachmentDownloader.swift` `sweep`;
   `Pondping/Sync/SyncEngine.swift` `apply`; `Pondping/Persistence/Retention.swift`
   `RetentionRules.defaultMessagesPerTopic`; `Pondping/Persistence/Snapshots.swift` `Message.apply`,

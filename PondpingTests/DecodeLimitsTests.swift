@@ -163,14 +163,14 @@ struct DecodeLimitsTests {
     @Test("F-95eaf23e0b: the pixel size comes from the header, and none means no decode")
     func pixelCountFromHeader() throws {
         let real = try #require(CGImageSourceCreateWithData(try Self.png(width: 300, height: 200) as CFData, nil))
-        #expect(AttachmentImageCache.pixelCount(of: real) == 60_000)
+        #expect(AttachmentImageLimits.pixelCount(of: real) == 60_000)
 
         let claimed = Self.claiming(width: 30_000, height: 30_000, in: try Self.png(width: 4, height: 4))
         let unreadable = try #require(CGImageSourceCreateWithData(claimed as CFData, nil))
-        #expect(AttachmentImageCache.pixelCount(of: unreadable) == nil)
+        #expect(AttachmentImageLimits.pixelCount(of: unreadable) == nil)
         let url = try Self.write(claimed)
         defer { try? FileManager.default.removeItem(at: url) }
-        #expect(AttachmentImageCache.isRefused(url))
+        #expect(AttachmentImageLimits.isRefused(url))
     }
 
     // THREAT-MODEL I16b
@@ -179,7 +179,7 @@ struct DecodeLimitsTests {
         // 8001×8000 grey: 64,008,000 pixels, a 64 MB bitmap to build here.
         let url = try Self.write(try Self.png(width: 8_001, height: 8_000))
         defer { try? FileManager.default.removeItem(at: url) }
-        #expect(AttachmentImageCache.isRefused(url))
+        #expect(AttachmentImageLimits.isRefused(url))
         #expect(await AttachmentImageCache().image(at: url, maxPixelSize: 192) == nil)
     }
 
@@ -212,8 +212,8 @@ struct DecodeLimitsTests {
 
     @Test("F-95eaf23e0b: the limit takes a 48-megapixel iPhone photo")
     func limitTakesPhonePhotos() {
-        #expect(8_064 * 6_048 <= AttachmentImageCache.maxPixels)
-        #expect(AttachmentImageCache.maxPixels < 100_000_000)
+        #expect(8_064 * 6_048 <= AttachmentImageLimits.maxPixels)
+        #expect(AttachmentImageLimits.maxPixels < 100_000_000)
     }
 
     // MARK: - O-001: channel depth (#87)
@@ -246,9 +246,9 @@ struct DecodeLimitsTests {
     func depthWeighsAgainstLimit(bitsPerComponent: Int, type: UTType, bytes: Int) async throws {
         let data = try Self.deepImage(bitsPerComponent: bitsPerComponent, type: type)
         let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
-        #expect(AttachmentImageCache.pixelCount(of: source) == 60_000)
-        #expect(AttachmentImageCache.bytesPerChannel(of: source) == bytes)
-        #expect(AttachmentImageCache.decodeWeight(of: source) == 60_000 * bytes)
+        #expect(AttachmentImageLimits.pixelCount(of: source) == 60_000)
+        #expect(AttachmentImageLimits.bytesPerChannel(of: source) == bytes)
+        #expect(AttachmentImageLimits.decodeWeight(of: source) == 60_000 * bytes)
 
         let url = try Self.write(data)
         defer { try? FileManager.default.removeItem(at: url) }

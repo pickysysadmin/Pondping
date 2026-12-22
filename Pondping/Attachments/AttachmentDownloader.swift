@@ -69,6 +69,8 @@ final class AttachmentDownloader {
     /// closure, which would start another sweep.
     private let didChangeStore: @MainActor () async -> Void
 
+    /// The last deletion started. Each waits for the one before it.
+    @ObservationIgnored private var removal: Task<Void, Never>?
     private var sweepTask: Task<Void, Never>?
     private var needsAnotherSweep = false
     /// Messages whose automatic download failed this launch. Without it, a
@@ -481,6 +483,9 @@ final class AttachmentDownloader {
                 try await withDeadline(deadline, operation: fetch)
             }
             let path = AttachmentFiles.relativePath(for: id, name: attachment.name, type: attachment.type)
+            // A removal still running may name this path: the file this one
+            // replaces, or one retention took before the reader tapped.
+            await finishRemovals()
             let installed = try files.install(temporary, at: path)
             installCount += 1
             let kept = AttachmentFiles.allocatedSize(ofFile: installed)
@@ -524,9 +529,22 @@ final class AttachmentDownloader {
     /// Deletes the files a delete or prune orphaned. Every caller that gets a
     /// `RemovalResult` from the store passes it here: sync's `message_delete`,
     /// an update that replaced a file (#101), unsubscribing, removing a server, and retention (#11).
+    ///
+    /// Returns before they're gone (#105, X-ff67ee3148): a trim after a flood
+    /// can name thousands, and deleting them here froze the app. What a killed
+    /// process didn't get to goes in the next launch's sweep.
     func removeFiles(_ result: RemovalResult) {
-        guard !result.attachmentLocalPaths.isEmpty else { return }
-        files?.remove(result.attachmentLocalPaths)
+        guard let files, !result.attachmentLocalPaths.isEmpty else { return }
+        let previous = removal
+        removal = Task {
+            await previous?.value
+            await files.removeOffMain(result.attachmentLocalPaths)
+        }
+    }
+
+    /// Returns once every file handed to `removeFiles` so far is gone.
+    func finishRemovals() async {
+        await removal?.value
     }
 
     /// Deletes files no message points to, the temporary files an earlier run
@@ -555,8 +573,9 @@ final class AttachmentDownloader {
         guard let kept = try? await messages.attachmentLocalPaths(),
               installCount == before,
               !activity.values.contains(.downloading) else { return }
-        files.removeFiles(notIn: kept, installedBefore: cutoff)
-        let missing = kept.filter { files.existingFile(for: $0) == nil }
+        let missing = await files.sweepOrphans(keeping: kept, installedBefore: cutoff)
+        // A tap can install a file during the walk, at a path it found missing.
+        guard installCount == before else { return }
         try? await messages.clearAttachmentLocalPaths(missing)
     }
 

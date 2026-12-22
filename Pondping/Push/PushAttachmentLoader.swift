@@ -165,12 +165,17 @@ nonisolated struct PushAttachmentLoader: Sendable {
     /// deleted unless `apply` took the attachment (#101). The system refuses a
     /// type it can't show, such as an SVG, and `apply` refuses once the
     /// extension's time ran out.
+    ///
+    /// Not an image the app itself wouldn't decode (#105, F-3aae09789d,
+    /// F-88c62a0034): the system decodes this one, with no tap, and what limit
+    /// it applies isn't documented. The app still has the file.
     static func attach(
         _ file: URL,
         temporaryFiles: AttachmentTemporaryFiles = AttachmentTemporaryFiles(),
         apply: (UNNotificationAttachment) -> Bool
     ) -> Bool {
-        temporaryFiles.withCopy(of: file) { copy in
+        guard !AttachmentImageLimits.isRefused(file) else { return false }
+        return temporaryFiles.withCopy(of: file) { copy in
             guard let attachment = try? UNNotificationAttachment(identifier: "image", url: copy) else { return false }
             return apply(attachment)
         }

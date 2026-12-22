@@ -33,7 +33,7 @@ nonisolated struct TopicStorageUsage: Identifiable, Hashable, Sendable {
         guard let servers = try? await subscriptions.servers(),
               let topics = try? await subscriptions.subscriptions(),
               let counts = try? await messages.messageCounts() else { return [] }
-        let bytes = files?.sizeBySubscription() ?? [:]
+        let bytes = await files?.sizeBySubscription() ?? [:]
         var hostByServer: [UUID: String] = [:]
         var order: [UUID: Int] = [:]
         for (index, server) in servers.enumerated() {

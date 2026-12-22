@@ -30,7 +30,7 @@ import Foundation
 final class CoalescedReload {
 
     private let work: @MainActor () async -> Void
-    private let minimumInterval: Duration
+    let minimumInterval: Duration
     private let sleep: @MainActor (Duration) async -> Void
     private let clock = ContinuousClock()
     private var lastFinished: ContinuousClock.Instant?

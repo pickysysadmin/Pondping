@@ -360,6 +360,7 @@ struct RetentionDownloadTests {
         // Two days on, the prune removes the file and keeps the message.
         box.now = TestDate.reference.addingTimeInterval(2 * 86_400)
         await pruner.prune()
+        await downloader.finishRemovals()
         #expect(files.existingFile(for: path) == nil)
         let pruned = try #require(try await store.message(id: id))
         #expect(pruned.attachment?.localPath == nil)

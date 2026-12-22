@@ -25,7 +25,8 @@ under"; now it's never over.
   or a flood the extension stored) would load thousands of ids, and the extension has
   little memory. The batch delete by time still does the bulk without loading rows.
   The leftover is at most the rows sharing the boundary's second, and in sync and the
-  extension, which trim after every write, at most the batch just stored.
+  extension, which trim after every write, at most the batch just stored. (Corrected in #105: a
+  poll's batch had no limit, so sync now trims for every 500 new messages. `66-bounded-work.md`.)
 - **Why not clamp a stored `time`** to the subscription's newest time, the audit's
   other suggestion. The time is shown to the reader and decides the order of the list
   and the last-read marker, and moving it would also change which tombstones expire

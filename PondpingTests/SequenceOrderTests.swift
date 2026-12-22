@@ -120,7 +120,7 @@ struct SequenceOrderTests {
     @Test("F-ef17750bfb: a long poll is stored in chunks, and a cancel stops between them",
           .timeLimit(.minutes(1)))
     func F_ef17750bfb_cancelsBetweenChunks() async throws {
-        let count = SyncEngine.upsertChunk * 40
+        let count = SyncEngine.storeChunk * 40
         let batch = (0..<count).map { ntfyEvent("m\($0)", time: Self.at($0)) }
         stub.pollHandler = { _ in batch }
         let engine = makeEngine(messagesPerTopic: count)
@@ -132,7 +132,7 @@ struct SequenceOrderTests {
 
         let stored = try await ids().count
         #expect(stored > 0 && stored < count)
-        #expect(stored.isMultiple(of: SyncEngine.upsertChunk))
+        #expect(stored.isMultiple(of: SyncEngine.storeChunk))
         #expect(try await store.lastMessageID(for: alerts.id) == "m\(stored - 1)", "the next poll carries on from here")
     }
 
@@ -175,7 +175,7 @@ struct SequenceOrderTests {
 
         #expect(try await store.message(id: id("b"))?.isRead == false)
 
-        try await store.markRead(sequenceIDs: ["a"], clearedAt: date(30), subscriptionID: alerts.id)
+        try await store.markRead(clearedAt: ["a": date(30)], subscriptionID: alerts.id)
         #expect(try await store.message(id: id("b"))?.isRead == true, "a clear of the update still works")
     }
 
@@ -184,7 +184,7 @@ struct SequenceOrderTests {
     func X_35be865cb4_latePushAfterServerDelete() async throws {
         let message = ntfyEvent("m1")
         try await sync([message])
-        try await store.deleteMessages(sequenceIDs: ["m1"], deletedAt: date(5), subscriptionID: alerts.id)
+        try await store.deleteMessages(deletedAt: ["m1": date(5)], subscriptionID: alerts.id)
 
         #expect(try await push(message).isEmpty)
         #expect(try await ids().isEmpty)
@@ -305,7 +305,7 @@ struct SequenceOrderTests {
         try await sync([ntfyEvent("newest", time: Self.at(30))])
         try await store.setRead([id("cleared")], true)
         try await store.deleteAllRead()
-        try await store.deleteMessages(sequenceIDs: ["onServer"], deletedAt: date(5), subscriptionID: alerts.id)
+        try await store.deleteMessages(deletedAt: ["onServer": date(5)], subscriptionID: alerts.id)
 
         for message in messages { try await push(message) }
 

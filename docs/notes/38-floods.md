@@ -107,7 +107,8 @@ second while Pondping is running.
 - `SyncEngine.runStream` still starts `Task { await didChangeStore() }` per message. Each
   one waits in the panes' `CoalescedReload` only until the next reload finishes. That's
   local work the server can't stretch, and the number of messages applied per reload is
-  now bounded by the consumer's pace.
+  now bounded by the consumer's pace. (Since #105 those reloads are also 250 ms apart,
+  `66-bounded-work.md`.)
 
 ## The invariant
 

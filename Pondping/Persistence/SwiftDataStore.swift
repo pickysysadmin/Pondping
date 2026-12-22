@@ -74,13 +74,22 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     /// The most rows any page of the last Mark All as Read held, so a test
     /// fails if the pages go (#83).
     private(set) var largestMarkReadPage = 0
+    /// The same for the last prune's aged-out attachments, whose pages are
+    /// also `markReadPageSize` (#105).
+    private(set) var largestPrunePage = 0
+
+    /// The most read clears a topic keeps queued (#105): one for each message
+    /// it can hold. Tests lower it.
+    nonisolated let clearsPerTopic: Int
 
     init(
         modelContainer: ModelContainer,
         now: @escaping @Sendable () -> Date = { .now },
         tombstonesPerTopic: Int = RetentionRules.defaultMessagesPerTopic,
-        markReadPageSize: Int = 1_000
+        markReadPageSize: Int = 1_000,
+        clearsPerTopic: Int = RetentionRules.defaultMessagesPerTopic
     ) {
+        self.clearsPerTopic = clearsPerTopic
         self.modelContainer = modelContainer
         self.now = now
         self.tombstonesPerTopic = tombstonesPerTopic
@@ -573,11 +582,11 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     }
 
     @discardableResult
-    func deleteMessages(sequenceIDs: [String], deletedAt: Date, subscriptionID: UUID) throws -> RemovalResult {
+    func deleteMessages(deletedAt: [String: Date], subscriptionID: UUID) throws -> RemovalResult {
         // Not a row newer than the delete: that's a message republished after
         // it, and this is the old delete replayed (#99, X-53ef595877).
-        let rows = try fetchMessages(withSequenceIDs: sequenceIDs, subscriptionID: subscriptionID)
-            .filter { $0.time <= deletedAt }
+        let rows = try fetchMessages(withSequenceIDs: Array(deletedAt.keys), subscriptionID: subscriptionID)
+            .filter { row in deletedAt[row.sequenceID].map { row.time <= $0 } ?? false }
         guard !rows.isEmpty else { return RemovalResult() }
         // The server still returns a deleted message by id, so a late push
         // would bring it back (#99, X-35be865cb4). Behind the floor `upsert`
@@ -587,7 +596,8 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         // than an old one returning.
         let floor = try fetchSubscription(subscriptionID)?.newestMessageTime.map(Self.tombstoneFloor) ?? .distantPast
         try writeTombstones(
-            for: rows.filter { $0.time >= floor && $0.time < deletedAt }, deletedAt: .now, awaitsServerDelete: false
+            for: rows.filter { row in row.time >= floor && deletedAt[row.sequenceID].map { row.time < $0 } ?? false },
+            deletedAt: .now, awaitsServerDelete: false
         )
         let paths = rows.compactMap(\.attachmentLocalPath)
         for row in rows { modelContext.delete(row) }
@@ -662,10 +672,11 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         try modelContext.save()
     }
 
-    func markRead(sequenceIDs: [String], clearedAt: Date, subscriptionID: UUID) throws {
+    func markRead(clearedAt: [String: Date], subscriptionID: UUID) throws {
         let now = Date.now
-        let rows = try fetchMessages(withSequenceIDs: sequenceIDs, subscriptionID: subscriptionID)
+        let rows = try fetchMessages(withSequenceIDs: Array(clearedAt.keys), subscriptionID: subscriptionID)
         for row in rows where !row.isRead {
+            guard let clearedAt = clearedAt[row.sequenceID] else { continue }
             // Published after the clear, so the clear was for what this row
             // held before: an update a push stored ahead of a catch-up that
             // then returns the older clear (#99, X-070a4f1124).
@@ -814,20 +825,40 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         // Files that age out before their message (#11). Run after the
         // deletes, so a message that just went isn't fetched again here.
         if let cutoff = rules.attachmentCutoff(now: now) {
-            let descriptor = FetchDescriptor<Message>(predicate: #Predicate { message in
-                message.attachmentLocalPath != nil
-                    && message.time < cutoff
-                    && (!readOnly || message.isRead)
-            })
-            for row in try modelContext.fetch(descriptor) {
-                if let path = row.attachmentLocalPath {
-                    result.attachmentLocalPaths.append(path)
-                }
-                row.attachmentLocalPath = nil
-            }
+            result.attachmentLocalPaths += try clearAgedOutPaths(before: cutoff, readOnly: readOnly)
         }
         try modelContext.save()
         return result
+    }
+
+    /// Takes the downloaded file off every message older than `cutoff`, in
+    /// pages of light rows as `markAllRead` does (#105, F-0b4ae236dd). One
+    /// fetch of whole rows took about 60 KB each, across every topic.
+    ///
+    /// Each page is saved before the next fetch, which then starts at the rows
+    /// that still have a path. If a later page fails, the files of the earlier
+    /// ones go in the launch sweep.
+    private func clearAgedOutPaths(before cutoff: Date, readOnly: Bool) throws -> [String] {
+        try modelContext.save()
+        let agedOut = #Predicate<Message> { message in
+            message.attachmentLocalPath != nil
+                && message.time < cutoff
+                && (!readOnly || message.isRead)
+        }
+        var page = FetchDescriptor(predicate: agedOut)
+        page.fetchLimit = markReadPageSize
+        page.propertiesToFetch = [\.attachmentLocalPath]
+        var paths: [String] = []
+        largestPrunePage = 0
+        // Counted first, for the reason `markAllRead` gives.
+        for _ in stride(from: 0, to: try modelContext.fetchCount(FetchDescriptor(predicate: agedOut)), by: markReadPageSize) {
+            let rows = try modelContext.fetch(page)
+            largestPrunePage = max(largestPrunePage, rows.count)
+            paths += rows.compactMap(\.attachmentLocalPath)
+            for row in rows { row.attachmentLocalPath = nil }
+            try modelContext.save()
+        }
+        return paths
     }
 
     @discardableResult
@@ -907,8 +938,8 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     /// message the same one left the batch delete with nothing to match, and
     /// the cap bounded nothing (audit finding F-6cd1d9c628). What's still
     /// over after the batch delete goes by row, oldest first by
-    /// `(time, ntfyID)`: only the ids are fetched, and in sync and the
-    /// extension the leftover is at most the batch just stored.
+    /// `(time, ntfyID)`: only the ids are fetched, and in sync the leftover
+    /// is at most two of its chunks (#105).
     private func trimRows(subscriptionID: UUID, keeping limit: Int) throws -> RemovalResult {
         var result = RemovalResult()
         func excessCount() throws -> Int {
@@ -1042,7 +1073,24 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
             for row in group where queued.insert(row.sequenceID).inserted {
                 modelContext.insert(PendingClear(subscriptionID: subscriptionID, sequenceID: row.sequenceID, messageTime: row.time))
             }
+            try dropClearsOverLimit(subscriptionID: subscriptionID)
         }
+    }
+
+    /// Holds a topic to `clearsPerTopic` queued clears, dropping the oldest
+    /// messages' first (#105, F-79b0e788af). A server that keeps refusing them
+    /// kept every one, long after the cap had trimmed the messages. The caller
+    /// saves. Deleted one by one: the new ones are still unsaved.
+    private func dropClearsOverLimit(subscriptionID: UUID) throws {
+        let queued = #Predicate<PendingClear> { $0.subscriptionID == subscriptionID }
+        let excess = try modelContext.fetchCount(FetchDescriptor(predicate: queued)) - max(clearsPerTopic, 0)
+        guard excess > 0 else { return }
+        var oldest = FetchDescriptor(
+            predicate: queued,
+            sortBy: [SortDescriptor(\.messageTime), SortDescriptor(\.sequenceID)]
+        )
+        oldest.fetchLimit = excess
+        for clear in try modelContext.fetch(oldest) { modelContext.delete(clear) }
     }
 
     /// Drops the queued clears for these rows' sequences. The caller saves.

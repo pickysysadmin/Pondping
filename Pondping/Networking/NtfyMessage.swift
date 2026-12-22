@@ -144,10 +144,10 @@ nonisolated struct NtfyMessage: Codable, Sendable, Hashable, Identifiable {
         title = try c.decodeIfPresent(String.self, forKey: .title).nonEmpty
         message = try c.decodeIfPresent(String.self, forKey: .message)
         priority = try c.decodeIfPresent(Int.self, forKey: .priority)
-        tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
+        tags = try c.decodeIfPresent(TagList.self, forKey: .tags)?.tags ?? []
         click = try c.decodeIfPresent(String.self, forKey: .click).nonEmpty
         icon = try c.decodeIfPresent(String.self, forKey: .icon).nonEmpty
-        actions = try c.decodeIfPresent(LossyArray<NtfyAction>.self, forKey: .actions)?.elements ?? []
+        actions = try c.decodeIfPresent(ActionList.self, forKey: .actions)?.actions ?? []
         attachment = try? c.decodeIfPresent(NtfyAttachment.self, forKey: .attachment)
         pollID = try c.decodeIfPresent(String.self, forKey: .pollID).nonEmpty
         contentType = try c.decodeIfPresent(String.self, forKey: .contentType).nonEmpty
@@ -378,7 +378,17 @@ nonisolated struct NtfyAction: Codable, Sendable, Hashable {
         intent = try c.decodeIfPresent(String.self, forKey: .intent).nonEmpty
         extras = try c.decodeIfPresent([String: String].self, forKey: .extras) ?? [:]
         value = try c.decodeIfPresent(String.self, forKey: .value).nonEmpty
+        // Drops the action, not some headers: a request with part of them
+        // isn't the one the publisher asked for (#105).
+        guard headers.count <= Self.maxFields, extras.count <= Self.maxFields else {
+            throw DecodingError.dataCorruptedError(forKey: .headers, in: c, debugDescription: "too many fields")
+        }
     }
+
+    /// The most headers, and extras, an action may have (#105). A dictionary
+    /// entry takes many times its size on the wire, and a stream holds up to
+    /// 64 decoded lines (X-932ea824b7).
+    static let maxFields = 100
 
     func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -444,28 +454,40 @@ nonisolated struct NtfyAttachment: Codable, Sendable, Hashable {
     }
 }
 
-/// Decodes the elements it can and skips the ones it can't, so one bad action
-/// button can't cost the user the message it's attached to.
-nonisolated private struct LossyArray<Element: Decodable>: Decodable {
-    var elements: [Element]
+// Both lists stop at what the store keeps (`StoredMessageLimits`), counting
+// the elements read and not only the ones kept (#105). 1 MiB holds 260,000
+// one-letter tags, or as many bad actions, each a failed decode.
+
+nonisolated private struct TagList: Decodable {
+    var tags: [String] = []
 
     init(from decoder: any Decoder) throws {
         var c = try decoder.unkeyedContainer()
-        var elements: [Element] = []
-        while !c.isAtEnd {
-            if let element = try? c.decode(Element.self) {
-                elements.append(element)
+        while !c.isAtEnd, tags.count < StoredMessageLimits.maxTags {
+            tags.append(try c.decode(String.self))
+        }
+    }
+}
+
+/// Decodes the actions it can and skips the ones it can't, so one bad action
+/// button can't cost the user the message it's attached to.
+nonisolated private struct ActionList: Decodable {
+    var actions: [NtfyAction] = []
+
+    init(from decoder: any Decoder) throws {
+        var c = try decoder.unkeyedContainer()
+        for _ in 0..<StoredMessageLimits.maxActions where !c.isAtEnd {
+            if let action = try? c.decode(NtfyAction.self) {
+                actions.append(action)
             } else {
-                // Step past the bad element, or the loop never ends.
+                // Step past the bad one, or the rest are never reached.
                 _ = try? c.decode(Skip.self)
             }
         }
-        self.elements = elements
     }
 
     /// Accepts any JSON value, so skipping always advances the container.
-    /// A plain `struct Skip: Decodable {}` throws on a non-object element,
-    /// and then the loop spins forever.
+    /// A plain `struct Skip: Decodable {}` throws on a non-object element.
     private struct Skip: Decodable {
         init(from decoder: any Decoder) throws {}
     }

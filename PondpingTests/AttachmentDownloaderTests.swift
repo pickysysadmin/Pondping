@@ -574,6 +574,7 @@ struct AttachmentDownloaderTests {
         #expect(try await store.attachmentLocalPaths().allSatisfy { files.existingFile(for: $0) != nil })
 
         downloader.removeFiles(try await store.deleteSubscription(id: subscription.id))
+        await downloader.finishRemovals()
         #expect(files.removeFiles(notIn: []) == 0, "nothing left behind")
     }
 

@@ -538,7 +538,7 @@ struct SettingsView: View {
     }
 
     private func measureUsage() async {
-        attachmentBytes = environment.attachments.files?.totalSize() ?? 0
+        attachmentBytes = await environment.attachments.files?.measureStorage().usedBytes ?? 0
         extensionMemory = UserDefaults(suiteName: PondpingSchema.appGroupIdentifier)
             .flatMap { ExtensionMemoryReport.load(from: UserDefaultsSettingsStore(defaults: $0)) }
     }

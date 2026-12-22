@@ -112,13 +112,29 @@ nonisolated struct AttachmentFiles: Sendable {
     }
 
     /// Deletes stored paths. Missing files are fine: a path the store reported
-    /// may never have finished downloading.
+    /// may never have finished downloading. The app uses `removeOffMain`.
     func remove(_ relativePaths: [String]) {
         for path in relativePaths {
             guard let url = url(for: path) else { continue }
             try? FileManager.default.removeItem(at: url)
             removeFolderIfEmpty(url.deletingLastPathComponent())
         }
+    }
+
+    /// `remove` off the main actor: a trim or prune after a flood can hand
+    /// over thousands of files (#105, X-ff67ee3148).
+    @concurrent
+    func removeOffMain(_ relativePaths: [String]) async {
+        remove(relativePaths)
+    }
+
+    /// The launch sweep, off the main actor for the same reason (#105,
+    /// X-9f4dd122ec): `removeFiles(notIn:installedBefore:)`, then which of
+    /// `kept` have no file.
+    @concurrent
+    func sweepOrphans(keeping kept: Set<String>, installedBefore cutoff: Date) async -> Set<String> {
+        removeFiles(notIn: kept, installedBefore: cutoff)
+        return kept.filter { existingFile(for: $0) == nil }
     }
 
     /// Deletes every file under `Attachments/` that no message points to, and
@@ -169,7 +185,8 @@ nonisolated struct AttachmentFiles: Sendable {
         return removed
     }
 
-    /// Everything under `Attachments/`, in bytes, for Settings.
+    /// Everything under `Attachments/`, in bytes. It walks every file, so the
+    /// app asks through `measureStorage`, off the main actor.
     func totalSize() -> Int64 {
         Self.allocatedSize(of: directory)
     }
@@ -206,7 +223,9 @@ nonisolated struct AttachmentFiles: Sendable {
     /// The size of each subscription's folder, for Settings' usage by topic
     /// (#11). Keyed by the folder name, which `relativePath` makes the
     /// subscription id. A folder that isn't a UUID is left out.
-    func sizeBySubscription() -> [UUID: Int64] {
+    /// `@concurrent` like `measureStorage` (#105, X-9f4dd122ec).
+    @concurrent
+    func sizeBySubscription() async -> [UUID: Int64] {
         guard let folders = try? FileManager.default.contentsOfDirectory(
             at: directory,
             includingPropertiesForKeys: [.isDirectoryKey]
@@ -254,14 +273,17 @@ nonisolated struct AttachmentFiles: Sendable {
 
     /// Removes the folder if it's empty, then its parent, up to but not
     /// including `Attachments/`.
+    ///
+    /// `rmdir` refuses a folder with anything in it, so nothing is listed. The
+    /// topic's folder has one entry per message, and listing it again for
+    /// every file deleted made a trim quadratic (#105, X-ff67ee3148). It also
+    /// can't take a file the extension installs in between.
     private func removeFolderIfEmpty(_ folder: URL) {
         var folder = folder.standardizedFileURL
         let top = directory.standardizedFileURL.path(percentEncoded: false)
         while folder.path(percentEncoded: false).hasPrefix(top),
               folder.path(percentEncoded: false).count > top.count,
-              let contents = try? FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)),
-              contents.isEmpty {
-            try? FileManager.default.removeItem(at: folder)
+              rmdir(folder.path(percentEncoded: false)) == 0 {
             folder = folder.deletingLastPathComponent()
         }
     }

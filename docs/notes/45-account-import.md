@@ -62,7 +62,7 @@ already saved.
   has (#69). A body that isn't an account is `malformedResponse`; a 404 (a server older than
   2.0) is nil.
 - **Lossy and capped decoding.** One entry that doesn't decode is skipped, not the whole
-  list, as `decodeLines` does for messages. At most `NtfyAccount.maxEntries` (500) are kept.
+  list, as `decodePoll` does for messages. At most `NtfyAccount.maxEntries` (500) are read (#105).
   A `base_url` over 2048 bytes or a topic over 64 is dropped while decoding.
 - **`base_url` is the server's word.** An entry counts only when
   `NtfyServer.acceptedBaseURL` accepts its `base_url` for the **added** address: the same

@@ -131,6 +131,13 @@ final class AppEnvironment {
     private let usesRelay: Bool
     private var storeChangeToken: Int32?
 
+    /// The panes' reload for what a server sends: sync's writes and finished
+    /// downloads. Spaced (#105, F-5a1c2afb76), because folded reloads still ran
+    /// back to back for as long as a server kept streaming. The reader's own
+    /// changes reload at once.
+    let arrivalReload: CoalescedReload
+    static let arrivalInterval: Duration = .milliseconds(250)
+
     /// The reload after the extension's Darwin signal, folded and at most
     /// once a second (#70, F-8bc93b04f3). Any process can post that signal,
     /// as often as it likes, and each one used to start a full reload of its
@@ -351,6 +358,9 @@ final class AppEnvironment {
             if usesRelay { Task { await push.storeDidChange() } }
         }
         let reload: @MainActor () async -> Void = { await panes() }
+        let arrivals = CoalescedReload(minimumInterval: Self.arrivalInterval) { await panes() }
+        self.arrivalReload = arrivals
+        let arrivalsDidChange: @MainActor () async -> Void = { await arrivals() }
 
         // The live-store test keeps its files next to its store, which its
         // reset removes. Every other test launch gets the scratch folder.
@@ -374,7 +384,7 @@ final class AppEnvironment {
             preferences: { settings.attachmentPreferences },
             retention: { settings.retentionRules },
             serverTime: serverTime,
-            didChangeStore: reload
+            didChangeStore: arrivalsDidChange
         )
         self.attachments = attachments
 
@@ -383,7 +393,7 @@ final class AppEnvironment {
         // and nothing waits on the sweep either, or a server that keeps one
         // running would leave a task per message waiting on it (#70).
         let syncDidChange: @MainActor () async -> Void = {
-            await reload()
+            await arrivals()
             attachments.requestSweep()
         }
         let removeFiles: @MainActor (RemovalResult) -> Void = { attachments.removeFiles($0) }

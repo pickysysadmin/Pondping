@@ -172,11 +172,13 @@ nonisolated protocol MessageStore: Sendable {
     func advanceLastRead(to ids: [MessageID]) async throws
 
     /// Acts on `message_delete` (#6): removes the messages in these sequences
-    /// published at or before `deletedAt`, the event's server time. A replayed
+    /// published at or before each one's time in `deletedAt`, the event's
+    /// server time. Several at once, so a poll full of deletes isn't a save
+    /// apiece (#105). A replayed
     /// delete leaves a message republished since (#99).
     /// The attachment files they orphan are the caller's, as with `prune`.
     @discardableResult
-    func deleteMessages(sequenceIDs: [String], deletedAt: Date, subscriptionID: UUID) async throws -> RemovalResult
+    func deleteMessages(deletedAt: [String: Date], subscriptionID: UUID) async throws -> RemovalResult
 
     /// The reader deletes messages (#42). Each leaves a `DeletedMessage`
     /// tombstone in the same save, so neither a catch-up nor a push brings it
@@ -216,15 +218,16 @@ nonisolated protocol MessageStore: Sendable {
     /// It **doesn't** queue a clear (#28). The server already knows, and
     /// sending the clear back would bounce every read between devices.
     ///
-    /// A row the reader marked unread at or after `clearedAt` stays unread
+    /// `clearedAt` has each sequence's clear, by the server's time. A row the
+    /// reader marked unread at or after that stays unread
     /// (#34). ntfy has no "unclear", and its cache hands the same clear back
     /// on every `since=` poll until a newer message moves the marker past it,
     /// so without this a pull-to-refresh undid the reader's unread. A clear
     /// sent after the unread, from any device, still wins.
     ///
-    /// A row whose message is newer than `clearedAt` stays unread too (#99):
+    /// A row whose message is newer than its clear stays unread too (#99):
     /// the clear was for what the sequence held before.
-    func markRead(sequenceIDs: [String], clearedAt: Date, subscriptionID: UUID) async throws
+    func markRead(clearedAt: [String: Date], subscriptionID: UUID) async throws
 
     /// The reads still to be sent as clears (#28), for messages newest first,
     /// none from the `excluding` subscriptions (#72, as `pendingDeletes`).
