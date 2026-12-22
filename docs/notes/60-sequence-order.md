@@ -32,14 +32,20 @@ That lost scheduled messages. Checked against ntfy 2.38.3:
 
 - A scheduled message carries the time it was due and goes out on a timer. One arrived 3 s
   after its time, behind three newer messages.
-- **A `since=` poll from a marker published after it was scheduled never returns it**, so the
-  stream or a push is the only chance to store it.
+- **A `since=<id>` poll doesn't return it if its time is before the marker's**, so once a newer
+  message has moved the marker, the stream or a push is the only chance to store it. When it was
+  scheduled makes no difference.
+
+(Corrected 2026-12-22. This said a marker published after it was *scheduled* never returns it.
+On 2.38.3, over five topics, all 76 markers at or before the message's time returned it, the
+same second included, and none of the 70 later ones did. ntfy's query agrees: `time >= marker's
+time`, or stored after the marker. A scheduled message is stored when it's scheduled.)
 
 So the line is now `lateArrivalAllowance` (60 s) behind the marker. `tombstoneFloor` is that
 line, and writing and expiring tombstones use it too, so what was removed in that minute stays
 out. A message the cap trimmed there has no tombstone and can come back until the next trim.
 
-A scheduled message delivered while nothing is listening, with the marker already past it, is
+A scheduled message delivered while nothing is listening, with the marker already past its time, is
 still missed unless a push brings it. That's how ntfy's `since=` works.
 
 ## Server deletes leave a tombstone (X-35be865cb4)

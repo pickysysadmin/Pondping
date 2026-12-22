@@ -4,7 +4,8 @@ Written 2026-12-22, from the fourth security audit. Both findings held against t
 
 ## The rule
 
-**Everything before a topic's `since=` marker has been fetched.** `upsert` relies on it: a
+**Everything before a topic's `since=` marker has been fetched**, except what ntfy itself leaves
+out (see "Not fixed" below). `upsert` relies on it: a
 message that isn't stored and is well behind the marker counts as removed (I6c), so one the
 marker skipped is lost for good.
 
@@ -47,9 +48,23 @@ Checked on 2.38.3 in Docker:
 
 - `since=<id of a clear or delete>` returns only what came after it, as for a message.
 - Within the id's own second it can also return earlier events. `upsert` skips those.
-- **A scheduled message can still come back** from a marker published after it was scheduled.
-  One due 10 s after the marker's message was returned once it had gone out. `60-sequence-order.md`
-  says it never is. This was one run, so that note stands, but check again before relying on it.
+- A scheduled message comes back unless its time is before the marker's (`60-sequence-order.md`,
+  corrected the same day).
+
+## Not fixed: ntfy's own cap drops the oldest messages
+
+Found after #100 was closed. Since 2.28, ntfy caps one replay at 10 MB a topic, keeps the
+**newest** messages, and sets `X-Messages-Truncated: 1`. Checked on 2.38.3 with default settings:
+an alert followed by 2,900 messages of 4 KB was missing from both `since=<marker>` and
+`since=all`.
+
+- **Pondping doesn't read that header.** It takes the answer as complete, and the marker passes
+  the dropped messages without a word.
+- **Asking again can't get them.** `since=` has no upper end, so every poll returns the same newest
+  10 MB. Only a push, which fetches by id, brings them.
+- **The carry-on above still covers** a poll cut at 60 s, and servers older than 2.28 or with a cap
+  above our 16 MiB. A current server at its defaults normally stops short of our
+  16 MiB limit.
 
 ## Tests
 

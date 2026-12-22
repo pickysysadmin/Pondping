@@ -181,11 +181,13 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     wait for its catch-up or its failure (#99). Enforced: `Pondping/Persistence/SwiftDataStore.swift` `upsert`,
     `isSuperseded`, `deleteMessages`, `markRead`; `Pondping/Sync/SyncEngine.swift` `apply(_:to:advancesSyncMarker:)`,
     `isAwaitingCatchUp`; `Pondping/Sync/OutboxSender.swift` `drain`.
-  - I6e A subscription's sync marker never moves past a message that wasn't fetched. A poll cut short (16 MiB or
-    60 s) says so and is carried on from its last event, delete and clear events included, for at most
-    `maxPollsPerCatchUp` (4) polls a catch-up. Until a topic has caught up since its stream connected, its live
-    messages are stored without moving the marker (#100). ntfy's own `since=` can still leave out a scheduled
-    message. Enforced: `Pondping/Networking/NtfyClient.swift` `poll`, `NtfyPoll`;
+  - I6e A subscription's sync marker never moves past a message that wasn't fetched, except one ntfy left out
+    of its answer. A poll Pondping cuts short (16 MiB or 60 s) says so and is carried on from its last event,
+    delete and clear events included, for at most `maxPollsPerCatchUp` (4) polls a catch-up. Until a topic has caught up since its stream connected, its live
+    messages are stored without moving the marker (#100). Not covered, because ntfy leaves them out of the
+    answer: a scheduled message whose time is before the marker's, and the oldest messages of a replay over
+    ntfy's own cap (10 MB a topic by default, `X-Messages-Truncated`), which Pondping doesn't detect.
+    Enforced: `Pondping/Networking/NtfyClient.swift` `poll`, `NtfyPoll`;
     `Pondping/Sync/SyncEngine.swift` `catchUp`, `topicsBehind`, `maxPollsPerCatchUp`, `runStream`;
     `Pondping/Persistence/SwiftDataStore.swift` `resumeSync`.
 - sinks: SwiftData upserts, deletes and read marks; `PUT` clear, `DELETE` and `POST` publish to the server.
