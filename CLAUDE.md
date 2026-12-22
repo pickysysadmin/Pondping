@@ -224,9 +224,26 @@ it stays current across Xcode updates. Don't export or copy skills by hand, and 
   - A Claude Code hook in `.claude/settings.json` asks Eric before any edit to
     `THREAT-MODEL.md` or the two check scripts. Don't work around it with another tool.
 
+## Settled decisions
+
+`docs/notes/` records what was decided and fixed, and why. Reading it when you touch the code
+it covers is what stops a session from undoing an old fix or changing something already
+settled.
+
+- **Before changing existing behavior**, search `docs/notes/` for the file name, the symbol
+  and any issue number cited in the code (for example `grep -rnw '#50' docs/notes`), and read
+  the notes that match.
+- **If the change would reverse a recorded decision or undo a fix, stop and ask Eric.** Name
+  the note and say what has changed since. When Eric agrees, update the note in the same
+  commit.
+- **Every bug or vulnerability fix gets a test that fails if the fix is undone**, with the
+  issue number in its comment. The test catches a regression when a session misses the note.
+
 ## Session workflow
 
-1. Read this file, `docs/`, and the **Decisions** in #20.
+1. Read `docs/notes/00-architecture.md`, `docs/README.md` (the index of settled
+   decisions) and the **Decisions** in #20. Then read in full every note that covers the
+   area this issue touches.
 2. Check that the issue's **Depends on** issues are closed. If one isn't, stop and say so.
 3. At the end, run `scripts/run-tests.sh` (unit tests, plus UI tests where relevant)
    and make sure it's green.
