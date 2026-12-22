@@ -85,8 +85,10 @@ nonisolated final class NotificationService: UNNotificationServiceExtension {
                     .message(id: id, topic: topic)
             },
             removeFiles: { files?.remove($0) },
+            quietenGeneric: { delivery.update(PushNotificationContent.quieten) },
+            alerted: .appGroup(),
             pushCheckHash: preferences?.pendingPushCheckHash,
-            criticalAlerts: await criticalAlertGate(preferences),
+            criticalAlerts: { await criticalAlertGate(preferences) },
             checkpoint: { probe.mark($0) }
         )
         let outcome = await handler.handle(payload)
@@ -150,12 +152,13 @@ nonisolated final class NotificationService: UNNotificationServiceExtension {
     /// answer is `.off` either way.
     private static func criticalAlertGate(_ preferences: ExtensionPreferences?) async -> CriticalAlerts.Gate {
         guard CriticalAlerts.isEnabledInBuild,
-              let topics = preferences?.criticalAlertTopics, !topics.isEmpty
+              let preferences, !preferences.criticalAlertTopics.isEmpty
         else { return .off }
         let setting = await UNUserNotificationCenter.current().notificationSettings().criticalAlertSetting
+        // Read after the wait, so an opt-out during it counts (#106).
         return CriticalAlerts.Gate(
             isEnabledInBuild: true,
-            optedInSubscriptionIDs: topics,
+            optedInSubscriptionIDs: preferences.criticalAlertTopics,
             isAllowedBySystem: setting == .enabled
         )
     }

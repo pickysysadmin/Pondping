@@ -26,9 +26,10 @@ struct CriticalAlertsTests {
         priority: Int = 5,
         apple: NtfyAppleOptions? = nil,
         isMuted: Bool = false,
+        isFirstAlert: Bool = true,
         gate: CriticalAlerts.Gate? = nil
     ) -> Float? {
-        CriticalAlerts.volume(priority: priority, apple: apple, subscriptionID: topic, isMuted: isMuted, gate: gate ?? open)
+        CriticalAlerts.volume(priority: priority, apple: apple, subscriptionID: topic, isMuted: isMuted, isFirstAlert: isFirstAlert, gate: gate ?? open)
     }
 
     @Test("With every gate open, priority 5 is critical at full volume")
@@ -59,6 +60,13 @@ struct CriticalAlertsTests {
     func mutedNever() {
         #expect(volume(isMuted: true) == nil)
         #expect(volume(apple: NtfyAppleOptions(critical: true), isMuted: true) == nil)
+    }
+
+    // THREAT-MODEL I10
+    @Test("A repeat is never critical, whatever the publisher asks (#106)")
+    func repeatNever() {
+        #expect(volume(isFirstAlert: false) == nil)
+        #expect(volume(apple: NtfyAppleOptions(critical: true), isFirstAlert: false) == nil)
     }
 
     // THREAT-MODEL I10
@@ -164,8 +172,11 @@ struct CriticalAlertsTests {
                     NtfyMessage(id: id, time: TestDate.reference, topic: topic, message: "Water detected", priority: priority, apple: apple)
                 },
                 removeFiles: { _ in },
+                quietenGeneric: {},
+                // A new record each time: the same message again is a repeat (#106).
+                alerted: AlertedMessages(storage: InMemorySettingsStore()),
                 emojiTable: [:],
-                criticalAlerts: gate
+                criticalAlerts: { gate }
             )
             guard case .rewritten(let content, _, _) = await handler.handle(userInfo: payload) else { return nil }
             return content.interruptionLevel

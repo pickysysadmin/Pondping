@@ -133,7 +133,8 @@ NSE: store the message, rewrite the notification, set the badge
   checks both against the relay's rules), match the hash, read credentials, fetch
   `?poll=1&id=`, `upsert(… advancesSyncMarker: false)` (#4), read the row back, and build
   `PushNotificationContent`. Any failure returns `.generic(reason)`, and the relay's
-  "New message" is delivered unchanged. The reason is logged with `os.Logger`, and it
+  "New message" is delivered unchanged, or silently for a muted topic or a repeat (#106,
+  `67-replayed-pushes.md`). The reason is logged with `os.Logger`, and it
   holds nothing about the message.
 - **Timeouts:** an ephemeral session, 15 s per request and 20 s overall, inside the
   system's roughly 30 s. `serviceExtensionTimeWillExpire` cancels the work and hands back
@@ -147,7 +148,8 @@ NSE: store the message, rewrite the notification, set the badge
   plain body is left alone. `threadIdentifier` is the subscription's UUID. `userInfo`
   gains `pondping_subscription_id` and `pondping_message_id` for #13's tap handling.
 - **Priority → interruption level:** 1–2 passive and silent, 3 active with sound, 4–5
-  time-sensitive with sound. `relevanceScore` is priority / 5. Critical alerts are #15 (`13-critical-alerts.md`).
+  time-sensitive with sound. Only a message's first alert, while it's unread (#106).
+  `relevanceScore` is priority / 5. Critical alerts are #15 (`13-critical-alerts.md`).
 - **Badge** = unread messages outside muted topics (`UnreadCounts.badgeCount`). The
   extension sets it on each rewrite, and the app sets the same number after every store
   change (ntfy-ios PR 24). This answers #4's question about muted topics and the badge.

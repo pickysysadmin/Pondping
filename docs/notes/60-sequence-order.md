@@ -21,7 +21,7 @@ row back. Refusing ties would lose real updates. The one exception is the origin
 is the sequence id), which came first, so it loses a tie.
 
 A late push for a superseded message shows the extension's generic text, as one for a deleted
-message does (`25-delete-messages.md`). Whether a replayed push alerts at all is #106.
+message does (`25-delete-messages.md`). A replayed push is silent since #106 (`67-replayed-pushes.md`).
 
 A store from before this may hold a sequence with two rows. Updates go to the newest.
 

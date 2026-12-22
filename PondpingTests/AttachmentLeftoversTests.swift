@@ -267,7 +267,7 @@ struct AttachmentLeftoversTests {
         let files = files
         let handler = PushHandler(
             subscriptions: store, messages: store, credentials: EphemeralCredentialStore(),
-            fetchMessage: { _, _, _, _ in next }, removeFiles: { files.remove($0) }, emojiTable: [:]
+            fetchMessage: { _, _, _, _ in next }, removeFiles: { files.remove($0) }, quietenGeneric: {}, emojiTable: [:]
         )
 
         _ = await handler.handle(userInfo: PushSample.userInfo(hash: RelayTargetsTests.alertsHash))

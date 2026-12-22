@@ -230,11 +230,18 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   - I9 Only a fetched `message` event with the requested ID is stored and shown. Enforced:
     `Pondping/Networking/NtfyClient.swift` `message(id:topic:)`, `Pondping/Push/PushHandler.swift` `handle(_:)`.
   - I10 A notification is critical only with the build flag, the reader's per-topic opt-in, the topic unmuted,
-    the system setting enabled, and the publisher asking (`apple.critical`, else priority 5); volume is clamped to
-    (0, 1]. Enforced: `Pondping/Push/CriticalAlerts.swift` `volume(priority:apple:subscriptionID:isMuted:gate:)`,
-    `publisherAsks`; `PondpingNotificationService/NotificationService.swift` `criticalAlertGate`.
-  - I11 A muted topic, or priority 1-2, is passive and silent; only priority 4-5 is time-sensitive. Enforced:
-    `Pondping/Push/PushNotificationContent.swift` `level(priority:isMuted:)`.
+    the system setting enabled, the publisher asking (`apple.critical`, else priority 5), and the message unread and
+    not alerted before on this device; volume is clamped to (0, 1]. The mute state and the opt-in are read after the
+    fetch, and an alert record that can't be read or written means not critical (#106). Enforced:
+    `Pondping/Push/CriticalAlerts.swift` `volume(priority:apple:subscriptionID:isMuted:isFirstAlert:gate:)`,
+    `publisherAsks`; `Pondping/Push/AlertedMessages.swift` `claim`; `Pondping/Push/PushHandler.swift` `handle(_:)`;
+    `PondpingNotificationService/NotificationService.swift` `criticalAlertGate`.
+  - I11 A muted topic, priority 1-2, or a message already read or among the last 1,000 alerted on this device, is
+    passive and silent; only priority 4-5 is time-sensitive. For a muted topic or such a message, that includes the
+    relay's generic text when the fetch fails or time runs out (#106). A made-up poll ID on an unmuted topic still
+    sounds the generic text, which is accepted. Enforced: `Pondping/Push/PushNotificationContent.swift`
+    `level(priority:isMuted:isRepeat:)`, `quieten`; `Pondping/Push/AlertedMessages.swift` `claim`, `contains`;
+    `Pondping/Push/PushHandler.swift` `quietenGenericIfNeeded`.
   - I12 Notifications offer at most three `view` actions plus Mark as Read, never an `http` action. Enforced:
     `Pondping/Push/NotificationActions.swift` `viewActions`, `maxViewActions`.
   - I13 The NSE uses an ephemeral session with 15 s request and 20 s resource timeouts. Enforced:

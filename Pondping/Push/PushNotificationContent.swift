@@ -46,6 +46,8 @@ nonisolated struct PushNotificationContent: Sendable, Equatable {
     /// - Parameters:
     ///   - badge: the unread count for the app icon (ntfy-ios PR 24), or nil
     ///     to leave the badge alone.
+    ///   - isRepeat: the message has alerted before or is already read, so
+    ///     it's silent (#106).
     ///   - criticalVolume: from `CriticalAlerts.volume` (#15), never
     ///     computed here, so there's one place that decides. Nil, the
     ///     default, keeps the priority's own level.
@@ -54,6 +56,7 @@ nonisolated struct PushNotificationContent: Sendable, Equatable {
         message: MessageSnapshot,
         subscription: SubscriptionSnapshot,
         badge: Int?,
+        isRepeat: Bool = false,
         criticalVolume: Float? = nil,
         emojiTable: [String: String] = EmojiTags.table
     ) {
@@ -74,7 +77,9 @@ nonisolated struct PushNotificationContent: Sendable, Equatable {
         body = Self.plainBody(message)
         threadIdentifier = subscription.id.uuidString
 
-        (interruptionLevel, playsSound) = Self.level(priority: message.priority, isMuted: subscription.isMuted)
+        (interruptionLevel, playsSound) = Self.level(
+            priority: message.priority, isMuted: subscription.isMuted, isRepeat: isRepeat
+        )
         self.criticalVolume = criticalVolume
         if criticalVolume != nil {
             interruptionLevel = .critical
@@ -119,14 +124,24 @@ nonisolated struct PushNotificationContent: Sendable, Equatable {
     ///
     /// A muted topic is always passive and silent. It isn't registered with
     /// the relay at all (`RelayTargets`), so this only covers a push that was
-    /// already on its way when it was muted.
-    static func level(priority: Int, isMuted: Bool) -> (UNNotificationInterruptionLevel, playsSound: Bool) {
-        if isMuted { return (.passive, false) }
+    /// already on its way when it was muted. A repeat is the same (#106).
+    static func level(
+        priority: Int, isMuted: Bool, isRepeat: Bool
+    ) -> (UNNotificationInterruptionLevel, playsSound: Bool) {
+        if isMuted || isRepeat { return (.passive, false) }
         switch priority {
         case ...2: return (.passive, false)
         case 3: return (.active, true)
         default: return (.timeSensitive, true)
         }
+    }
+
+    /// Makes the relay's generic "New message", which arrives with a sound,
+    /// passive and silent. For a push that must stay quiet whose message
+    /// couldn't be fetched (#106, F-ad3f18cb51).
+    static func quieten(_ content: UNMutableNotificationContent) {
+        content.interruptionLevel = .passive
+        content.sound = nil
     }
 
     func apply(to content: UNMutableNotificationContent) {

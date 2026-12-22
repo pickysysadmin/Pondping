@@ -182,6 +182,14 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         try fetchSubscription(id)?.snapshot
     }
 
+    /// On a context of its own, as a precaution: `modelContext` may still hold
+    /// a row with the values it had before the other process saved.
+    func currentSubscriptions() throws -> [SubscriptionSnapshot] {
+        try ModelContext(modelContainer).fetch(FetchDescriptor<Subscription>(
+            sortBy: [SortDescriptor(\.sortOrder), SortDescriptor(\.createdAt)]
+        )).map(\.snapshot)
+    }
+
     func addSubscription(topic: String, serverID: UUID) throws -> SubscriptionSnapshot {
         guard NtfyTopic.isValid(topic) else { throw PersistenceError.invalidTopic(topic) }
         guard try fetchServer(serverID) != nil else { throw PersistenceError.serverNotFound(serverID) }
@@ -400,6 +408,16 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
 
     func message(id: MessageID) throws -> MessageSnapshot? {
         try fetchMessages(withNtfyIDs: [id.ntfyID], subscriptionID: id.subscriptionID)[id.ntfyID]?.snapshot
+    }
+
+    func currentMessage(id: MessageID) throws -> MessageSnapshot? {
+        let subscriptionID = id.subscriptionID
+        let ntfyID = id.ntfyID
+        var descriptor = FetchDescriptor<Message>(
+            predicate: #Predicate { $0.subscriptionID == subscriptionID && $0.ntfyID == ntfyID }
+        )
+        descriptor.fetchLimit = 1
+        return try ModelContext(modelContainer).fetch(descriptor).first?.snapshot
     }
 
     func unreadCounts() throws -> UnreadCounts {

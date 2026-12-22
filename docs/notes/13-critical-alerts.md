@@ -46,12 +46,17 @@ the entitlement at risk, and with it every user who relies on it.
    opt-in reads as no topics. A missing App Group means the extension sees no topics. A
    malformed `apple` object is dropped. A missing build flag means no code path asks for
    anything. Keep it that way: never write a fallback that turns doubt into "critical".
-10. **One place decides.** `CriticalAlerts.volume(priority:apple:subscriptionID:isMuted:gate:)`
+10. **One place decides.** `CriticalAlerts.volume(priority:apple:subscriptionID:isMuted:isFirstAlert:gate:)`
     is the only function that answers "is this critical?".
     `PushNotificationContent` takes its answer and never works it out from the priority
     itself. That was ntfy-ios's bug, which PR 59 fixed.
+11. **Once per message, and by the reader's current choices (#106).** A message that is
+    already read, or has already alerted on this device, is never critical. The mute state
+    and the opt-in are read after the fetch, not before. If the record of what has alerted
+    can't be read or written, the message isn't critical (`67-replayed-pushes.md`). Added
+    2026-12-22. It only narrows what the request described.
 
-`CriticalAlertsTests` pins rules 1–3, 9 and 10. If a change makes one of those tests
+`CriticalAlertsTests` pins rules 1–3, 9 and 10, and `ReplayedPushTests` rule 11. If a change makes one of those tests
 fail, the change is wrong unless this note is updated first, and if the change breaks a
 promise in the request, ask Eric whether Apple needs to hear about it.
 
@@ -95,8 +100,8 @@ The request named only `ca.pickysysadmin.Pondping`, since the form takes one bun
   own, `try?` around the object) and read by `PushHandler` straight from the fetched
   message. Nothing else needs it, so there's no schema change for it either.
 - **The gate.** The extension builds `CriticalAlerts.Gate` from the build flag, the
-  opted-in set and `criticalAlertSetting == .enabled`. `PushHandler.criticalAlerts`
-  defaults to `.off`, so a caller that doesn't build one can't make anything critical.
+  opted-in set and `criticalAlertSetting == .enabled`, after the fetch (#106).
+  `PushHandler.criticalAlerts` defaults to `.off`, so a caller that doesn't build one can't make anything critical.
 - **Sound.** Always `UNNotificationSound.defaultCriticalSound(withAudioVolume:)`.
   `apple.volume` is used when it's in (0, 1], otherwise 1. A volume of 0 would be a
   critical alert nobody hears. Pondping ships no sound files, so `apple.sound` is

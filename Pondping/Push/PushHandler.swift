@@ -52,13 +52,23 @@ nonisolated struct PushHandler: Sendable {
     /// Deletes the downloaded files an update replaced (#101). No default, so
     /// a caller can't forget them.
     let removeFiles: @Sendable ([String]) -> Void
+    /// Makes the generic text silent (#106). Called as soon as the push is
+    /// known to be for a muted topic, or a message already read or alerted,
+    /// so it also holds when the system's time runs out during the fetch. No
+    /// default, so a caller can't forget it.
+    let quietenGeneric: @Sendable () -> Void
+    /// What this device has alerted for. Without one every push keeps its
+    /// normal loudness and none is critical.
+    var alerted: AlertedMessages?
     var emojiTable: [String: String] = EmojiTags.table
     /// `ExtensionPreferences.pendingPushCheckHash`, read when the push arrives.
     var pushCheckHash: String?
     /// Whether this device and reader allow critical alerts (#15). Off unless
     /// the extension says otherwise, so a test or a new caller can't make one
-    /// by accident.
-    var criticalAlerts: CriticalAlerts.Gate = .off
+    /// by accident. Asked after the fetch and not before: the server decides
+    /// how long that takes, and the reader may turn the topic's critical
+    /// alerts off meanwhile (#106, X-eb05e1716b).
+    var criticalAlerts: @Sendable () async -> CriticalAlerts.Gate = { .off }
     /// Called after each step with its name, so the extension can measure
     /// its memory step by step (#24).
     var checkpoint: @Sendable (String) -> Void = { _ in }
@@ -75,6 +85,8 @@ nonisolated struct PushHandler: Sendable {
               let target = RelayTargets(servers: servers, subscriptions: stored).target(for: payload.hash)
         else { return .generic(.noMatchingSubscription) }
         checkpoint("lookup")
+        let pushed = MessageID(subscriptionID: target.subscription.id, ntfyID: payload.pollID)
+        await quietenGenericIfNeeded(pushed)
 
         guard let address = try? NtfyServerURL(target.server.baseURL) else { return .generic(.serverUnreadable) }
         // Read while the phone is locked: the items are saved
@@ -86,29 +98,52 @@ nonisolated struct PushHandler: Sendable {
         do {
             fetched = try await fetchMessage(address, login, payload.pollID, target.subscription.topic)
         } catch {
+            await quietenGenericIfNeeded(pushed)
             return .generic(.fetchFailed)
         }
         // Gone already: a short `cache-duration`, or deleted in the meantime.
-        guard let fetched, fetched.event == .message else { return .generic(.messageGone) }
+        guard let fetched, fetched.event == .message else {
+            await quietenGenericIfNeeded(pushed)
+            return .generic(.messageGone)
+        }
         checkpoint("fetch")
 
         let id = MessageID(subscriptionID: target.subscription.id, ntfyID: fetched.id)
+        let gate: CriticalAlerts.Gate
+        let subscription: SubscriptionSnapshot
         let snapshot: MessageSnapshot
+        let muted: Set<UUID>
         do {
             // Never moves the `since=` marker (#4): if an earlier push was
             // dropped, the next catch-up still has to fetch it.
             let result = try await messages.upsert([fetched], subscriptionID: target.subscription.id, advancesSyncMarker: false)
             removeFiles(result.supersededAttachmentPaths)
-            guard let row = try await messages.message(id: id) else { return .generic(.storeFailed) }
+            gate = await criticalAlerts()
+            // Read again, because the topic may have been muted or the message
+            // read while the server took its time (#106, F-775df0019b).
+            let current = try await subscriptions.currentSubscriptions()
+            guard let row = try await messages.currentMessage(id: id),
+                  let followed = current.first(where: { $0.id == id.subscriptionID })
+            else {
+                await quietenGenericIfNeeded(pushed)
+                return .generic(.storeFailed)
+            }
             snapshot = row
+            subscription = followed
+            muted = Set(current.filter(\.isMuted).map(\.id))
         } catch {
+            await quietenGenericIfNeeded(pushed)
             return .generic(.storeFailed)
         }
         checkpoint("upsert")
 
-        let muted = Set(stored.filter(\.isMuted).map(\.id))
         let badge = (try? await messages.unreadCounts())?.badgeCount(mutedSubscriptionIDs: muted)
         checkpoint("badge")
+        // Claimed only when it may sound: a message delivered quietly hasn't
+        // alerted.
+        let claim: AlertedMessages.Claim = subscription.isMuted || snapshot.isRead
+            ? .repeated
+            : alerted?.claim(id) ?? .unknown
         // From the fetched message, not the stored row: `apple` isn't stored.
         // The generic outcomes above never get here, so a push whose message
         // couldn't be read is never critical.
@@ -116,16 +151,29 @@ nonisolated struct PushHandler: Sendable {
             priority: fetched.effectivePriority,
             apple: fetched.apple,
             subscriptionID: target.subscription.id,
-            isMuted: target.subscription.isMuted,
-            gate: criticalAlerts
+            isMuted: subscription.isMuted,
+            isFirstAlert: claim == .first,
+            gate: gate
         )
         let content = PushNotificationContent(
             message: snapshot,
-            subscription: target.subscription,
+            subscription: subscription,
             badge: badge,
+            isRepeat: claim == .repeated,
             criticalVolume: criticalVolume,
             emojiTable: emojiTable
         )
         return .rewritten(content, message: snapshot, server: target.server)
+    }
+
+    /// Whether the push must stay quiet, on what's stored now. A state that
+    /// can't be read leaves the generic text as the relay sent it, which is
+    /// never critical.
+    private func quietenGenericIfNeeded(_ id: MessageID) async {
+        let subscription = try? await subscriptions.currentSubscriptions().first { $0.id == id.subscriptionID }
+        if subscription?.isMuted == true || alerted?.contains(id) == true {
+            return quietenGeneric()
+        }
+        if (try? await messages.currentMessage(id: id))?.isRead == true { quietenGeneric() }
     }
 }

@@ -42,6 +42,12 @@ nonisolated protocol SubscriptionStore: Sendable {
     func subscriptions() async throws -> [SubscriptionSnapshot]
     func subscription(id: UUID) async throws -> SubscriptionSnapshot?
 
+    /// `subscriptions()` as they are on disk now, whatever this store read
+    /// before (#106). For the extension, which reads the mute state again
+    /// after a fetch the server controls the length of, while the app may
+    /// have changed it from another process.
+    func currentSubscriptions() async throws -> [SubscriptionSnapshot]
+
     /// Adds a topic to a server, or returns the existing subscription to it. A
     /// new subscription goes to the end of the sidebar.
     func addSubscription(topic: String, serverID: UUID) async throws -> SubscriptionSnapshot
@@ -110,6 +116,9 @@ nonisolated protocol MessageStore: Sendable {
     /// Newest first.
     func messages(matching query: MessageQuery) async throws -> [MessageSnapshot]
     func message(id: MessageID) async throws -> MessageSnapshot?
+
+    /// `message(id:)` as it is on disk now, as `currentSubscriptions()` (#106).
+    func currentMessage(id: MessageID) async throws -> MessageSnapshot?
 
     func unreadCounts() async throws -> UnreadCounts
 

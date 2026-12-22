@@ -45,6 +45,7 @@
             "Persistence/Snapshots.swift",
             "Persistence/Stores.swift",
             "Persistence/SwiftDataStore.swift",
+            "Push/AlertedMessages.swift",
             "Push/CriticalAlerts.swift",
             "Push/ExtensionMemory.swift",
             "Push/ExtensionPreferences.swift",

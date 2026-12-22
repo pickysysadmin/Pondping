@@ -59,6 +59,7 @@ struct ExtensionMemoryTests {
             credentials: EphemeralCredentialStore(),
             fetchMessage: { _, _, id, topic in NtfyMessage(id: id, time: TestDate.reference, topic: topic, message: "hi") },
             removeFiles: { _ in },
+            quietenGeneric: {},
             emojiTable: [:],
             checkpoint: { steps.record($0) }
         )

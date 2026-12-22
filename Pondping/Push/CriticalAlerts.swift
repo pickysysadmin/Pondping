@@ -23,6 +23,9 @@ import Foundation
 ///    priority 5 and the publisher didn't say otherwise. An explicit
 ///    `critical: false` wins over priority 5. ntfy-ios PR 59 calls deciding on
 ///    priority alone a bug, and so does this.
+/// 6. It's the message's first alert on this device, and it isn't read yet
+///    (#106). The relay forwards a replayed push, so without this anyone who
+///    knew a message's ID could sound it again.
 ///
 /// It lives apart from `PushNotificationContent` so the whole decision is one
 /// pure function a unit test can walk through gate by gate. Shared with the
@@ -56,16 +59,21 @@ nonisolated enum CriticalAlerts {
 
     /// The volume a critical alert plays at, or nil when the message isn't
     /// one. Nil is the safe answer and every gate falls through to it.
+    ///
+    /// - Parameter isFirstAlert: true only when `AlertedMessages` recorded the
+    ///   message just now and the reader hasn't read it.
     static func volume(
         priority: Int,
         apple: NtfyAppleOptions?,
         subscriptionID: UUID,
         isMuted: Bool,
+        isFirstAlert: Bool,
         gate: Gate
     ) -> Float? {
         guard gate.isEnabledInBuild,
               gate.optedInSubscriptionIDs.contains(subscriptionID),
               !isMuted,
+              isFirstAlert,
               gate.isAllowedBySystem,
               publisherAsks(priority: priority, apple: apple)
         else { return nil }
