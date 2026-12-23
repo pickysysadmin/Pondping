@@ -139,8 +139,18 @@ The request named only `ca.pickysysadmin.Pondping`, since the form takes one bun
    signed entitlements with `codesign -d --entitlements -` on the iPhone and Mac builds.
 5. Test on a device: opt in a topic, mute the phone, publish priority 5 → it sounds.
    Priority 4 → it doesn't. `X-Apple-Critical: no` at priority 5 → it doesn't (only on
-   a server with PR 1908). Not opted in → it doesn't. Then tick #15's first acceptance
-   criterion and close it.
+   a server with PR 1908). Not opted in → it doesn't.
+   Then the rules #106 added (`67-replayed-pushes.md`), still at priority 5 on the opted-in topic:
+   - Replay a push that has already sounded (`POST <relay>/<topic hash>` with its
+     `X-Poll-ID`) → silent.
+   - Read before its push → silent. Use a server with no `upstream-base-url`, so nothing
+     is pushed: publish, let Pondping fetch it, read it on another device with Sync Read
+     Status with Server on in both, and wait until it shows as read here. Then `POST` its ID
+     to the relay as above. (Taking this device offline instead doesn't work: the push can
+     be handled before the read arrives, and then it sounds.)
+   - Turn the topic's critical alerts off, then publish → time-sensitive, not critical.
+
+   Then tick #15's first acceptance criterion and close it.
 
 If Apple refuses, leave the flag off, close #15 as won't-fix with Apple's reason, and
 keep this note: the code is inert without the flag.
