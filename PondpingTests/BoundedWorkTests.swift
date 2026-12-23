@@ -244,9 +244,8 @@ struct BoundedWorkTests {
     @Test("F-5a1c2afb76: sync's reloads of the panes are spaced")
     func F_5a1c2afb76_spacedReloads() async throws {
         let suite = "BoundedWorkTests"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let environment = AppEnvironment(location: .inMemory, defaults: defaults)
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let environment = AppEnvironment(location: .inMemory, defaultsSuite: suite)
 
         await environment.sync.refresh()
 

@@ -280,8 +280,7 @@ struct TipStoreTests {
     func environmentUsesTheFake() throws {
         // Its own defaults, so building it doesn't wipe the host's scratch
         // suite the way a default environment would.
-        let defaults = try #require(UserDefaults(suiteName: "ca.pickysysadmin.Pondping.tipStoreTests"))
-        #expect(AppEnvironment(location: .inMemory, defaults: defaults).tips is FakeTipStore)
+        #expect(AppEnvironment(location: .inMemory, defaultsSuite: "ca.pickysysadmin.Pondping.tipStoreTests").tips is FakeTipStore)
     }
 
     @Test("The fake sells nothing unless a UI test asks")

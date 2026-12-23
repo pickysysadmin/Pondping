@@ -28,8 +28,7 @@ struct QuickActionTests {
     /// sidebar, and no window is watching it.
     @Test("Marks every topic read, muted ones included, before anything else has loaded")
     func marksEverythingOnColdLaunch() async throws {
-        let defaults = try #require(UserDefaults(suiteName: "ca.pickysysadmin.Pondping.quickActionTests"))
-        let environment = AppEnvironment(location: .inMemory, defaults: defaults)
+        let environment = AppEnvironment(location: .inMemory, defaultsSuite: "ca.pickysysadmin.Pondping.quickActionTests")
         let store = environment.store
         let server = try await store.addServer(try NtfyServerURL("https://ntfy.example.com"), authKind: .none, usesRelay: true)
         let topic = try await store.addSubscription(topic: "alerts", serverID: server.id)

@@ -242,8 +242,9 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     sounds the generic text, which is accepted. Enforced: `Pondping/Push/PushNotificationContent.swift`
     `level(priority:isMuted:isRepeat:)`, `quieten`; `Pondping/Push/AlertedMessages.swift` `claim`, `contains`;
     `Pondping/Push/PushHandler.swift` `quietenGenericIfNeeded`.
-  - I12 Notifications offer at most three `view` actions plus Mark as Read, never an `http` action. Enforced:
-    `Pondping/Push/NotificationActions.swift` `viewActions`, `maxViewActions`.
+  - I12 Notifications offer at most three `view` actions plus Mark as Read, never an `http` action. Messages share
+    a set of buttons only when their labels are the same, whatever characters a label holds (#107). Enforced:
+    `Pondping/Push/NotificationActions.swift` `viewActions`, `maxViewActions`, `categoryIdentifier`.
   - I13 The NSE uses an ephemeral session with 15 s request and 20 s resource timeouts. Enforced:
     `PondpingNotificationService/NotificationService.swift` `makeSession`; pinned by
     `scripts/check-threat-model.sh`, since unit tests can't reach the extension's target.
@@ -366,9 +367,9 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
 - sinks: server and subscription creation, the requests Test, Add and Subscribe make.
 
 ### S6 Credentials, shared container and platform boundary
-- paths: `Pondping/Networking/NtfyCredentialStore.swift`, `Pondping.entitlements`, `PondpingNotificationService.entitlements`, `PondpingNotificationService-Info.plist`, `PondpingNotificationService-Info-macOS.plist`, `Pondping.xcodeproj/project.xcproj`, `Pondping/App/UITestFixture.swift`, `Pondping/App/LoginItem.swift`
+- paths: `Pondping/Networking/NtfyCredentialStore.swift`, `Pondping.entitlements`, `PondpingNotificationService.entitlements`, `PondpingNotificationService-Info.plist`, `PondpingNotificationService-Info-macOS.plist`, `Pondping.xcodeproj/project.xcproj`, `Pondping/App/UITestFixture.swift`, `Pondping/App/LoginItem.swift`, `Pondping/Features/Settings/SettingsStoring.swift`
 - reached by: P6, P7
-- input: credentials typed by the reader; launch arguments (UI-test hooks)
+- input: credentials typed by the reader; launch arguments (UI-test hooks); saved preferences
 - invariants:
   - I23 Credentials live only in the data-protection Keychain, in the shared access group, keyed by the normalised
     server address, added as `AfterFirstUnlockThisDeviceOnly`; ntfy requests use a session with no cookie store,
@@ -383,6 +384,10 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     Enforced: `Pondping.xcodeproj/project.xcproj` (`ENABLE_APP_SANDBOX`, `ENABLE_HARDENED_RUNTIME`);
     `Pondping-Info.plist` (`NSAllowsLocalNetworking`); pinned by `PondpingTests/AppTransportSecurityTests.swift`
     and, for the build settings, `scripts/check-threat-model.sh`.
+  - I29 Settings, the critical-alert opt-ins and the alert record are read only from the preferences domain they
+    were saved in (the app's own or the App Group's), so a launch argument or the account's global preferences
+    can't set or override one (#107). Enforced: `Pondping/Features/Settings/SettingsStoring.swift`
+    `UserDefaultsSettingsStore`, `saved`.
 - sinks: Keychain reads and writes.
 
 ### S7 Relay registration and push health check

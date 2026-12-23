@@ -25,26 +25,59 @@ nonisolated protocol SettingsStoring: Sendable {
     func setBool(_ value: Bool?, forKey key: String)
 }
 
+/// Reads only the values saved in its own domain (#107, X-42a8686748).
+/// `UserDefaults` answers from a search list, where a launch argument
+/// (`-key value`) comes before the saved value, and the account's global domain
+/// (`defaults write -g`) answers for a key that was never saved. On the Mac another
+/// app can use them, which was enough to point the push registration at
+/// another relay or have the launch prune delete history. Removing the argument
+/// domain (`removeVolatileDomain(forName:)`) doesn't work: the arguments still
+/// win afterwards, so reads go to CFPreferences, which takes the exact domain.
+///
+/// Made from a suite's name and not a `UserDefaults`, which can't say which
+/// domain it writes.
+///
 /// `@unchecked` because `UserDefaults` isn't marked `Sendable`, though it's
 /// documented thread-safe.
 nonisolated struct UserDefaultsSettingsStore: SettingsStoring, @unchecked Sendable {
 
     private let defaults: UserDefaults
+    /// Nil for the app's own domain.
+    private let suiteName: String?
 
-    init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
+    /// The app's own domain, `UserDefaults.standard`.
+    init() {
+        defaults = .standard
+        suiteName = nil
+    }
+
+    /// A suite, such as the App Group's. Nil when it won't open.
+    init?(suiteName: String) {
+        guard let suite = UserDefaults(suiteName: suiteName) else { return nil }
+        defaults = suite
+        self.suiteName = suiteName
     }
 
     func double(forKey key: String) -> Double? {
-        defaults.object(forKey: key) as? Double
+        saved(key) as? Double
     }
 
     func string(forKey key: String) -> String? {
-        defaults.string(forKey: key)
+        saved(key) as? String
     }
 
     func bool(forKey key: String) -> Bool? {
-        defaults.object(forKey: key) as? Bool
+        saved(key) as? Bool
+    }
+
+    /// The domain `UserDefaults.set` writes to: this user, any host.
+    private func saved(_ key: String) -> Any? {
+        CFPreferencesCopyValue(
+            key as CFString,
+            suiteName.map { $0 as CFString } ?? kCFPreferencesCurrentApplication,
+            kCFPreferencesCurrentUser,
+            kCFPreferencesAnyHost
+        )
     }
 
     func setDouble(_ value: Double?, forKey key: String) {

@@ -39,10 +39,30 @@ struct NotificationActionsTests {
         #expect(a == NotificationActions.categoryIdentifier(for: [sameLabelOtherURL]))
         #expect(a != NotificationActions.categoryIdentifier(for: [Self.logs]))
         #expect(a.hasPrefix(NotificationActions.actionsCategoryPrefix))
-        // The separator keeps label boundaries apart.
+        // Label boundaries count.
         let ab = [NtfyAction(kind: .view, label: "a b", url: "https://x/"), NtfyAction(kind: .view, label: "c", url: "https://x/")]
         let bc = [NtfyAction(kind: .view, label: "a", url: "https://x/"), NtfyAction(kind: .view, label: "b c", url: "https://x/")]
         #expect(NotificationActions.categoryIdentifier(for: ab) != NotificationActions.categoryIdentifier(for: bc))
+    }
+
+    /// Labels were joined with U+001F, which a label published as JSON can
+    /// hold, so one topic's buttons could stand in for another's (#107).
+    // THREAT-MODEL I12
+    @Test("F-7e210942ac, F-29b435cc80: no label can imitate the boundary between two", arguments: [
+        (["Open\u{1F}Acknowledge"], ["Open", "Acknowledge"]),
+        (["A\u{1F}B", "C"], ["A", "B", "C"]),
+        (["A\u{1F}B", "C"], ["A", "B\u{1F}C"]),
+        // The same for the lengths that replaced the separator.
+        (["A1:B"], ["A", "B"]),
+        (["1:A", "B"], ["1", "A1:B"]),
+    ])
+    func F_7e210942ac_labelBoundaries(_ one: [String], _ other: [String]) {
+        func identifier(_ labels: [String]) -> String {
+            NotificationActions.categoryIdentifier(for: labels.map {
+                NtfyAction(kind: .view, label: $0, url: "https://example.com/")
+            })
+        }
+        #expect(identifier(one) != identifier(other))
     }
 
     // THREAT-MODEL I12

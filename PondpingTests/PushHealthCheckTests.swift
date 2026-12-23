@@ -108,8 +108,8 @@ struct PushHealthCheckTests {
 
     @Test("A push the extension saw while the app was away counts")
     func extensionArrival() async throws {
-        let defaults = try #require(UserDefaults(suiteName: "PushHealthCheckTests.\(UUID())"))
-        let preferences = ExtensionPreferences(storage: UserDefaultsSettingsStore(defaults: defaults))
+        let storage = try #require(UserDefaultsSettingsStore(suiteName: "PushHealthCheckTests.\(UUID())"))
+        let preferences = ExtensionPreferences(storage: storage)
         let check = check(extensionPreferences: preferences)
         let running = Task { await check.run(server: Self.server) }
         for _ in 0..<50 where preferences.pendingPushCheckHash == nil { await Task.yield() }

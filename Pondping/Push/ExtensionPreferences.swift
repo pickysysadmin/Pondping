@@ -45,8 +45,8 @@ nonisolated struct ExtensionPreferences: Sendable {
 
     /// The App Group suite, or nil when the entitlement is missing.
     static func appGroup() -> ExtensionPreferences? {
-        UserDefaults(suiteName: PondpingSchema.appGroupIdentifier)
-            .map { ExtensionPreferences(storage: UserDefaultsSettingsStore(defaults: $0)) }
+        UserDefaultsSettingsStore(suiteName: PondpingSchema.appGroupIdentifier)
+            .map { ExtensionPreferences(storage: $0) }
     }
 
     var attachmentPreferences: AttachmentPreferences {

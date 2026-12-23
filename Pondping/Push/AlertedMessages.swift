@@ -49,8 +49,8 @@ nonisolated struct AlertedMessages: Sendable {
 
     /// The App Group suite, or nil when the entitlement is missing.
     static func appGroup() -> AlertedMessages? {
-        UserDefaults(suiteName: PondpingSchema.appGroupIdentifier)
-            .map { AlertedMessages(storage: UserDefaultsSettingsStore(defaults: $0)) }
+        UserDefaultsSettingsStore(suiteName: PondpingSchema.appGroupIdentifier)
+            .map { AlertedMessages(storage: $0) }
     }
 
     func contains(_ id: MessageID) -> Bool {

@@ -228,8 +228,8 @@ nonisolated private final class Delivery: @unchecked Sendable {
         // Before the handler: the system may end the process as soon as it
         // has the content.
         if let report = probe.finish(outcome: outcome),
-           let defaults = UserDefaults(suiteName: PondpingSchema.appGroupIdentifier) {
-            report.save(to: UserDefaultsSettingsStore(defaults: defaults))
+           let storage = UserDefaultsSettingsStore(suiteName: PondpingSchema.appGroupIdentifier) {
+            report.save(to: storage)
         }
         handler(content)
     }

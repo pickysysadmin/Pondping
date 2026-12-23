@@ -80,8 +80,7 @@ struct SlowRelayTests {
     }
 
     private func environment(_ wait: RetryWait) throws -> AppEnvironment {
-        let defaults = try #require(UserDefaults(suiteName: "ca.pickysysadmin.Pondping.slowRelayTests"))
-        return AppEnvironment(location: .inMemory, defaults: defaults, makePush: { store in
+        return AppEnvironment(location: .inMemory, defaultsSuite: "ca.pickysysadmin.Pondping.slowRelayTests", makePush: { store in
             self.registrar(store, sleep: { try await wait($0) })
         })
     }

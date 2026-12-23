@@ -224,7 +224,7 @@ final class AppEnvironment {
 
     init(
         location: PondpingSchema.Location? = nil,
-        defaults: UserDefaults? = nil,
+        defaultsSuite: String? = nil,
         tips: (any TipStoring)? = nil,
         makePush: (@MainActor (SwiftDataStore) -> PushRegistrar)? = nil
     ) {
@@ -274,9 +274,8 @@ final class AppEnvironment {
         let store = SwiftDataStore(modelContainer: built)
         self.store = store
 
-        let storage = UserDefaultsSettingsStore(
-            defaults: defaults ?? Self.settingsDefaults(scratch: uiTesting || Self.isHostingTests)
-        )
+        let storage = defaultsSuite.flatMap(UserDefaultsSettingsStore.init(suiteName:))
+            ?? Self.settingsStore(scratch: uiTesting || Self.isHostingTests)
         let readingSession = ReadingSessionStore(storage: storage)
         self.readingSession = readingSession
         let pushEnabled = !uiTesting && !Self.isHostingTests
@@ -910,12 +909,12 @@ final class AppEnvironment {
     /// `.standard` for the app. A test run gets the scratch suite, emptied
     /// first, so it can neither read the developer's own sort and selection
     /// nor leave its own behind.
-    private static func settingsDefaults(scratch: Bool) -> UserDefaults {
-        guard scratch, let suite = UserDefaults(suiteName: uiTestingDefaultsSuite) else {
-            return .standard
+    private static func settingsStore(scratch: Bool) -> UserDefaultsSettingsStore {
+        guard scratch, let suite = UserDefaultsSettingsStore(suiteName: uiTestingDefaultsSuite) else {
+            return UserDefaultsSettingsStore()
         }
         if !ProcessInfo.processInfo.arguments.contains(keepUITestingSettingsArgument) {
-            suite.removePersistentDomain(forName: uiTestingDefaultsSuite)
+            UserDefaults.standard.removePersistentDomain(forName: uiTestingDefaultsSuite)
         }
         return suite
     }

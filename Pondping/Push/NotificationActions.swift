@@ -58,9 +58,11 @@ nonisolated enum NotificationActions {
     static func categoryIdentifier(for actions: [NtfyAction]) -> String {
         let labels = viewActions(actions).map(\.label)
         guard !labels.isEmpty else { return messageCategory }
-        // The unit separator can't appear in a label typed into a header, so
-        // ["a b", "c"] and ["a", "b c"] can't collide.
-        let digest = SHA256.hash(data: Data(labels.joined(separator: "\u{1F}").utf8))
+        // Each label goes in after its length. With a separator alone, a label
+        // published as JSON could hold the separator, so ["A<sep>B", "C"] got
+        // the category of ["A", "B", "C"] and another topic's buttons (#107).
+        let encoded = labels.map { "\($0.utf8.count):\($0)" }.joined()
+        let digest = SHA256.hash(data: Data(encoded.utf8))
         return actionsCategoryPrefix + digest.prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 

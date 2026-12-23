@@ -88,8 +88,8 @@ click by hand (below).
   the newest ten with their topics. Choosing one with the window closed reopens it on that
   topic, and the count drops to 31. From a hidden login launch, Open Pondping makes the
   window.
-- To pass a boolean setting as a launch argument, use `-key '<true/>'`. `-key YES` arrives
-  as a string, and `UserDefaultsSettingsStore.bool` reads `as? Bool`.
+- A setting can't be passed as a launch argument any more (#107, `68-settings-domain.md`).
+  Turn the menu bar extra on in Settings instead.
 - `log` is a zsh builtin. Use `/usr/bin/log show --predicate 'category == "launch"'`.
 
 ## Checked by Eric on 2026-12-04
