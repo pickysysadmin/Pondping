@@ -39,7 +39,8 @@ nonisolated enum PushSample {
             lastReadAt: nil,
             retentionOverrideDays: nil,
             isMuted: isMuted,
-            newestMessageTime: nil
+            newestMessageTime: nil,
+            createdAt: TestDate.reference
         )
     }
 

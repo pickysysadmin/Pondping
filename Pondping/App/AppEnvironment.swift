@@ -97,6 +97,8 @@ final class AppEnvironment {
     let menuBar: MenuBarModel
     let credentials: any NtfyCredentialStoring
     let sync: SyncEngine
+    /// The notices for messages a server left out (#109).
+    let missedMessages: MissedMessages
     /// Tells the server what the reader read (#28).
     let readSync: OutboxSender
     /// Tells the server what the reader deleted, when they opted in (#42).
@@ -403,6 +405,8 @@ final class AppEnvironment {
             didChangeStore: reload
         )
         self.pruner = pruner
+        let missedMessages = MissedMessages(storage: storage)
+        self.missedMessages = missedMessages
         let sync = SyncEngine(
             subscriptions: store,
             messages: store,
@@ -410,7 +414,8 @@ final class AppEnvironment {
             makeAPI: makeAPI,
             didChangeStore: syncDidChange,
             didRemove: removeFiles,
-            serverTime: serverTime
+            serverTime: serverTime,
+            missedMessages: missedMessages
         )
         self.sync = sync
         let readSync = OutboxSender.readSync(
@@ -926,6 +931,9 @@ final class AppEnvironment {
     func seedUITestFixtureIfRequested() async {
         guard isUITesting, UITestFixture.isRequested else { return }
         await UITestFixture.seed(into: store, files: attachments.files)
+        if UITestFixture.isMissedRequested {
+            await UITestFixture.noteMissedMessages(in: store, missedMessages)
+        }
         if UITestFixture.isLastReadRequested {
             await UITestFixture.seedLastReadTopic(into: store)
         }

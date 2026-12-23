@@ -48,6 +48,8 @@ nonisolated final class StubNtfyAPI: @unchecked Sendable {
     var pollHandler: @Sendable (Poll) throws -> [NtfyMessage] = { _ in [] }
     /// Whether an answer was cut short (#100). Defaults to never.
     var truncates: @Sendable (Poll) -> Bool = { _ in false }
+    /// Whether the server says it left out the oldest messages (#109).
+    var dropsOldest: @Sendable (Poll) -> Bool = { _ in false }
     var configHandler: @Sendable (String) throws -> NtfyServerConfig? = { NtfyServerConfig(baseURL: $0) }
     var verifyHandler: @Sendable (NtfyCredentials?) throws -> Void = { _ in }
     /// Answers `/v1/account` (#79). Defaults to an anonymous account.
@@ -87,7 +89,7 @@ nonisolated final class StubNtfyAPI: @unchecked Sendable {
     fileprivate func recordPoll(_ poll: Poll) async throws -> NtfyPoll {
         lock.withLock { _polls.append(poll) }
         try await pollGate(poll)
-        return NtfyPoll(messages: try pollHandler(poll), isTruncated: truncates(poll))
+        return NtfyPoll(messages: try pollHandler(poll), isTruncated: truncates(poll), droppedOldest: dropsOldest(poll))
     }
 
     fileprivate func recordClear(_ clear: Clear) async throws {

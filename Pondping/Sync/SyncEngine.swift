@@ -101,6 +101,8 @@ final class SyncEngine {
     /// after every other server, so a server that trickles its answers costs
     /// the others no more than one deadline, once (#81).
     private let serverTime: ServerTime
+    /// Topics whose server left messages out of a catch-up (#109).
+    private let missedMessages: MissedMessages
     @ObservationIgnored private let clock = ContinuousClock()
 
     private var streamTasks: [UUID: Task<Void, Never>] = [:]
@@ -136,9 +138,11 @@ final class SyncEngine {
         messagesPerTopic: Int = RetentionRules.defaultMessagesPerTopic,
         serverDeadline: Duration = SyncEngine.serverDeadline,
         serverTime: ServerTime = ServerTime(),
+        missedMessages: MissedMessages = MissedMessages(),
         shortTime: ShortTime = ShortTime()
     ) {
         self.serverTime = serverTime
+        self.missedMessages = missedMessages
         self.shortTime = shortTime
         self.subscriptions = subscriptions
         self.messages = messages
@@ -389,6 +393,10 @@ final class SyncEngine {
             // A poll that answers after the cancel isn't stored (#89).
             // `apply` checks again between chunks.
             try Task.checkCancellation()
+            // Before the messages are stored: that moves the marker, and the
+            // next poll won't say it again. The marker isn't held back, since
+            // the topic would only fetch the same 10 MB every time (#109).
+            if Self.missedMessages(in: poll, of: subscription) { missedMessages.note(subscription.id) }
             try await apply(poll.messages, to: subscription.id, advancesSyncMarker: true)
             guard poll.isTruncated else {
                 if topicsBehind[subscription.id] == gap { topicsBehind[subscription.id] = nil }
@@ -400,6 +408,25 @@ final class SyncEngine {
             try await messages.resumeSync(after: last, subscriptionID: subscription.id)
             since = .id(last.id)
         }
+    }
+
+    /// Whether the messages the server left out of `poll` are ones the reader
+    /// was following (#109).
+    ///
+    /// What's left out is older than the first message kept. If that one is
+    /// from before the subscription, so is everything left out, and a new
+    /// subscription to a busy topic hasn't missed anything. "Has no marker yet"
+    /// isn't the test: a quiet topic that never had a message is the one where
+    /// a flood hides the first alert. Likewise, `since=all` after a refused
+    /// marker (#58) leaves out only messages from before the marker's time if
+    /// it reaches back that far.
+    ///
+    /// With nothing readable to compare, it says so: a needless notice costs
+    /// less than a missed alert.
+    private static func missedMessages(in poll: NtfyPoll, of subscription: SubscriptionSnapshot) -> Bool {
+        guard poll.droppedOldest else { return false }
+        guard let oldestKept = poll.messages.first?.time else { return true }
+        return oldestKept >= subscription.newestMessageTime ?? subscription.createdAt
     }
 
     /// 64 MiB at `NtfyClient.pollBodyLimit`, one poll in memory at a time.
@@ -733,6 +760,7 @@ final class SyncEngine {
         for id in serverStates.keys where !servers.contains(where: { $0.id == id }) {
             serverStates[id] = nil
         }
+        missedMessages.retain(Set(all.map(\.id)))
         return (servers, all)
     }
 

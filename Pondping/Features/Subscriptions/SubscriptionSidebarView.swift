@@ -477,6 +477,7 @@ struct SubscriptionSidebarView: View {
                 isMuted: topic.isMuted,
                 retention: topic.retentionOverride,
                 problem: sync.topicProblems[topic.id],
+                missedMessages: environment.missedMessages.topics.contains(topic.id),
                 // The topic rather than the UUID, so a UI test can name the
                 // row. Two servers with the same topic would share it, which
                 // the fixture never does.
@@ -682,6 +683,7 @@ struct SubscriptionSidebarView: View {
         isMuted: Bool = false,
         retention: MessageRetention? = nil,
         problem: SyncProblem? = nil,
+        missedMessages: Bool = false,
         icon: (symbol: String, color: Color)? = nil,
         identifier: String
     ) -> some View {
@@ -717,8 +719,9 @@ struct SubscriptionSidebarView: View {
                     .foregroundStyle(Palette.tertiaryText)
                     .accessibilityHidden(true)
             }
-            if problem != nil {
-                // A 403 on this topic alone (#6). The rest of the server
+            if problem != nil || missedMessages {
+                // Messages the server left out (#109): the notice that explains
+                // it is in the topic. Or a 403 on this topic alone (#6). The rest of the server
                 // syncs, so the header stays green and the row says it.
                 Image(systemName: "exclamationmark.triangle")
                     .font(.caption)
@@ -729,7 +732,7 @@ struct SubscriptionSidebarView: View {
         }
         .contentShape(.rect)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Self.accessibilityLabel(title: title, count: count, isMuted: isMuted, retention: retention, problem: problem))
+        .accessibilityLabel(Self.accessibilityLabel(title: title, count: count, isMuted: isMuted, retention: retention, problem: problem, missedMessages: missedMessages))
         // A role AppKit knows (#22). An element whose children are ignored
         // has none of its own, and AppKit reported it as `AXUnknown`, which
         // VoiceOver passed over. The outline row around it is what selects.
@@ -744,12 +747,14 @@ struct SubscriptionSidebarView: View {
         count: Int,
         isMuted: Bool,
         retention: MessageRetention? = nil,
-        problem: SyncProblem? = nil
+        problem: SyncProblem? = nil,
+        missedMessages: Bool = false
     ) -> String {
         var parts = [title]
         if isMuted { parts.append("muted") }
         if let retention { parts.append(retentionPhrase(retention)) }
         if let problem { parts.append(problem.title) }
+        if missedMessages { parts.append("older messages missed") }
         if count > 0 { parts.append("\(count) unread") }
         return parts.joined(separator: ", ")
     }

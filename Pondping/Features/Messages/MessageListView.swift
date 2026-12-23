@@ -308,7 +308,49 @@ struct MessageListView: View {
             .listRowBackground(Color.clear)
             .selectionDisabled()
             .id(Self.topID)
+
+            if case .subscription(let id) = scope, environment.missedMessages.topics.contains(id) {
+                missedNotice(id)
+            }
         }
+    }
+
+    /// Says that the server left out this topic's oldest messages (#109),
+    /// until the reader dismisses it. A row and not a banner over the list, so
+    /// it can grow with the text size. The list may open further down, so the
+    /// topic's row in the sidebar carries a mark as well.
+    private func missedNotice(_ subscriptionID: UUID) -> some View {
+        HStack(alignment: .top, spacing: Spacing.small) {
+            Image(systemName: "exclamationmark.triangle")
+                .foregroundStyle(Palette.accent)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: Spacing.tight) {
+                Text("Older messages were missed")
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Palette.primaryText)
+                    .accessibilityIdentifier("messages.missed")
+                Text("There were too many for the server to send at once, so it left out the oldest. Pondping can't fetch them. Check your server, or whatever publishes to this topic.")
+                    .foregroundStyle(Palette.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("messages.missed.detail")
+                Button {
+                    environment.missedMessages.dismiss(subscriptionID)
+                } label: {
+                    Text("Dismiss")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(Palette.accent)
+                        .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget, alignment: .leading)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("messages.missed.dismiss")
+            }
+        }
+        .font(typography.listSubtitle)
+        .listRowInsets(Self.headerInsets)
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+        .selectionDisabled()
     }
 
     private var rule: some View {

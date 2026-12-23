@@ -41,6 +41,14 @@ enum UITestFixture {
         ProcessInfo.processInfo.arguments.contains(lastReadArgument)
     }
 
+    /// Marks Backups as having missed messages (#109). Its own argument, so
+    /// the notice isn't in every other test's list.
+    static let missedArgument = "-PondpingUITestFixtureMissed"
+
+    static var isMissedRequested: Bool {
+        ProcessInfo.processInfo.arguments.contains(missedArgument)
+    }
+
     /// Adds `largeTopic`, 10,000 messages, for #17's performance tests. Its
     /// own argument, because seeding it takes a few seconds that no other
     /// test should pay.
@@ -177,6 +185,12 @@ enum UITestFixture {
             // log-rule: UI-test launches only; a seed error from the in-memory fixture, no reader data.
             print("[Pondping] UI test fixture failed to seed: \(error)")
         }
+    }
+
+    /// Does what sync does when a server says it left messages out.
+    static func noteMissedMessages(in store: SwiftDataStore, _ missed: MissedMessages) async {
+        let subscriptions = (try? await store.subscriptions()) ?? []
+        subscriptions.filter { $0.topic == topics[0].topic }.forEach { missed.note($0.id) }
     }
 
     /// Seeds `lastReadTopic` after `seed(into:)`. The marker is set through

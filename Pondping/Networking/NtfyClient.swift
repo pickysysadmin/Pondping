@@ -55,6 +55,11 @@ nonisolated struct NtfyPoll: Sendable {
     /// treats a cut poll as the whole backlog, and then stores something newer
     /// from the stream, loses what's in between for good (F-92e9f27c9e).
     var isTruncated = false
+    /// ntfy said it left out the **oldest** messages (`X-Messages-Truncated`,
+    /// #109). Since 2.28 it caps one answer at 10 MB a topic and keeps the
+    /// newest. Apart from `isTruncated`, which a caller carries on from: these
+    /// can't be fetched by asking again.
+    var droppedOldest = false
 }
 
 /// Talks to one ntfy server: polls, single-message fetches, server info, and
@@ -177,8 +182,10 @@ nonisolated struct NtfyClient: Sendable {
     func poll(topics: [String], since: NtfySince = .all) async throws -> NtfyPoll {
         let url = try server.url(topics: topics, suffix: "json")
         let request = makeRequest(url, query: [("poll", "1"), ("since", since.queryValue)], timeout: Self.pollTimeout)
-        let (data, isTruncated) = try await read(request, limit: Self.pollBodyLimit, overflow: .truncate)
-        return try await Self.decodePoll(data, isTruncated: isTruncated)
+        let (data, response, isTruncated) = try await read(request, limit: Self.pollBodyLimit, overflow: .truncate)
+        var poll = try await Self.decodePoll(data, isTruncated: isTruncated)
+        poll.droppedOldest = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Messages-Truncated") == "1"
+        return poll
     }
 
     /// One message by ID (`GET <base>/<topic>/json?poll=1&id=…`), or nil if
@@ -296,7 +303,7 @@ nonisolated struct NtfyClient: Sendable {
         request.setValue("text/plain; charset=utf-8", forHTTPHeaderField: "Content-Type")
         if let title { request.setValue(title, forHTTPHeaderField: "Title") }
         if !tags.isEmpty { request.setValue(tags.joined(separator: ","), forHTTPHeaderField: "Tags") }
-        let (data, _) = try await read(request, limit: Self.singleBodyLimit, overflow: .fail)
+        let data = try await read(request, limit: Self.singleBodyLimit, overflow: .fail).data
         return try await Self.firstMessage(in: data) { _ in true }
     }
 
@@ -372,13 +379,12 @@ nonisolated struct NtfyClient: Sendable {
     /// read into memory without a cap (#48). The status is checked on the
     /// headers, before the body. An oversized body becomes the same
     /// `malformedResponse` the stream's line cap throws.
-    private func read(_ request: URLRequest, limit: Int, overflow: BodyOverflow) async throws -> (data: Data, isTruncated: Bool) {
+    private func read(_ request: URLRequest, limit: Int, overflow: BodyOverflow) async throws -> (data: Data, response: URLResponse, isTruncated: Bool) {
         do {
-            let result = try await session.boundedData(
+            return try await session.boundedData(
                 for: request, limit: limit, overflow: overflow, deadline: requestDeadline,
                 followsRedirect: followsRedirect, checkResponse: Self.check
             )
-            return (result.data, result.isTruncated)
         } catch let error as URLError where error.code == .dataLengthExceedsMaximum {
             throw NtfyError.malformedResponse("the response exceeded \(limit) bytes")
         }

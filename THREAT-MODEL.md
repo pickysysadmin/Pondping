@@ -197,9 +197,13 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     delete and clear events included, for at most `maxPollsPerCatchUp` (4) polls a catch-up. Until a topic has caught up since its stream connected, its live
     messages are stored without moving the marker (#100). Not covered, because ntfy leaves them out of the
     answer: a scheduled message whose time is before the marker's, and the oldest messages of a replay over
-    ntfy's own cap (10 MB a topic by default, `X-Messages-Truncated`), which Pondping doesn't detect.
+    ntfy's own cap (10 MB a topic by default). When a poll's answer says so (`X-Messages-Truncated`), the topic
+    carries a notice until the reader dismisses it, unless everything left out is from before the subscription
+    (#109). The live stream's replay after a reconnect has the same cap and no such header, so messages left out
+    there are still missed without a word (#112).
     Enforced: `Pondping/Networking/NtfyClient.swift` `poll`, `NtfyPoll`;
     `Pondping/Sync/SyncEngine.swift` `catchUp`, `topicsBehind`, `maxPollsPerCatchUp`, `runStream`;
+    `Pondping/Sync/MissedMessages.swift` `note`, `dismiss`, `retain`;
     `Pondping/Persistence/SwiftDataStore.swift` `resumeSync`.
   - I6f A server or topic the reader removed gets no new requests from work already under way: a refresh, an
     outbox drain and an attachment sweep each check that the topic and its server are still stored before each

@@ -5,7 +5,7 @@ Written 2026-12-22, from the fourth security audit. Both findings held against t
 ## The rule
 
 **Everything before a topic's `since=` marker has been fetched**, except what ntfy itself leaves
-out (see "Not fixed" below). `upsert` relies on it: a
+out (see the end of this note). `upsert` relies on it: a
 message that isn't stored and is well behind the marker counts as removed (I6c), so one the
 marker skipped is lost for good.
 
@@ -51,21 +51,40 @@ Checked on 2.38.3 in Docker:
 - A scheduled message comes back unless its time is before the marker's (`60-sequence-order.md`,
   corrected the same day).
 
-## Not fixed: ntfy's own cap drops the oldest messages
+## ntfy's own cap drops the oldest messages (#109)
 
 Found after #100 was closed. Since 2.28, ntfy caps one replay at 10 MB a topic, keeps the
-**newest** messages, and sets `X-Messages-Truncated: 1`. Checked on 2.38.3 with default settings:
-an alert followed by 2,900 messages of 4 KB was missing from both `since=<marker>` and
+**newest** messages, and sets `X-Messages-Truncated: 1` on a poll. Checked on 2.38.3 with default
+settings: an alert followed by 2,900 messages of 4 KB was missing from both `since=<marker>` and
 `since=all`.
 
-- **Pondping doesn't read that header.** It takes the answer as complete, and the marker passes
-  the dropped messages without a word.
-- **Asking again can't get them.** `since=` has no upper end, so every poll returns the same newest
-  10 MB. Only a push, which fetches by id, brings them.
-- **The carry-on above still covers** a poll cut at 60 s, and servers older than 2.28 or with a cap
-  above our 16 MiB. A current server at its defaults normally stops short of our
-  16 MiB limit.
+**The messages can't be recovered, so the reader is told.** `since=` has no upper end, so every poll
+returns the same newest 10 MB. Only a push, which fetches by id, brings them. So the marker isn't
+held back either: the topic would fetch the same 10 MB each time, against the visitor's daily bandwidth.
+
+- **`NtfyPoll.droppedOldest`** is the header, apart from `isTruncated`, which can be carried on from.
+- **The notice** is a row at the top of the topic's list, with Dismiss. The list can open further
+  down, so the topic's sidebar row has the warning triangle and says "older messages missed".
+- **It's saved** (`MissedMessages`), because the server says it once and may say it to a background
+  refresh. In the settings store like `ServerTime`'s marks, so there's no new schema version. It's
+  noted before the messages are stored, since storing them moves the marker.
+- **A new subscription to a busy topic gets no notice.** What was left out is older than the oldest
+  message kept, so if that one is from before the subscription, nothing was missed. Having no marker
+  isn't the test: a quiet topic that never had a message is where a flood would hide the first alert.
+  This compares the server's clock with the device's, so a clock that's off can be wrong either
+  way for a flood within that difference of subscribing.
+
+**The carry-on above still covers** a poll cut at 60 s, and servers older than 2.28 or with a cap
+above our 16 MiB. A current server at its defaults normally stops short of our 16 MiB limit.
+
+### Not fixed: the live stream doesn't say it (#112)
+
+A stream that reconnects with `since=<id>` gets the same capped replay **without the header**, checked
+on 2.38.3 the same day (single and multi-topic). Pondping can't tell, so a flood during a dropped
+connection, such as a Mac asleep, can still hide an alert. Polling every topic after each reconnect
+would show it, but `05-sync.md` decided against that poll, so it needs Eric's decision.
 
 ## Tests
 
 `SyncMarkerTests`, named after the findings. The threat model gained **I6e**.
+`MissedMessagesTests` (unit and UI) covers #109.

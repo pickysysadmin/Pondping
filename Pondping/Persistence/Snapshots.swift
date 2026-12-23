@@ -62,6 +62,8 @@ nonisolated struct SubscriptionSnapshot: Sendable, Identifiable, Hashable {
     /// marker's time, not the newest stored row's, so a prune doesn't move a
     /// topic down the list.
     let newestMessageTime: Date?
+    /// When the reader subscribed, by this device's clock.
+    let createdAt: Date
 
     /// What the sidebar shows: the rename if there is one (ntfy-ios PR 50).
     var displayName: String { customDisplayName ?? topic }
@@ -364,7 +366,8 @@ nonisolated extension Subscription {
             lastReadAt: lastReadAt,
             retentionOverrideDays: retentionOverrideDays,
             isMuted: isMuted,
-            newestMessageTime: newestMessageTime
+            newestMessageTime: newestMessageTime,
+            createdAt: createdAt
         )
     }
 }
