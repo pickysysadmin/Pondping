@@ -166,7 +166,7 @@ struct SubscribeView: View {
     private func fill(from link: NtfyLink) {
         topic = link.topic
         // A link without a name leaves one the reader typed alone.
-        if let name = link.displayName { displayName = name }
+        if let name = link.displayName { displayName = name.text }
     }
 
     /// A pasted link fills the fields for a server that's added, and hands
@@ -259,7 +259,7 @@ struct RenameTopicView: View {
             .task {
                 guard let subscription = try? await environment.store.subscription(id: subscriptionID) else { return }
                 topic = subscription.topic
-                name = subscription.customDisplayName ?? ""
+                name = subscription.customDisplayName?.text ?? ""
             }
         }
         #if os(macOS)

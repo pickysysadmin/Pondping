@@ -79,6 +79,12 @@ hits="$(code 'import CloudKit|NSUbiquitousKeyValueStore|url\(forUbiquityContaine
 hits="$(code '\bAsyncImage\b')"
 [[ -z "$hits" ]] || fail "AsyncImage fetches without a tap, so a publisher learns when a message is read (#5):\n$hits"
 
+# --- A host is shown one way (#98, #115, docs/notes/73-foreign-names.md)
+# `host()` and `host(percentEncoded:)` don't agree on an escaped or
+# international one. AttachmentPolicy compares origins and shows nothing.
+hits="$(code '\.host\(' | grep -vE '\bSelf\.host\(|^Pondping/Attachments/AttachmentPolicy\.swift:[0-9]+: *var host = url\.host\(percentEncoded: false\)')"
+[[ -z "$hits" ]] || fail "Show a host with URL.shownHost (#115):\n$hits"
+
 # --- Settings go through SettingsStoring (#107, docs/notes/68-settings-domain.md)
 # UserDefaults answers from launch arguments too, so one could set the relay.
 hits="$(code '@AppStorage\b|\bUserDefaults(\.standard|\()|defaultAppStorage' \

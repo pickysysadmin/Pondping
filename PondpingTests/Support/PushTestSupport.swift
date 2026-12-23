@@ -33,7 +33,7 @@ nonisolated enum PushSample {
             id: id,
             serverID: serverID,
             topic: topic,
-            customDisplayName: displayName,
+            customDisplayName: ForeignName(displayName),
             sortOrder: sortOrder,
             lastReadMessageID: nil,
             lastReadAt: nil,

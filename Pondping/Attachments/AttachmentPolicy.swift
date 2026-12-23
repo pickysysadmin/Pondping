@@ -145,16 +145,7 @@ nonisolated enum AttachmentOrigin: Sendable, Equatable {
         if isFileRoute(url), serverAddresses.contains(where: { isSameOrigin(url, as: $0) }) {
             return .server
         }
-        return .external(host: shownHost(url))
-    }
-
-    /// The host as the reader is asked about it: escapes stay visible, and an
-    /// international name is in its `xn--…` form (#98, X-28eae8b5fc,
-    /// X-8557839191). Decoded, a publisher's
-    /// `nas.local%0A%0A.evil.example` showed a host the reader knows and
-    /// pushed the real one out of view, right above Download.
-    private static func shownHost(_ url: URL) -> String {
-        URLComponents(url: url, resolvingAgainstBaseURL: true)?.encodedHost ?? url.host() ?? url.absoluteString
+        return .external(host: url.shownHost ?? url.absoluteString)
     }
 
     /// Whether `url` has the scheme, host and port of `address`: the address

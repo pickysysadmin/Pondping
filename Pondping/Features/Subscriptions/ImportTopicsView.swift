@@ -169,7 +169,7 @@ struct ImportTopicsView: View {
                 VStack(alignment: .leading, spacing: Spacing.tight) {
                     // Plain text, never markdown: the name is the server's
                     // word (#54).
-                    Text(verbatim: entry.displayName ?? entry.topic)
+                    Text(verbatim: entry.displayName?.text ?? entry.topic)
                         .foregroundStyle(Palette.primaryText)
                     if entry.displayName != nil {
                         Text(verbatim: entry.topic)

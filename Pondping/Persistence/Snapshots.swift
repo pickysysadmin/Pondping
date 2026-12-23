@@ -51,7 +51,10 @@ nonisolated struct SubscriptionSnapshot: Sendable, Identifiable, Hashable {
     let id: UUID
     let serverID: UUID
     let topic: String
-    let customDisplayName: String?
+    /// A name from a link or an account and one the reader typed are the same
+    /// column, so both are cleaned, on the way out: a row stored before #93 is
+    /// covered too (#115).
+    let customDisplayName: ForeignName?
     let sortOrder: Int
     let lastReadMessageID: String?
     let lastReadAt: Date?
@@ -66,7 +69,7 @@ nonisolated struct SubscriptionSnapshot: Sendable, Identifiable, Hashable {
     let createdAt: Date
 
     /// What the sidebar shows: the rename if there is one (ntfy-ios PR 50).
-    var displayName: String { customDisplayName ?? topic }
+    var displayName: String { customDisplayName?.text ?? topic }
 
     /// The topic's own retention, or nil for the app-wide setting (#11).
     var retentionOverride: MessageRetention? {
@@ -104,7 +107,7 @@ nonisolated struct MessageSnapshot: Sendable, Identifiable, Hashable {
 }
 
 nonisolated struct AttachmentSnapshot: Sendable, Hashable {
-    let name: String
+    let name: ForeignName
     let type: String?
     let size: Int64?
     let expires: Date?
@@ -116,8 +119,7 @@ nonisolated struct AttachmentSnapshot: Sendable, Hashable {
     /// view and notification reads it from a snapshot, so a row stored before
     /// #93 is covered too.
     init(name: String, type: String?, size: Int64?, expires: Date?, url: String, localPath: String?) {
-        let clean = name.removingBidiControls
-        self.name = clean.isEmpty ? "attachment" : clean
+        self.name = ForeignName(name, maxLength: ForeignName.maxFileNameLength) ?? "attachment"
         self.type = type
         self.size = size
         self.expires = expires
@@ -360,7 +362,7 @@ nonisolated extension Subscription {
             id: id,
             serverID: serverID,
             topic: topic,
-            customDisplayName: customDisplayName,
+            customDisplayName: ForeignName(customDisplayName),
             sortOrder: sortOrder,
             lastReadMessageID: lastReadMessageID,
             lastReadAt: lastReadAt,
@@ -411,7 +413,7 @@ nonisolated extension Message {
                 // A different file. The old download no longer describes it.
                 attachmentLocalPath = nil
             }
-            attachmentName = StoredMessageLimits.truncated(attachment.name, maxBytes: StoredMessageLimits.nameBytes)
+            attachmentName = StoredMessageLimits.truncated(attachment.name.text, maxBytes: StoredMessageLimits.nameBytes)
             attachmentType = attachment.type.flatMap { $0.utf8.count <= StoredMessageLimits.nameBytes ? $0 : nil }
             attachmentSize = attachment.size
             attachmentExpires = attachment.expires

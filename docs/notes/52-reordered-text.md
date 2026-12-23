@@ -1,5 +1,9 @@
 # Text that reorders its surroundings (#93)
 
+**Since #115** (`73-foreign-names.md`), `ForeignName` does the cleaning described here, line breaks and
+length included. `removingBidiControls` and `boundedName` are gone. The label is now the confirmation's
+message and the host its title, and a name the reader typed is cleaned when read back.
+
 Written 2026-12-21. A follow-up to #86, whose second check noted that bidi override
 characters got through `boundedName`.
 

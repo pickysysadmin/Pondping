@@ -36,6 +36,37 @@ nonisolated final class MessageFlowTests: XCTestCase {
         XCTAssertFalse(status.exists)
     }
 
+    /// The fixture's label has 60 line breaks in it. As the dialog's title,
+    /// with only its bidi characters removed, it pushed the host out of view
+    /// and left Send Request on screen (#115). At the largest text size, where
+    /// even a cleaned label of full length did.
+    @MainActor
+    func testALabelCannotHideTheHostInTheConfirmation() {
+        let app = UITest.launch(extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        XCTAssertTrue(UITest.select("sidebar.topic.\(UITest.Fixture.renamedTopic)", expectingTitle: UITest.Fixture.renamedTitle, in: app))
+        XCTAssertTrue(UITest.scrollTo("messages.row.\(UITest.Fixture.httpActionMessage)", in: app))
+        let row = UITest.element("messages.row.\(UITest.Fixture.httpActionMessage)", in: app)
+        // At this size its middle can be under the iPad's bottom bar, which
+        // takes the tap.
+        if row.frame.midY > app.windows.firstMatch.frame.maxY * 0.85 { UITest.scroll(app, towardsEnd: true) }
+        row.tapOrClick()
+        XCTAssertTrue(UITest.element("detail.root", in: app).waitForExistence(timeout: 10), "the detail should open")
+        XCTAssertTrue(UITest.scrollTo("detail.action.1", in: app), "the http action should be in the detail")
+        UITest.element("detail.action.1", in: app).tapOrClick()
+        XCTAssertTrue(UITest.element("detail.action.confirm", in: app).waitForExistence(timeout: 5))
+
+        let host = app.staticTexts["Sends a POST request to pond.example."]
+        XCTAssertTrue(host.waitForExistence(timeout: 5), "the confirmation should name the host")
+        let label = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Restart' AND label ENDSWITH 'the pond'")).firstMatch
+        XCTAssertTrue(label.exists, "the confirmation should show the label")
+        XCTAssertLessThan(host.frame.minY, label.frame.minY, "the host comes before the publisher's label")
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(host.frame), "the host should be on screen: \(host.frame)")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "http-confirmation-hostile-label"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     /// #7's acceptance test.
     @MainActor
     func testOpenAMessageThenMarkAllReadAndToggleTheFilter() {

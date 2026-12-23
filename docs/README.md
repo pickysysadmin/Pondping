@@ -93,6 +93,7 @@ outline is eric/Pondping#1.
 | `70-unpinned-decisions.md` | Which settled decisions a test protects (#108): every decision with its test or the gap, the ranked gaps, the 23 closed (#108, #113) by `AppWiringTests`, `SettledValuesTests`, `SubscriptionManagerTests`, two UI tests and `scripts/check-decisions.sh` (entitlements, plists, who may call what, the order of the extension's steps; run before every unit run), and the 16 still open |
 | `71-streamed-polls.md` | Polls stored as they arrive (#114, step 1): batches of 500 messages or 512 KB, the download pausing while sync stores, a poll that fails part way keeping what it brought; peak memory before and after; what the lanes need to know (a paused download still times out) |
 | `72-server-lanes.md` | A lane for each server (#114): catch-up, outboxes and downloads side by side, and removing a server or topic ending its work; why the number of servers at once isn't limited, only decoding (two at a time) and disk room (reservations); what replaced the slow-server order, budgets and `isFollowed`; the delays still accepted |
+| `73-foreign-names.md` | One type, `ForeignName`, for names other people choose (#115): a label that hid the host in the `http` confirmation, why the host is now the dialog's title, what was decided for each short string the app shows, and `URL.shownHost` for every host |
 | `server-setup.md` | For ntfy server admins: `upstream-base-url`, why `base-url` must match the address users type, the trade-off with the official iOS app, privacy, load, and checking it works |
 
 ## Conventions

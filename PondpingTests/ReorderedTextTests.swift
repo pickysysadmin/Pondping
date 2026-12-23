@@ -18,9 +18,9 @@ struct ReorderedTextTests {
 
     @Test("Every embedding, override and isolate is removed", arguments: controls)
     func removed(control: Unicode.Scalar) {
-        #expect("a\(control)b".removingBidiControls == "ab")
-        #expect(NtfyAccount.boundedName("Ala\(control)rms") == "Alarms")
-        #expect(NtfyAccount.boundedName("\(control) \(control)") == nil, "nothing left is no name")
+        #expect(ForeignName("a\(control)b")?.text == "ab")
+        #expect(ForeignName("Ala\(control)rms")?.text == "Alarms")
+        #expect(ForeignName("\(control) \(control)")?.text == nil, "nothing left is no name")
     }
 
     @Test(
@@ -28,8 +28,7 @@ struct ReorderedTextTests {
         arguments: ["התראות", "تنبيهات 24", "abc\u{200E}", "אב\u{200F}!", "عدد\u{061C}1", "👨‍👩‍👧 Family"]
     )
     func kept(text: String) {
-        #expect(text.removingBidiControls == text)
-        #expect(NtfyAccount.boundedName(text) == text)
+        #expect(ForeignName(text)?.text == text)
     }
 
     // THREAT-MODEL G5

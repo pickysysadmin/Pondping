@@ -305,6 +305,15 @@ nonisolated struct NtfyAction: Codable, Sendable, Hashable {
             }
         }
 
+        var fallbackLabel: ForeignName {
+            switch self {
+            case .view: "Open Link"
+            case .http: "Send Request"
+            case .copy: "Copy"
+            case .broadcast, .unknown: "Action"
+            }
+        }
+
         init(from decoder: any Decoder) throws {
             self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
         }
@@ -317,7 +326,9 @@ nonisolated struct NtfyAction: Codable, Sendable, Hashable {
 
     var id: String?
     var kind: Kind
-    var label: String
+    /// Falls back to what the button does when the publisher's has nothing
+    /// to show: a button with no name, over a request, is worse (#115).
+    var label: ForeignName
     /// Dismiss the notification once the action succeeds.
     var clear: Bool
     /// `view` and `http`.
@@ -347,7 +358,7 @@ nonisolated struct NtfyAction: Codable, Sendable, Hashable {
     ) {
         self.id = id
         self.kind = kind
-        self.label = label.removingBidiControls
+        self.label = ForeignName(label) ?? kind.fallbackLabel
         self.clear = clear
         self.url = url
         self.method = method
@@ -369,7 +380,7 @@ nonisolated struct NtfyAction: Codable, Sendable, Hashable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(String.self, forKey: .id).nonEmpty
         kind = try c.decode(Kind.self, forKey: .kind)
-        label = try c.decode(String.self, forKey: .label).removingBidiControls
+        label = ForeignName(try c.decode(String.self, forKey: .label)) ?? kind.fallbackLabel
         clear = try c.decodeIfPresent(Bool.self, forKey: .clear) ?? false
         url = try c.decodeIfPresent(String.self, forKey: .url).nonEmpty
         method = try c.decodeIfPresent(String.self, forKey: .method).nonEmpty
@@ -394,7 +405,7 @@ nonisolated struct NtfyAction: Codable, Sendable, Hashable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encodeIfPresent(id, forKey: .id)
         try c.encode(kind, forKey: .kind)
-        try c.encode(label, forKey: .label)
+        try c.encode(label.text, forKey: .label)
         try c.encode(clear, forKey: .clear)
         try c.encodeIfPresent(url, forKey: .url)
         try c.encodeIfPresent(method, forKey: .method)
@@ -409,7 +420,7 @@ nonisolated struct NtfyAction: Codable, Sendable, Hashable {
 /// `attachment`. The URL usually stops working when `expires` passes, which is
 /// why #10 downloads the file instead of keeping only the link.
 nonisolated struct NtfyAttachment: Codable, Sendable, Hashable {
-    var name: String
+    var name: ForeignName
     /// MIME type, when the server could tell.
     var type: String?
     /// Bytes. Absent for an external URL attachment.
@@ -419,7 +430,7 @@ nonisolated struct NtfyAttachment: Codable, Sendable, Hashable {
     var url: String
 
     init(name: String, type: String? = nil, size: Int64? = nil, expires: Date? = nil, url: String) {
-        self.name = name
+        self.name = ForeignName(name, maxLength: ForeignName.maxFileNameLength) ?? "attachment"
         self.type = type
         self.size = size
         self.expires = expires
@@ -435,8 +446,9 @@ nonisolated struct NtfyAttachment: Codable, Sendable, Hashable {
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         url = try c.decode(String.self, forKey: .url)
-        name = try c.decodeIfPresent(String.self, forKey: .name).nonEmpty
-            ?? URL(string: url)?.lastPathComponent
+        let limit = ForeignName.maxFileNameLength
+        name = ForeignName(try c.decodeIfPresent(String.self, forKey: .name), maxLength: limit)
+            ?? ForeignName(URL(string: url)?.lastPathComponent, maxLength: limit)
             ?? "attachment"
         type = try c.decodeIfPresent(String.self, forKey: .type).nonEmpty
         size = try c.decodeIfPresent(Int64.self, forKey: .size)
@@ -446,7 +458,7 @@ nonisolated struct NtfyAttachment: Codable, Sendable, Hashable {
 
     func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(name, forKey: .name)
+        try c.encode(name.text, forKey: .name)
         try c.encodeIfPresent(type, forKey: .type)
         try c.encodeIfPresent(size, forKey: .size)
         try c.encodeIfPresent(expires.map(\.wholeUnixSeconds), forKey: .expires)

@@ -90,7 +90,7 @@ nonisolated struct PushNotificationContent: Sendable, Equatable {
         subscriptionID = subscription.id
         messageID = message.ntfyID
         categoryIdentifier = NotificationActions.categoryIdentifier(for: message.actions)
-        viewActionLabels = NotificationActions.viewActions(message.actions).map(\.label)
+        viewActionLabels = NotificationActions.viewActions(message.actions).map(\.label.text)
     }
 
     var category: UNNotificationCategory {

@@ -106,7 +106,7 @@ struct MessageDetailView: View {
             Task { await load(markingRead: false) }
         }
         .confirmationDialog(
-            pendingHTTPAction?.label ?? "",
+            pendingHTTPAction.map(Self.confirmation) ?? "",
             isPresented: Binding(
                 get: { pendingHTTPAction != nil },
                 set: { if !$0 { pendingHTTPAction = nil } }
@@ -120,7 +120,11 @@ struct MessageDetailView: View {
             .accessibilityIdentifier("detail.action.confirm")
             Button("Cancel", role: .cancel) {}
         } message: { action in
-            Text(Self.confirmation(for: action))
+            // Below the host, never above it: as the title, a label with line
+            // breaks or a long one pushed the host out of the dialog and left
+            // Send Request in view. At the largest text size a cleaned one
+            // still did (#115).
+            Text(action.label.text)
         }
     }
 
@@ -195,11 +199,11 @@ struct MessageDetailView: View {
         Button {
             openURL(url) // tap-rule: a button
         } label: {
-            Label(url.host() ?? url.absoluteString, systemImage: "arrow.up.right.square")
+            Label(url.shownHost ?? url.absoluteString, systemImage: "arrow.up.right.square")
                 .lineLimit(1)
         }
         .buttonStyle(.bordered)
-        .accessibilityLabel("Open link, \(url.host() ?? url.absoluteString)")
+        .accessibilityLabel("Open link, \(url.shownHost ?? url.absoluteString)")
         .accessibilityIdentifier("detail.click")
     }
 
@@ -408,7 +412,7 @@ struct MessageDetailView: View {
     /// What the reader sees after an `http` action. A 3xx here is a redirect
     /// off the confirmed host that wasn't followed (#50), so it names where
     /// the server pointed rather than giving a bare status.
-    nonisolated static func actionStatus(label: String, response: URLResponse) -> String {
+    nonisolated static func actionStatus(label: ForeignName, response: URLResponse) -> String {
         let http = response as? HTTPURLResponse
         let status = http?.statusCode ?? 0
         switch status {
@@ -416,7 +420,7 @@ struct MessageDetailView: View {
             return "\(label): done."
         case 300..<400:
             let location = (http?.value(forHTTPHeaderField: "Location")).flatMap { URL(string: $0, relativeTo: http?.url) }
-            if let host = location?.host() {
+            if let host = location?.shownHost {
                 return "\(label): the server redirected to \(host), which Pondping didn't follow."
             }
             return "\(label): the server answered \(status)."
@@ -428,7 +432,7 @@ struct MessageDetailView: View {
     nonisolated static func confirmation(for action: NtfyAction) -> String {
         let request = action.httpRequest()
         let method = request?.httpMethod ?? "POST"
-        let host = request?.url?.host() ?? action.url ?? ""
+        let host = request?.url?.shownHost ?? "an unknown address"
         return "Sends a \(method) request to \(host)."
     }
 
@@ -461,7 +465,7 @@ private struct FlowingButtons: View {
 
     private var buttons: some View {
         ForEach(Array(actions.enumerated()), id: \.offset) { index, action in
-            Button(action.label) { perform(action) }
+            Button(action.label.text) { perform(action) }
                 .buttonStyle(.borderedProminent)
                 .accessibilityIdentifier("detail.action.\(index)")
         }

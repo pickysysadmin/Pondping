@@ -44,7 +44,7 @@ struct AttachmentSection: View {
                         .clipShape(.rect(cornerRadius: Metrics.cornerRadius * 2))
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Image: \(attachment.name)")
+                .accessibilityLabel("Image: \(attachment.name.text)")
                 .accessibilityHint("Opens the image full screen.")
                 .accessibilityIdentifier("detail.attachment.image")
             }
@@ -54,7 +54,7 @@ struct AttachmentSection: View {
                     .foregroundStyle(Palette.secondaryText)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: Spacing.tight) {
-                    Text(attachment.name)
+                    Text(attachment.name.text)
                         .font(typography.detailBody)
                         .foregroundStyle(Palette.primaryText)
                         .lineLimit(1)

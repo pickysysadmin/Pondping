@@ -3,6 +3,8 @@
 Written 2026-12-22. The fourth audit's findings about addresses and text from links, servers,
 publishers and the relay.
 
+`boundedName` is now `ForeignName`, and the host rule is `URL.shownHost` (#115, `73-foreign-names.md`).
+
 ## Escaped hosts in a server address
 
 The audit expected `https://ntfy%2Esh` to be stored as written, so `isNtfySH` would miss it and

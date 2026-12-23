@@ -258,8 +258,7 @@ nonisolated struct NtfyServerConfig: Decodable, Sendable, Equatable {
 ///
 /// Decoding is lossy per entry, like `NtfyClient.decodePoll`: one entry
 /// that doesn't decode is skipped rather than hiding the rest. At most
-/// `maxEntries` are read, and a display name is cut to
-/// `maxDisplayNameLength`.
+/// `maxEntries` are read, and a display name is a `ForeignName`.
 nonisolated struct NtfyAccount: Decodable, Sendable, Equatable {
 
     /// One saved subscription as the server sent it.
@@ -267,12 +266,12 @@ nonisolated struct NtfyAccount: Decodable, Sendable, Equatable {
         /// Which server the web app subscribed on. Reported, not trusted.
         var baseURL: String
         var topic: String
-        var displayName: String?
+        var displayName: ForeignName?
 
         init(baseURL: String, topic: String, displayName: String? = nil) {
             self.baseURL = baseURL
             self.topic = topic
-            self.displayName = NtfyAccount.boundedName(displayName)
+            self.displayName = ForeignName(displayName)
         }
 
         private enum CodingKeys: String, CodingKey {
@@ -303,15 +302,6 @@ nonisolated struct NtfyAccount: Decodable, Sendable, Equatable {
     /// topics than this is far past what a sidebar is for, and the cap keeps
     /// a hostile list from filling the import sheet and the store (#54).
     static let maxEntries = 500
-
-    /// A display name longer than this is cut. It's shown in the sidebar,
-    /// on one or two lines, so nothing past it would be read anyway.
-    static let maxDisplayNameLength = 128
-
-    /// The same cut in Unicode scalars, because one `Character` can hold any
-    /// number of combining marks (#86). Room for 128 joined emoji such as a
-    /// family of four, which is 7 scalars.
-    static let maxDisplayNameScalars = 1024
 
     /// Longer than any server address a reader would type.
     static let maxBaseURLBytes = 2048
@@ -360,27 +350,6 @@ nonisolated struct NtfyAccount: Decodable, Sendable, Equatable {
             kept.append(entry)
         }
         return (kept, elsewhere)
-    }
-
-    /// Trimmed, on one line, with control characters and the ones that
-    /// reorder text (#93) gone, and cut to
-    /// `maxDisplayNameLength` characters and `maxDisplayNameScalars` scalars.
-    /// Empty becomes nil, so the topic is shown, as for a typed name. For
-    /// every name somebody else chose: an account's, or a link's (#86).
-    static func boundedName(_ name: String?) -> String? {
-        guard let name else { return nil }
-        var scalars = String.UnicodeScalarView()
-        for scalar in name.removingBidiControls.unicodeScalars {
-            if scalar.properties.generalCategory == .control || CharacterSet.newlines.contains(scalar) {
-                scalars.append(" ")
-            } else {
-                scalars.append(scalar)
-            }
-        }
-        let trimmed = String(scalars).trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return nil }
-        let cut = String(String.UnicodeScalarView(trimmed.unicodeScalars.prefix(maxDisplayNameScalars)))
-        return String(cut.prefix(maxDisplayNameLength))
     }
 
     private enum CodingKeys: String, CodingKey {

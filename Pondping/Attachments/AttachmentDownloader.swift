@@ -418,7 +418,7 @@ final class AttachmentDownloader {
                     try await withDeadline(deadline, operation: fetch)
                 }
             }
-            let path = AttachmentFiles.relativePath(for: id, name: attachment.name, type: attachment.type)
+            let path = AttachmentFiles.relativePath(for: id, name: attachment.name.text, type: attachment.type)
             // A removal still running may name this path: the file this one
             // replaces, or one retention took before the reader tapped.
             await finishRemovals()

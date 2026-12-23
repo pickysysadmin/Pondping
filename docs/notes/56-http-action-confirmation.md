@@ -4,6 +4,9 @@ Audit 4 found two ways a publisher could make the confirmation for an `http`
 action misleading. Both are now closed in `NtfyAction.httpRequest()`, which
 builds the request the confirmation describes.
 
+Since #115 that sentence is the dialog's title, with the label below it, so a label can't push the host
+out of view (`73-foreign-names.md`).
+
 ## The method (F-4a2b291ca2, F-a90e260fd4)
 
 The confirmation reads "Sends a *METHOD* request to *host*.", and `URLRequest`

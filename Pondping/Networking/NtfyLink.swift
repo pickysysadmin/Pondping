@@ -34,12 +34,12 @@ nonisolated struct NtfyLink: Sendable, Hashable, Identifiable {
     let server: NtfyServerURL
     let topic: String
     /// From `?display=`, or nil when absent or blank. Whoever wrote the link
-    /// chose it, so it's held to `NtfyAccount.boundedName` (#86).
-    let displayName: String?
+    /// chose it, so it's a `ForeignName` (#86).
+    let displayName: ForeignName?
 
     var id: String { server.string + "/" + topic }
 
-    init(server: NtfyServerURL, topic: String, displayName: String? = nil) {
+    init(server: NtfyServerURL, topic: String, displayName: ForeignName? = nil) {
         self.server = server
         self.topic = topic
         self.displayName = displayName
@@ -93,7 +93,7 @@ nonisolated struct NtfyLink: Sendable, Hashable, Identifiable {
 
         // Bounded here, not when it's stored, so the name in the sheet's
         // field is the one the reader confirms (#86).
-        self.init(server: server, topic: topic, displayName: NtfyAccount.boundedName(query["display"]))
+        self.init(server: server, topic: topic, displayName: ForeignName(query["display"]))
     }
 
     /// A refused part of the link, as its message quotes it: decoded, and held
@@ -101,7 +101,7 @@ nonisolated struct NtfyLink: Sendable, Hashable, Identifiable {
     /// it (#98, F-4a91a1f4bb). One that decodes to nothing visible stays
     /// encoded, so the message still says what was wrong.
     private static func shown(_ part: String) -> String {
-        NtfyAccount.boundedName(part.removingPercentEncoding) ?? NtfyAccount.boundedName(part) ?? ""
+        (ForeignName(part.removingPercentEncoding) ?? ForeignName(part))?.text ?? ""
     }
 
     /// Paths an ntfy server serves its own pages and API from, which its

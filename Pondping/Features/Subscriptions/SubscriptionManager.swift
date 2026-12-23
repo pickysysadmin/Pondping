@@ -66,12 +66,12 @@ nonisolated struct ConnectionCheck: Sendable, Equatable {
             return "For instant push, this address must match base-url in the server's server.yml exactly, including any port."
         }
         guard let acceptedBaseURL else {
-            let name = NtfyAccount.boundedName((try? NtfyServerURL(reportedBaseURL))?.string)
+            let name = ForeignName((try? NtfyServerURL(reportedBaseURL))?.string)
             let claim = name.map { "This server calls itself \($0), which" } ?? "This server reports an address that"
             return "\(claim) isn't the address you added, so Pondping ignores it. For instant push, add the server at the address that base-url gives in its server.yml."
         }
         guard acceptedBaseURL.trimmingTrailingSlashes == url.string else {
-            return "This server calls itself \(NtfyAccount.boundedName(acceptedBaseURL) ?? url.string). Pondping will use that address for push, so make sure it's right."
+            return "This server calls itself \(ForeignName(acceptedBaseURL)?.text ?? url.string). Pondping will use that address for push, so make sure it's right."
         }
         return nil
     }
@@ -402,7 +402,7 @@ final class SubscriptionManager {
                 }
                 if Task.isCancelled || lanes.isClosed(serverID) { break }
                 let subscription = try await subscriptions.addSubscription(topic: entry.topic, serverID: serverID)
-                if let name = NtfyAccount.boundedName(entry.displayName) {
+                if let name = entry.displayName?.text {
                     try await subscriptions.rename(subscriptionID: subscription.id, to: name)
                 }
                 added.append(subscription)

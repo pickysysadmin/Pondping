@@ -67,7 +67,9 @@ struct SettledValuesTests {
         #expect(NtfyClient.maxSingleLines == 64)
         #expect(NtfyClient.maxBufferedStreamLines == 64)
         #expect(NtfyAccount.maxEntries == 500)
-        #expect(NtfyAccount.maxDisplayNameLength == 128)
+        #expect(ForeignName.maxLength == 128)
+        #expect(ForeignName.maxFileNameLength == 256)
+        #expect(ForeignName.maxScalars == 1024)
     }
 
     @Test("How long one server may take (#81)")

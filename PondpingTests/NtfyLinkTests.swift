@@ -41,7 +41,7 @@ struct NtfyLinkTests {
         let parsed = try NtfyLink(parsing: link)
         #expect(parsed.server.string == server)
         #expect(parsed.topic == topic)
-        #expect(parsed.displayName == displayName)
+        #expect(parsed.displayName?.text == displayName)
     }
 
     @Test("A URL from the system parses as its text does")
@@ -57,11 +57,11 @@ struct NtfyLinkTests {
     @Test("F-af8100944a: a link's display name is bounded as an account's is")
     func displayNameIsBounded() throws {
         func name(_ display: String) throws -> String? {
-            try NtfyLink(parsing: "ntfy://example.com/mytopic?display=" + display).displayName
+            try NtfyLink(parsing: "ntfy://example.com/mytopic?display=" + display).displayName?.text
         }
         #expect(try name("%20Line%20one%0Aline%00two%0D%0A") == "Line one line two")
         #expect(try name("%00%0A%00") == nil, "nothing left is no name")
-        #expect(try name(String(repeating: "a", count: 100_000)) == String(repeating: "a", count: NtfyAccount.maxDisplayNameLength))
+        #expect(try name(String(repeating: "a", count: 100_000)) == String(repeating: "a", count: ForeignName.maxLength))
         let pasted = try NtfyLink(parsing: "https://example.com/mytopic?display=One%0ATwo")
         #expect(pasted.displayName == "One Two", "a pasted web address takes the same path")
     }
@@ -128,7 +128,7 @@ struct NtfyLinkTests {
             try NtfyLink(parsing: "ntfy://ntfy.example.com/Long%20text%0A%E2%80%AEx")
         }
         let long = String(repeating: "a", count: 5_000)
-        let cut = String(repeating: "a", count: NtfyAccount.maxDisplayNameLength)
+        let cut = String(repeating: "a", count: ForeignName.maxLength)
         #expect(throws: NtfyLinkError.invalidTopic(cut)) { try NtfyLink(parsing: "ntfy://ntfy.example.com/" + long) }
         #expect(throws: NtfyLinkError.unsupportedScheme(cut)) { try NtfyLink(parsing: long + "://ntfy.example.com/x") }
         #expect(throws: NtfyLinkError.invalidTopic("%0A")) { try NtfyLink(parsing: "ntfy://ntfy.example.com/%0A") }

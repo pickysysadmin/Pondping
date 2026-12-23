@@ -262,7 +262,7 @@ struct StorageCapTests {
         #expect(stored.tags.allSatisfy { $0.utf8.count <= StoredMessageLimits.tagBytes })
         #expect(stored.click == nil && stored.icon == nil, "a URL is dropped, not cut")
         #expect(stored.actions.isEmpty, "the first few huge actions don't fit, and the rest aren't looked at")
-        #expect(stored.attachment?.name.utf8.count ?? .max <= StoredMessageLimits.nameBytes)
+        #expect(stored.attachment?.name.text.utf8.count ?? .max <= StoredMessageLimits.nameBytes)
         #expect(stored.attachment?.type == nil)
 
         // An attachment URL past the cap is dropped with its attachment.

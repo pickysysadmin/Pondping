@@ -145,7 +145,7 @@ nonisolated struct PushAttachmentLoader: Sendable {
                 maxBytes: maxBytes,
                 to: temporary
             )
-            let path = AttachmentFiles.relativePath(for: message.id, name: attachment.name, type: attachment.type)
+            let path = AttachmentFiles.relativePath(for: message.id, name: attachment.name.text, type: attachment.type)
             let installed = try files.install(temporary, at: path)
             let recorded = try await messages.setAttachmentLocalPath(path, id: message.id, attachmentURL: attachment.url)
             guard recorded else {

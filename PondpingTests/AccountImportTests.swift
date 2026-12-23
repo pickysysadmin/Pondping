@@ -101,12 +101,15 @@ struct AccountImportTests {
                 == NtfyAccount.maxEntries)
     }
 
+    /// `ForeignName("…")` with a literal is Swift's literal initializer.
+    private func clean(_ raw: String) -> String? { ForeignName(raw)?.text }
+
     @Test("A display name is put on one line, trimmed and cut")
     func boundedName() {
-        #expect(NtfyAccount.boundedName("  Line one\nline\u{0}two\r\n ") == "Line one line two")
-        #expect(NtfyAccount.boundedName("   ") == nil)
-        #expect(NtfyAccount.boundedName(String(repeating: "é", count: 1000))?.count == NtfyAccount.maxDisplayNameLength)
-        #expect(NtfyAccount.boundedName("👨‍👩‍👧 Family") == "👨‍👩‍👧 Family", "a joiner isn't a control character")
+        #expect(clean("  Line one\nline\u{0}two\r\n ") == "Line one line two")
+        #expect(clean("   ") == nil)
+        #expect(clean(String(repeating: "é", count: 1000))?.count == ForeignName.maxLength)
+        #expect(clean("👨‍👩‍👧 Family") == "👨‍👩‍👧 Family", "a joiner isn't a control character")
     }
 
     /// Found in #86: any number of combining marks is one `Character`, so the
@@ -115,10 +118,10 @@ struct AccountImportTests {
     func boundedNameCombiningMarks() throws {
         let stacked = "a" + String(repeating: "\u{301}", count: 100_000)
         #expect(stacked.count == 1)
-        let name = try #require(NtfyAccount.boundedName(stacked))
-        #expect(name.unicodeScalars.count == NtfyAccount.maxDisplayNameScalars)
-        let families = String(repeating: "👨‍👩‍👧‍👦", count: NtfyAccount.maxDisplayNameLength)
-        #expect(NtfyAccount.boundedName(families) == families, "a full-length name of joined emoji is kept whole")
+        let name = try #require(ForeignName(stacked)?.text)
+        #expect(name.unicodeScalars.count == ForeignName.maxScalars)
+        let families = String(repeating: "👨‍👩‍👧‍👦", count: ForeignName.maxLength)
+        #expect(clean(families) == families, "a full-length name of joined emoji is kept whole")
     }
 
     // MARK: The added origin

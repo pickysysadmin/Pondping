@@ -370,14 +370,14 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   - I21 A link parses locally to one server and exactly one valid, non-reserved topic; only `ntfy`, `https` and
     `http`, with no user info or fragment; its display name is put on one line and cut to 128 characters and
     1,024 Unicode scalars (#86). Enforced: `Pondping/Networking/NtfyLink.swift` `NtfyLink.init(parsing:)`;
-    `Pondping/Networking/NtfyServer.swift` `boundedName`.
+    `Pondping/Networking/UntrustedText.swift` `ForeignName`.
   - I22 Opening a link only records `linkRequest`; nothing is added or contacted until the reader taps. Enforced:
     `Pondping/App/AppEnvironment.swift` `openLink`; `Pondping/App/RootView.swift` (`onOpenURL`).
   - I28 Topics from the server's account (`GET /v1/account`) are offered only when their `base_url` has the
     added address's scheme, host and port; at most 500 entries are read, each topic passes I2, a display name
     is cut to 128 characters, nothing in an entry creates a server or chooses a host, and none is subscribed
     without the reader's tap (#79). Enforced: `Pondping/Networking/NtfyServer.swift` `NtfyAccount.topics(on:)`,
-    `NtfyAccount.init(from:)`, `boundedName`; `Pondping/Features/Subscriptions/SubscriptionManager.swift`
+    `NtfyAccount.init(from:)`, `ForeignName`; `Pondping/Features/Subscriptions/SubscriptionManager.swift`
     `accountImport`, `importTopics`.
 - sinks: server and subscription creation, the requests Test, Add and Subscribe make.
 
@@ -463,12 +463,17 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   `scripts/check-network-rules.sh` (run by scripts/run-tests.sh before every unit run) fails on any other
   URLSession read, `Data(contentsOf:)` or non-literal `Duration` without a `// network-rule:` reason;
   `PondpingTests/HostileServerTests.swift` and the tests it points to pin each case (#55).
-- G5 A name somebody else chose is shown without the characters that reorder the text around it (U+202A–202E,
-  U+2066–2069): an attachment's name, an action's label, and a topic name from a link or an account (#93).
-  An external attachment's host is shown with its percent escapes, a server's reported `base_url` only as a
-  parsed address, and a relay's error only as a short code (#98). Enforced: `Pondping/Networking/UntrustedText.swift` `removingBidiControls`;
-  `Pondping/Persistence/Snapshots.swift` `AttachmentSnapshot`; `Pondping/Networking/NtfyMessage.swift`
-  `NtfyAction`; `Pondping/Networking/NtfyServer.swift` `boundedName`;
-  `Pondping/Attachments/AttachmentPolicy.swift` `shownHost`;
+- G5 A short name somebody else chose is a `ForeignName`, which is made only by cleaning: one line, without
+  control characters or the ones that reorder the text around it (U+202A–202E, U+2066–2069), and at most 128
+  characters (256 for a file's name) and 1,024 Unicode scalars (#93, #115). A message's title, body and tags
+  aren't names (N11). A host from a URL is shown only by `URL.shownHost`, with its percent escapes and
+  nothing removed, and the `http` confirmation shows it above the action's label (#98, #115). A server's
+  reported `base_url` is shown only as a parsed address, and a relay's error only as a short code (#98).
+  Enforced: `Pondping/Networking/UntrustedText.swift` `ForeignName`, `shownHost`;
+  `Pondping/Persistence/Snapshots.swift` `AttachmentSnapshot`, `customDisplayName`;
+  `Pondping/Networking/NtfyMessage.swift` `NtfyAction`, `NtfyAttachment`;
+  `Pondping/Networking/NtfyServer.swift` `ForeignName`; `Pondping/Networking/NtfyLink.swift` `ForeignName`;
+  `Pondping/Features/Messages/MessageDetailView.swift` `confirmation`;
+  `Pondping/Attachments/AttachmentPolicy.swift` `shownHost`; `scripts/check-decisions.sh`;
   `Pondping/Features/Subscriptions/SubscriptionManager.swift` `pushWarning`; `Pondping/Push/RelayClient.swift`
   `errorCode`.

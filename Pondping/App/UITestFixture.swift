@@ -262,7 +262,7 @@ enum UITestFixture {
               let png = generatedPNG() else { return }
         let temporary = URL.temporaryDirectory.appending(path: "fixture-\(UUID().uuidString).png")
         try png.write(to: temporary)
-        let path = AttachmentFiles.relativePath(for: id, name: attachment.name, type: attachment.type)
+        let path = AttachmentFiles.relativePath(for: id, name: attachment.name.text, type: attachment.type)
         try files.install(temporary, at: path)
         try await store.setAttachmentLocalPath(path, id: id, attachmentURL: attachment.url)
     }
@@ -380,8 +380,10 @@ enum UITestFixture {
             let open = #"{"action":"view","label":"Open","url":"https://pond.example/item/\#(index)"}"#
             // One `http` action, for the test that a tap alone sends nothing
             // (#108). `.example` never resolves, so nothing goes out even if
-            // that breaks.
-            let restart = #",{"action":"http","label":"Restart","url":"https://pond.example/restart"}"#
+            // that breaks. Its label tries to push the host out of the
+            // confirmation (#115).
+            let breaks = String(repeating: #"\n"#, count: 60)
+            let restart = #",{"action":"http","label":"Restart\#(breaks)the pond","url":"https://pond.example/restart"}"#
             fields.append(#""actions":[\#(open)\#(id == httpActionID ? restart : "")]"#)
         case 3:
             // No real host: nothing in a UI-test run may reach the network.

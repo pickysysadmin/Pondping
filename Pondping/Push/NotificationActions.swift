@@ -56,7 +56,7 @@ nonisolated enum NotificationActions {
     }
 
     static func categoryIdentifier(for actions: [NtfyAction]) -> String {
-        let labels = viewActions(actions).map(\.label)
+        let labels = viewActions(actions).map(\.label.text)
         guard !labels.isEmpty else { return messageCategory }
         // Each label goes in after its length. With a separator alone, a label
         // published as JSON could hold the separator, so ["A<sep>B", "C"] got
