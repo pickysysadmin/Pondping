@@ -89,6 +89,18 @@ nonisolated struct NtfyServerURL: Sendable, Hashable, Codable, CustomStringConve
         Origin(self) == Origin(other)
     }
 
+    /// The origin in one spelling, for naming what belongs to this server
+    /// whichever way its address was typed (#119). Never for a request.
+    ///
+    /// The address as it is when its port can't be read: `port` is nil then
+    /// too, and that server would share the default port's name.
+    var originString: String {
+        let origin = Origin(self)
+        let components = URLComponents(string: string)
+        if components?.port == nil, components?.rangeOfPort != nil { return string }
+        return "\(origin.scheme ?? "")://\(origin.host ?? ""):\(origin.port ?? 0)"
+    }
+
     /// Whether this is ntfy.sh in any spelling: by host, ignoring the scheme,
     /// the port and a rooted name's trailing dot (#85, F-60e4618721). An exact
     /// match against `https://ntfy.sh` let `https://ntfy.sh:443` or

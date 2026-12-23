@@ -136,7 +136,7 @@ found, line numbers included. **Yes** marks the ones that now have a test.
 | `AttachmentStorage.freeSpaceFloor` | 1 GB |
 | `StoredMessageLimits`: body, title, tags, actions and the rest | 32 KiB, 1 KiB, 20, 8 |
 | `NtfyAccount`: entries, name length | 500, 128 |
-| `AlertedMessages.limit` | 1,000 |
+| `AlertedMessages.limit` (each topic, #119), `keptAfterRemoval` | 1,000, 30 days |
 | `MessageListModel.fetchLimit` | 500 |
 
 Already stated in a test, so left out: the 10,000 message cap, the 5 GB of attachments (through its
@@ -288,7 +288,7 @@ but that a tap alone sends nothing rested on a `tap-rule` comment. `MessageFlowT
 | Critical alerts: permission, and what drops an opt-in (#15) | `AppEnvironment` | Pinned: `AppWiringTests`, `check-decisions.sh` |
 | At most 200 topics, the relay's limit (#12) | `RelayTargets` | Pinned: `RelayTargetsTests`, `SettledValuesTests` |
 | A new relay replaces the old one (#85) | `PushRegistrar`, `SettingsView` | Partly pinned: `PushRegistrarTests`. The call from Settings is (39) |
-| A push alerts once (#106) | `AlertedMessages` | Pinned: `ReplayedPushTests` |
+| A push alerts once, and what the record forgets is never critical (#106, #119) | `AlertedMessages`, `SwiftDataStore` | Pinned: `ReplayedPushTests`, `check-decisions.sh` |
 | Menu bar extra's contents and login toggle (#21) | `MenuBarModel` | Pinned: `MenuBarTests` |
 | Services start with no window (#21) | `AppDelegate` | Unpinned (26) |
 | The app is hidden when opened at login (#21) | `AppDelegate` | Not testable: needs a real login |

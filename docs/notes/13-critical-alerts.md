@@ -53,8 +53,9 @@ the entitlement at risk, and with it every user who relies on it.
 11. **Once per message, and by the reader's current choices (#106).** A message that is
     already read, or has already alerted on this device, is never critical. The mute state
     and the opt-in are read after the fetch, not before. If the record of what has alerted
-    can't be read or written, the message isn't critical (`67-replayed-pushes.md`). Added
-    2026-12-22. It only narrows what the request described.
+    can't be read or written, the message isn't critical (`67-replayed-pushes.md`). Neither is
+    one the record may have forgotten (#119, `76-alert-record.md`). Added 2026-12-22 and
+    2026-12-23. It only narrows what the request described.
 
 `CriticalAlertsTests` pins rules 1–3, 9 and 10, and `ReplayedPushTests` rule 11. If a change makes one of those tests
 fail, the change is wrong unless this note is updated first, and if the change breaks a

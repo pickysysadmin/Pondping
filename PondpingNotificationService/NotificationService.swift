@@ -66,7 +66,7 @@ nonisolated final class NotificationService: UNNotificationServiceExtension {
             delivery.setOutcome("storeUnopened")
             return
         }
-        let store = SwiftDataStore(modelContainer: container)
+        let store = SwiftDataStore(modelContainer: container, alerted: .appGroup())
         probe.mark("store")
         let credentials = KeychainCredentialStore()
         let session = makeSession()

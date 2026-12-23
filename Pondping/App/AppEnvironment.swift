@@ -274,7 +274,10 @@ final class AppEnvironment {
         }
         self.container = built
         self.startupFailure = failure
-        let store = SwiftDataStore(modelContainer: built)
+        // Only with the real store: a test run's topics, or the empty fallback's,
+        // aren't the ones the record is about (#119).
+        let alerted: AlertedMessages? = if case .appGroup = wanted, failure == nil { .appGroup() } else { nil }
+        let store = SwiftDataStore(modelContainer: built, alerted: alerted)
         self.store = store
 
         let storage = defaultsSuite.flatMap(UserDefaultsSettingsStore.init(suiteName:))

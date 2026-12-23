@@ -93,14 +93,21 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     /// it can hold. Tests lower it.
     nonisolated let clearsPerTopic: Int
 
+    /// Told what this store forgets, so a message it no longer knows was read
+    /// or alerted can't pass for new (#119). No default, so a caller can't
+    /// leave it out by accident. Nil in most tests.
+    nonisolated let alerted: AlertedMessages?
+
     init(
         modelContainer: ModelContainer,
+        alerted: AlertedMessages?,
         now: @escaping @Sendable () -> Date = { .now },
         tombstonesPerTopic: Int = RetentionRules.defaultMessagesPerTopic,
         pageSize: Int = ModelContext.defaultPageSize,
         clearsPerTopic: Int = RetentionRules.defaultMessagesPerTopic
     ) {
         self.clearsPerTopic = clearsPerTopic
+        self.alerted = alerted
         self.modelContainer = modelContainer
         self.now = now
         self.tombstonesPerTopic = tombstonesPerTopic
@@ -174,7 +181,8 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         )
         var result = RemovalResult()
         for subscription in subscriptions {
-            result.merge(try deleteMessages(subscriptionID: subscription.id, leavesTombstones: false))
+            try recordRemoval(of: subscription)
+            result.merge(try deleteMessages(subscriptionID: subscription.id, leaves: .nothing))
             try deletePendingClears(subscriptionID: subscription.id)
             try deleteTombstones(subscriptionID: subscription.id)
             modelContext.delete(subscription)
@@ -224,7 +232,8 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
 
     @discardableResult
     func deleteSubscription(id: UUID) throws -> RemovalResult {
-        let result = try deleteMessages(subscriptionID: id, leavesTombstones: false)
+        if let subscription = try fetchSubscription(id) { try recordRemoval(of: subscription) }
+        let result = try deleteMessages(subscriptionID: id, leaves: .nothing)
         try deletePendingClears(subscriptionID: id)
         try deleteTombstones(subscriptionID: id)
         let subscriptionID = id
@@ -334,6 +343,13 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
                 // added. It's new content, so it's unread again, and it counts
                 // as new for the extension, which should show it.
                 known.removeValue(forKey: row.ntfyID)
+                // Sent in the same second, it may be the older one, replayed
+                // (`isSuperseded` can't tell). The reader has read what came
+                // after it, so it isn't critical (#119).
+                if row.isRead, message.time == row.orderTime {
+                    let sent = AlertedMessages.Sent(time: row.time, originalTime: row.originalTime)
+                    _ = try recordForgotten(sent, subscriptionID: subscriptionID)
+                }
                 row.ntfyID = message.id
                 if let path = row.apply(message, latestTime: latestTime) { result.supersededAttachmentPaths.append(path) }
                 storedTime = row.time
@@ -636,12 +652,18 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         // back one republished in that second, and losing a message is worse
         // than an old one returning.
         let floor = try fetchSubscription(subscriptionID)?.newestMessageTime.map(tombstoneFloor) ?? .distantPast
+        let unpassed = rows.filter { $0.orderTime >= floor }
         try writeTombstones(
-            for: rows.filter { row in
-                row.orderTime >= floor && deletedAt[row.sequenceID].map { row.orderTime < $0 } ?? false
-            },
+            for: unpassed.filter { row in deletedAt[row.sequenceID].map { row.orderTime < $0 } ?? false },
             deletedAt: .now, awaitsServerDelete: false
         )
+        // The ones that can come back, so not critical if they do (#119).
+        // Deleted even if that can't be recorded: the server says they're gone.
+        let untombstoned = unpassed.filter { row in deletedAt[row.sequenceID] == row.orderTime }
+        if let time = untombstoned.map(\.time).max() {
+            let newest = AlertedMessages.Sent(time: time, originalTime: untombstoned.compactMap(\.originalTime).max())
+            _ = try recordForgotten(newest, subscriptionID: subscriptionID)
+        }
         let paths = rows.compactMap(\.attachmentLocalPath)
         for row in rows { modelContext.delete(row) }
         try modelContext.save()
@@ -887,6 +909,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
             result.attachmentLocalPaths += try clearAgedOutPaths(before: cutoff, readOnly: readOnly)
         }
         try modelContext.save()
+        try alerted?.removeExpired(followed: Set(fetchSubscriptions().compactMap(alertTopicKey)))
         return result
     }
 
@@ -993,6 +1016,8 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     /// the topic was full, with no bound (F-c141321c79). A trimmed row behind
     /// the marker is kept out by `upsert`. One in the marker's own second
     /// that comes back is the oldest of the topic and goes at the next trim.
+    /// It comes back unread, so the alert record is told first (#119,
+    /// X-46b70fe351). If that fails, nothing is trimmed until the next write.
     ///
     /// **Ties go by identity (#72).** A strict `<` keeps every message in the
     /// boundary's second. The server picks `time`, so a flood that gives every
@@ -1024,7 +1049,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
             // the excess, so every one of them goes.
             let cutoff = try modelContext.fetch(oldestKept).first?.time ?? .distantFuture
             result.merge(try deleteMessages(
-                subscriptionID: subscriptionID, olderThan: cutoff, readOnly: readOnly, leavesTombstones: false
+                subscriptionID: subscriptionID, olderThan: cutoff, readOnly: readOnly, leaves: .forgottenTime
             ))
 
             let tied = try excessCount()
@@ -1045,11 +1070,22 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
             for start in stride(from: 0, to: ids.count, by: Self.fetchBatchSize) {
                 let batch = Array(ids[start..<min(start + Self.fetchBatchSize, ids.count)])
                 result.merge(try deleteMessages(
-                    subscriptionID: subscriptionID, ntfyIDs: batch, readOnly: readOnly, leavesTombstones: false
+                    subscriptionID: subscriptionID, ntfyIDs: batch, readOnly: readOnly, leaves: .forgottenTime
                 ))
             }
         }
         return result
+    }
+
+    /// What a bulk delete leaves, so a message it took can't come back as a
+    /// new one.
+    private enum Trace {
+        /// Retention and Delete All Read.
+        case tombstones
+        /// The cap: only the alert record's forgotten-through time.
+        case forgottenTime
+        /// A removed topic, which `recordRemoval` has covered.
+        case nothing
     }
 
     /// Deletes a subscription's messages: all of them, only those older than
@@ -1062,7 +1098,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     /// fine here: every public method saves before it returns, so there are no
     /// pending changes when this runs.
     ///
-    /// With `leavesTombstones` (retention and Delete All Read), a deleted
+    /// With `.tombstones` (retention and Delete All Read), a deleted
     /// message the marker hasn't passed by `lateArrivalAllowance` gets a
     /// tombstone, for the same reason a reader's delete does (#42): a push put it there, and the next
     /// catch-up would fetch it again. Usually none: the marker is normally
@@ -1072,7 +1108,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         olderThan cutoff: Date? = nil,
         ntfyIDs: [String]? = nil,
         readOnly: Bool = false,
-        leavesTombstones: Bool = true
+        leaves trace: Trace = .tombstones
     ) throws -> RemovalResult {
         let anyAge = cutoff == nil
         let cutoff = cutoff ?? .distantPast
@@ -1088,11 +1124,16 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         let count = try modelContext.fetchCount(FetchDescriptor(predicate: predicate))
         guard count > 0 else { return RemovalResult() }
 
+        if trace == .forgottenTime, let newest = try newestSent(matching: predicate),
+           try !recordForgotten(newest, subscriptionID: subscriptionID) {
+            return RemovalResult()
+        }
+
         // Written and saved before the delete, a page at a time (#117), so if
         // the app stops anywhere in between, no message is gone without its
         // tombstone. One for a message that's still stored holds nothing back.
         // Saved also because a batch delete only sees saved rows.
-        if leavesTombstones {
+        if trace == .tombstones {
             let marker = try fetchSubscription(subscriptionID)?.newestMessageTime
             let anyTime = marker == nil
             let since = marker.map(tombstoneFloor) ?? .distantPast
@@ -1226,8 +1267,76 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
             sortBy: [SortDescriptor(\.messageTime), SortDescriptor(\.sequenceID)]
         )
         oldest.fetchLimit = excess
-        oldest.propertiesToFetch = [\.messageTime]
-        for tombstone in try modelContext.fetch(oldest) { modelContext.delete(tombstone) }
+        oldest.propertiesToFetch = [\.messageTime, \.originalTime]
+        let dropped = try modelContext.fetch(oldest)
+        // Without its tombstone a message can come back unread, so the alert
+        // record is told first (#119). If that fails, they stay for now.
+        let newest = AlertedMessages.Sent(
+            time: dropped.map(\.messageTime).max() ?? .distantPast,
+            originalTime: dropped.compactMap(\.originalTime).max()
+        )
+        guard try recordForgotten(newest, subscriptionID: subscriptionID) else { return }
+        for tombstone in dropped { modelContext.delete(tombstone) }
+    }
+
+    // MARK: The alert record (#119)
+
+    /// The topic's name in the alert record.
+    private func alertTopicKey(_ subscription: Subscription) -> String? {
+        guard let address = try? fetchServer(subscription.serverID)?.baseURL,
+              let server = try? NtfyServerURL(address) else { return nil }
+        return AlertedMessages.topicKey(server: server, topic: subscription.topic)
+    }
+
+    /// Tells the alert record that messages up to `newest` are about to be
+    /// forgotten. False when it couldn't be written down.
+    private func recordForgotten(_ newest: AlertedMessages.Sent, subscriptionID: UUID) throws -> Bool {
+        guard let alerted, let key = try fetchSubscription(subscriptionID).flatMap(alertTopicKey) else { return true }
+        return alerted.forget(through: newest, topic: key)
+    }
+
+    /// Everything known about a topic goes with it: its rows, its tombstones
+    /// and its marker, which stands for what was deleted before them. Added
+    /// again, it would take them all for new (X-d49a274632). The topic is
+    /// removed even if this can't be written down: the reader asked for that.
+    private func recordRemoval(of subscription: Subscription) throws {
+        guard let alerted, let key = alertTopicKey(subscription) else { return }
+        let id = subscription.id
+        var newestTombstone = FetchDescriptor<DeletedMessage>(
+            predicate: #Predicate { $0.subscriptionID == id },
+            sortBy: [SortDescriptor(\.messageTime, order: .reverse)]
+        )
+        newestTombstone.fetchLimit = 1
+        var futureTombstone = FetchDescriptor<DeletedMessage>(
+            predicate: #Predicate { $0.subscriptionID == id && $0.originalTime != nil },
+            sortBy: [SortDescriptor(\.originalTime, order: .reverse)]
+        )
+        futureTombstone.fetchLimit = 1
+        let rows = try newestSent(matching: #Predicate { $0.subscriptionID == id })
+        let times = [
+            rows?.time, subscription.newestMessageTime, try modelContext.fetch(newestTombstone).first?.messageTime,
+        ].compactMap(\.self)
+        let originalTimes = [
+            rows?.originalTime, try modelContext.fetch(futureTombstone).first?.originalTime,
+        ].compactMap(\.self)
+        let newest = times.max().map { AlertedMessages.Sent(time: $0, originalTime: originalTimes.max()) }
+        _ = alerted.forget(through: newest, topic: key, isRemoved: true)
+    }
+
+    /// The newest time, and the newest original time, of the rows matching
+    /// `predicate`. They can be two different rows'.
+    private func newestSent(matching predicate: Predicate<Message>) throws -> AlertedMessages.Sent? {
+        var newest = FetchDescriptor(predicate: predicate, sortBy: [SortDescriptor(\.time, order: .reverse)])
+        newest.fetchLimit = 1
+        newest.propertiesToFetch = [\.time]
+        guard let time = try modelContext.fetch(newest).first?.time else { return nil }
+        var future = FetchDescriptor<Message>(
+            predicate: #Predicate { predicate.evaluate($0) && $0.originalTime != nil },
+            sortBy: [SortDescriptor(\.originalTime, order: .reverse)]
+        )
+        future.fetchLimit = 1
+        future.propertiesToFetch = [\.originalTime]
+        return AlertedMessages.Sent(time: time, originalTime: try modelContext.fetch(future).first?.originalTime)
     }
 
     /// The oldest message time tombstones have to cover, for a topic whose

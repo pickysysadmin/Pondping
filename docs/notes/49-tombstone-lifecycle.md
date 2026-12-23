@@ -12,6 +12,9 @@ server's `message_delete` leaves one there too.
 **Changed by #116** (`74-future-times.md`): the marker's time is limited to the device's clock plus 30 s,
 so the check is never off. "Not while the marker is in the future" below is gone.
 
+**Changed by #119** (`76-alert-record.md`): a trim, and a tombstone dropped past the ceiling, first tell the
+alert record, because the message can come back unread.
+
 ## The rule: behind the marker and not stored means removed
 
 The tombstones from #42 expire once the `since=` marker passes them, because "a `since=` poll

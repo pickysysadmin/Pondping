@@ -49,7 +49,7 @@ struct ExtensionMemoryTests {
 
     @Test("The push handler reports each step it gets through")
     func handlerCheckpoints() async throws {
-        let store = SwiftDataStore(modelContainer: try PondpingSchema.container(.inMemory), now: { TestDate.storeNow })
+        let store = SwiftDataStore(modelContainer: try PondpingSchema.container(.inMemory), alerted: nil, now: { TestDate.storeNow })
         let server = try await store.addServer(try NtfyServerURL("https://ntfy.example.com"), authKind: .none, usesRelay: true)
         _ = try await store.addSubscription(topic: "alerts", serverID: server.id)
         let steps = Recorder()

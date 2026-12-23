@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import Synchronization
 import Testing
 import UserNotifications
 @testable import Pondping
@@ -18,15 +19,16 @@ struct ReplayedPushTests {
     let store: SwiftDataStore
     let app: SwiftDataStore
     let subscription: SubscriptionSnapshot
-    let record = AlertedMessages(storage: InMemorySettingsStore())
+    let record: AlertedMessages
     let quietened = Recorder()
 
     init() async throws {
         file = try TemporaryStoreFile()
-        app = try file.makeStore()
+        record = file.alertRecord()
+        app = try file.makeStore(alerted: record)
         let server = try await app.addServer(try NtfyServerURL("https://ntfy.example.com"), authKind: .none, usesRelay: true)
         subscription = try await app.addSubscription(topic: "alerts", serverID: server.id)
-        store = try file.makeStore()
+        store = try file.makeStore(alerted: record)
     }
 
     private var id: MessageID { MessageID(subscriptionID: subscription.id, ntfyID: "abcDEF123456") }
@@ -121,10 +123,13 @@ struct ReplayedPushTests {
 
     // THREAT-MODEL I10
     @Test("Without a working record a push keeps its priority's loudness but isn't critical")
-    func noRecord() async {
+    func noRecord() async throws {
         defer { file.remove() }
         #expect(level(await push(alerted: nil)) == .timeSensitive)
-        #expect(level(await push(alerted: AlertedMessages(storage: DroppingSettingsStore()))) == .timeSensitive)
+        // A file where the folder should be, so nothing can be written.
+        let blocked = file.directory.appending(path: "blocked")
+        try Data().write(to: blocked)
+        #expect(level(await push(alerted: AlertedMessages(directory: blocked))) == .timeSensitive)
     }
 
     // MARK: - X-eb05e1716b, F-775df0019b
@@ -213,39 +218,299 @@ struct ReplayedPushTests {
 
     // MARK: - The record
 
-    @Test("The record keeps the newest, per topic, and only the first claim is first")
-    func recordBounds() {
-        defer { file.remove() }
-        let topic = UUID()
-        func id(_ n: Int) -> MessageID { MessageID(subscriptionID: topic, ntfyID: "m\(n)") }
-        for n in 0..<AlertedMessages.limit { #expect(record.claim(id(n)) == .first) }
-        #expect(record.claim(id(0)) == .repeated)
-        #expect(record.claim(id(AlertedMessages.limit)) == .first)
-        #expect(!record.contains(id(0)))
-        #expect(record.contains(id(1)))
-        #expect(record.claim(MessageID(subscriptionID: UUID(), ntfyID: "m1")) == .first, "another server's topic")
+    /// A clock the test moves by hand.
+    private nonisolated final class Clock: Sendable {
+        private let date: Mutex<Date>
+        init(_ start: Date = TestDate.storeNow) { date = Mutex(start) }
+        var now: Date { date.withLock { $0 } }
+        func advance(_ seconds: TimeInterval) { date.withLock { $0 += seconds } }
     }
 
-    @Test("Of many copies at once, one is first")
-    func concurrentClaims() async {
-        defer { file.remove() }
-        let (record, id) = (record, id)
-        let firsts = await withTaskGroup(of: Bool.self) { group in
-            for _ in 0..<50 { group.addTask { @concurrent in record.claim(id) == .first } }
-            var count = 0
-            for await isFirst in group where isFirst { count += 1 }
-            return count
+    private nonisolated static func key(_ address: String = "https://ntfy.example.com", topic: String = "alerts") throws -> String {
+        AlertedMessages.topicKey(server: try NtfyServerURL(address), topic: topic)
+    }
+
+    private nonisolated static func sent(_ seconds: TimeInterval) -> AlertedMessages.Sent {
+        AlertedMessages.Sent(time: TestDate.reference.addingTimeInterval(seconds))
+    }
+
+    /// A message `seconds` after `message()`, fetched whatever the poll ID.
+    private nonisolated static func fetching(after seconds: TimeInterval) -> PushHandler.FetchMessage {
+        { _, _, id, _ in
+            NtfyMessage(id: id, time: TestDate.reference.addingTimeInterval(seconds), topic: "alerts", message: "Next", priority: 5)
         }
-        #expect(firsts == 1)
     }
-}
 
-/// Storage whose writes are lost, as when the App Group suite can't be written.
-nonisolated private struct DroppingSettingsStore: SettingsStoring {
-    func double(forKey key: String) -> Double? { nil }
-    func string(forKey key: String) -> String? { nil }
-    func bool(forKey key: String) -> Bool? { nil }
-    func setDouble(_ value: Double?, forKey key: String) {}
-    func setString(_ value: String?, forKey key: String) {}
-    func setBool(_ value: Bool?, forKey key: String) {}
+    // THREAT-MODEL I10, I11
+    @Test("F-78dbe143e9: a topic's record keeps its newest, and what it drops is never first again")
+    func f_78dbe143e9_recordBounds() throws {
+        defer { file.remove() }
+        let (topic, other) = (try Self.key(), try Self.key(topic: "other"))
+        func claim(_ n: Int) -> AlertedMessages.Claim {
+            record.claim("m\(n)", sent: Self.sent(Double(n)), topic: topic)
+        }
+        for n in 0..<AlertedMessages.limit { #expect(claim(n) == .first) }
+        #expect(claim(0) == .repeated)
+        #expect(claim(AlertedMessages.limit) == .first)
+        #expect(!record.contains("m0", topic: topic))
+        #expect(record.contains("m1", topic: topic))
+        #expect(claim(0) == .forgotten)
+        #expect(claim(0) == .repeated, "it's on the list again")
+        #expect(record.claim("m1", sent: Self.sent(1), topic: other) == .first, "another topic's record")
+    }
+
+    // THREAT-MODEL I10, I11
+    @Test("F-59b09e8cb9: silent messages don't use up the record")
+    func f_59b09e8cb9_silentNotRecorded() async throws {
+        defer { file.remove() }
+        for priority in 1...2 {
+            let id = "abcDEF00000\(priority)"
+            let outcome = await push(id, alerted: record) { _, _, id, _ in
+                NtfyMessage(id: id, time: TestDate.reference, topic: "alerts", message: "Quiet", priority: priority)
+            }
+            #expect(level(outcome) == .passive)
+            #expect(!record.contains(id, topic: try Self.key()))
+        }
+        // One the publisher flags sounds, so it's recorded, and sounds once.
+        let flagged: PushHandler.FetchMessage = { _, _, id, _ in
+            NtfyMessage(
+                id: id, time: TestDate.reference, topic: "alerts", message: "Loud", priority: 1,
+                apple: NtfyAppleOptions(critical: true)
+            )
+        }
+        #expect(level(await push("abcDEF000003", alerted: record, fetch: flagged)) == .critical)
+        #expect(level(await push("abcDEF000003", alerted: record, fetch: flagged)) == .passive)
+    }
+
+    // THREAT-MODEL I10, I11
+    @Test("F-59b09e8cb9: another topic's flood doesn't bring a message's sound back")
+    func f_59b09e8cb9_flood() async throws {
+        defer { file.remove() }
+        let other = try Self.key(topic: "other")
+        #expect(level(await push(alerted: record)) == .critical)
+        for n in 0...AlertedMessages.limit { _ = record.claim("m\(n)", sent: Self.sent(Double(n)), topic: other) }
+        #expect(level(await push(alerted: record)) == .passive)
+    }
+
+    // THREAT-MODEL I10
+    @Test("X-46b70fe351: a read message the cap trimmed sounds if it's pushed again, but isn't critical")
+    func x_46b70fe351_trimmed() async throws {
+        defer { file.remove() }
+        let newer = NtfyMessage(id: "abcDEF123457", time: TestDate.reference.addingTimeInterval(1), topic: "alerts", message: "New")
+        try await app.upsert([Self.message(), newer], subscriptionID: subscription.id, advancesSyncMarker: true)
+        try await app.setRead(id, true)
+        #expect(try await app.trim(subscriptionID: subscription.id, keeping: 1).messageCount == 1)
+        #expect(level(await push(alerted: record)) == .timeSensitive)
+        #expect(level(await push(alerted: record)) == .passive, "and only once")
+        #expect(level(await push("abcDEF123458", alerted: record, fetch: Self.fetching(after: 2))) == .critical, "a later one is new")
+    }
+
+    @Test("X-46b70fe351: nothing is trimmed while the record can't be written")
+    func x_46b70fe351_trimWaits() async throws {
+        defer { file.remove() }
+        let blocked = file.directory.appending(path: "blocked")
+        try Data().write(to: blocked)
+        let app = try file.makeStore(alerted: AlertedMessages(directory: blocked))
+        try await app.upsert([Self.message()], subscriptionID: subscription.id, advancesSyncMarker: true)
+        #expect(try await app.trim(subscriptionID: subscription.id, keeping: 0).messageCount == 0)
+        #expect(try await app.message(id: id) != nil)
+    }
+
+    // THREAT-MODEL I10
+    @Test("X-46b70fe351: a read message whose tombstone was dropped isn't critical either")
+    func x_46b70fe351_droppedTombstone() async throws {
+        defer { file.remove() }
+        let app = SwiftDataStore(
+            modelContainer: try PondpingSchema.container(.file(file.url)), alerted: record,
+            now: { TestDate.storeNow }, tombstonesPerTopic: 0
+        )
+        try await app.upsert([Self.message()], subscriptionID: subscription.id, advancesSyncMarker: true)
+        try await app.setRead(id, true)
+        try await app.deleteAllRead()
+        #expect(level(await push(alerted: record)) == .timeSensitive)
+    }
+
+    // THREAT-MODEL I10
+    @Test("X-46b70fe351: nor is a read one the server deleted in the second it was sent, which leaves no tombstone")
+    func x_46b70fe351_deletedInItsSecond() async throws {
+        defer { file.remove() }
+        try await app.upsert([Self.message()], subscriptionID: subscription.id, advancesSyncMarker: true)
+        try await app.setRead(id, true)
+        try await app.deleteMessages(deletedAt: [id.ntfyID: TestDate.reference], subscriptionID: subscription.id)
+        #expect(level(await push(alerted: record)) == .timeSensitive)
+    }
+
+    // THREAT-MODEL I10
+    @Test("X-46b70fe351: nor is an older version of a read one, replayed over an update sent in the same second")
+    func x_46b70fe351_sameSecondVersion() async throws {
+        defer { file.remove() }
+        // Two updates. The original itself is known by its id, and kept out.
+        let sequence = id.ntfyID
+        func update(_ id: String) -> NtfyMessage {
+            NtfyMessage(id: id, sequenceID: sequence, time: TestDate.reference, topic: "alerts", message: id, priority: 5)
+        }
+        let (older, newer) = (update("abcDEF123457"), update("abcDEF123458"))
+        try await app.upsert([Self.message(), older, newer], subscriptionID: subscription.id, advancesSyncMarker: true)
+        try await app.setRead(MessageID(subscriptionID: subscription.id, ntfyID: newer.id), true)
+        #expect(level(await push(older.id, alerted: record) { _, _, _, _ in older }) == .timeSensitive)
+    }
+
+    // THREAT-MODEL I10, I11
+    @Test("X-d49a274632: a topic or server added again still knows what alerted", arguments: [false, true])
+    func x_d49a274632_addedAgain(removesServer: Bool) async throws {
+        defer { file.remove() }
+        // One that alerted, and one that was only stored.
+        #expect(level(await push(alerted: record)) == .critical)
+        let stored = NtfyMessage(
+            id: "abcDEF123457", time: TestDate.reference.addingTimeInterval(1), topic: "alerts", message: "Stored", priority: 5
+        )
+        try await app.upsert([stored], subscriptionID: subscription.id, advancesSyncMarker: false)
+
+        let again: SubscriptionSnapshot
+        if removesServer {
+            try await app.deleteServer(id: subscription.serverID)
+            let server = try await app.addServer(try NtfyServerURL("https://ntfy.example.com"), authKind: .none, usesRelay: true)
+            again = try await app.addSubscription(topic: "alerts", serverID: server.id)
+        } else {
+            try await app.deleteSubscription(id: subscription.id)
+            again = try await app.addSubscription(topic: "alerts", serverID: subscription.serverID)
+        }
+        #expect(again.id != subscription.id)
+        let gate = CriticalAlerts.Gate(isEnabledInBuild: true, optedInSubscriptionIDs: [again.id], isAllowedBySystem: true)
+        #expect(level(await push(alerted: record, gate: { gate })) == .passive)
+        #expect(level(await push(stored.id, alerted: record, fetch: { _, _, _, _ in stored }, gate: { gate })) == .timeSensitive)
+        #expect(level(await push("abcDEF123458", alerted: record, fetch: Self.fetching(after: 2), gate: { gate })) == .critical, "a later one is new")
+    }
+
+    // THREAT-MODEL I10
+    @Test("X-d49a274632: what was deleted before the topic was removed counts too")
+    func x_d49a274632_tombstones() async throws {
+        defer { file.remove() }
+        try await app.upsert([Self.message()], subscriptionID: subscription.id, advancesSyncMarker: false)
+        _ = try await app.deleteMessages([id], sendsToServer: false)
+        try await app.deleteSubscription(id: subscription.id)
+        #expect(record.claim(id.ntfyID, sent: Self.sent(0), topic: try Self.key()) == .forgotten)
+    }
+
+    // THREAT-MODEL I10
+    @Test("X-d49a274632: a server's address in another spelling has the same record, and another server's never does")
+    func x_d49a274632_spelling() throws {
+        defer { file.remove() }
+        for same in ["https://ntfy.example.com:443", "https://NTFY.example.com./"] {
+            #expect(try Self.key(same) == Self.key())
+        }
+        for other in ["http://ntfy.example.com", "https://ntfy.example.com:8443", "https://ntfy2.example.com"] {
+            #expect(try Self.key(other) != Self.key())
+        }
+        #expect(try Self.key(topic: "other") != Self.key())
+        // `port` is nil for this one, as if it weren't there. It isn't 443.
+        #expect(try Self.key("https://ntfy.example.com:99999999999999999999") != Self.key())
+    }
+
+    @Test("A removed topic's record goes after 30 days, and a followed one's never does")
+    func removedTopicExpires() async throws {
+        defer { file.remove() }
+        let clock = Clock()
+        let record = file.alertRecord(now: { clock.now })
+        let app = try file.makeStore(alerted: record)
+        let topic = try Self.key()
+        #expect(record.claim(id.ntfyID, sent: Self.sent(0), topic: topic) == .first)
+        func prune(afterDays days: Double) async throws {
+            clock.advance(days * 86_400)
+            try await app.prune(RetentionRules(), now: TestDate.reference)
+        }
+        try await prune(afterDays: 40)
+        #expect(record.contains(id.ntfyID, topic: topic), "followed")
+
+        try await app.deleteSubscription(id: subscription.id)
+        try await prune(afterDays: 29)
+        #expect(record.contains(id.ntfyID, topic: topic))
+        _ = try await app.addSubscription(topic: "alerts", serverID: subscription.serverID)
+        try await prune(afterDays: 2)
+        #expect(record.contains(id.ntfyID, topic: topic), "added again in time")
+
+        try await app.deleteServer(id: subscription.serverID)
+        try await prune(afterDays: 31)
+        #expect(record.claim(id.ntfyID, sent: Self.sent(0), topic: topic) == .first, "nothing is kept of it")
+    }
+
+    // THREAT-MODEL I10
+    @Test("A forgotten message from the future isn't new when it's delivered again")
+    func forgottenFuture() throws {
+        defer { file.remove() }
+        let clock = Clock(TestDate.reference)
+        let record = file.alertRecord(now: { clock.now })
+        let topic = try Self.key()
+        let ahead = TestDate.reference.addingTimeInterval(300)
+        func limited(_ original: Date) -> AlertedMessages.Sent {
+            AlertedMessages.Sent(time: clock.now.addingTimeInterval(30), originalTime: original)
+        }
+        #expect(record.forget(through: limited(ahead), topic: topic))
+
+        // Later, so limited to a later time than it was forgotten with.
+        clock.advance(60)
+        #expect(record.claim("again", sent: limited(ahead), topic: topic) == .forgotten)
+        #expect(record.claim("new", sent: limited(ahead.addingTimeInterval(1)), topic: topic) == .first)
+        #expect(record.claim("honest", sent: AlertedMessages.Sent(time: clock.now), topic: topic) == .first)
+        // And once its time has come, so it isn't limited at all.
+        clock.advance(300)
+        #expect(record.claim("arrived", sent: AlertedMessages.Sent(time: ahead), topic: topic) == .forgotten)
+        #expect(record.claim("next", sent: AlertedMessages.Sent(time: ahead.addingTimeInterval(1)), topic: topic) == .first)
+    }
+
+    // THREAT-MODEL I10
+    @Test("The store tells the record the server's own time of a trimmed message from the future")
+    func trimmedFuture() async throws {
+        defer { file.remove() }
+        let ahead = TestDate.storeNow.addingTimeInterval(300)
+        let message = NtfyMessage(id: id.ntfyID, time: ahead, topic: "alerts", message: "Early", priority: 5)
+        try await app.upsert([message], subscriptionID: subscription.id, advancesSyncMarker: true)
+        try await app.trim(subscriptionID: subscription.id, keeping: 0)
+        let again = AlertedMessages.Sent(time: TestDate.storeNow.addingTimeInterval(90), originalTime: ahead)
+        #expect(record.claim(id.ntfyID, sent: again, topic: try Self.key()) == .forgotten)
+    }
+
+    // THREAT-MODEL I10
+    @Test("A damaged record has forgotten everything, and then works again")
+    func damagedRecord() throws {
+        defer { file.remove() }
+        let topic = try Self.key()
+        #expect(record.claim("a", sent: Self.sent(0), topic: topic) == .first)
+        try Data("{".utf8).write(to: record.directory.appending(path: topic + ".json"))
+        #expect(record.claim("a", sent: Self.sent(0), topic: topic) == .forgotten)
+        #expect(record.claim("a", sent: Self.sent(0), topic: topic) == .repeated)
+        let after = AlertedMessages.Sent(time: TestDate.storeNow.addingTimeInterval(31))
+        #expect(record.claim("b", sent: after, topic: topic) == .first)
+    }
+
+    // THREAT-MODEL I10
+    @Test("X-3b2875aee9: while another process has the record, a message isn't critical")
+    func x_3b2875aee9_locked() async throws {
+        defer { file.remove() }
+        #expect(record.claim("other", sent: Self.sent(0), topic: try Self.key()) == .first)
+        // A lock belongs to the open file, so a second one in this process
+        // stands in for another process.
+        let descriptor = open(record.directory.appending(path: "lock").path(percentEncoded: false), O_RDWR | O_EXLOCK | O_NONBLOCK)
+        try #require(descriptor >= 0)
+        #expect(level(await push(alerted: record)) == .timeSensitive)
+        close(descriptor)
+        #expect(level(await push(alerted: record)) == .critical, "nothing was recorded, so it's still the first")
+    }
+
+    // THREAT-MODEL I10
+    @Test("X-3b2875aee9: of many copies at once, one is first")
+    func x_3b2875aee9_concurrentClaims() async throws {
+        defer { file.remove() }
+        let (record, topic) = (record, try Self.key())
+        let claims = await withTaskGroup(of: AlertedMessages.Claim.self) { group in
+            for _ in 0..<50 {
+                group.addTask { @concurrent in record.claim("m", sent: Self.sent(0), topic: topic) }
+            }
+            var claims: [AlertedMessages.Claim] = []
+            for await claim in group { claims.append(claim) }
+            return claims
+        }
+        #expect(claims.count { $0 == .first } == 1)
+        #expect(claims.count { $0 == .repeated } == 49)
+    }
 }

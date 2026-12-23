@@ -85,10 +85,11 @@ nonisolated struct PushHandler: Sendable {
               let target = RelayTargets(servers: servers, subscriptions: stored).target(for: payload.hash)
         else { return .generic(.noMatchingSubscription) }
         checkpoint("lookup")
-        let pushed = MessageID(subscriptionID: target.subscription.id, ntfyID: payload.pollID)
-        await quietenGenericIfNeeded(pushed)
-
         guard let address = try? NtfyServerURL(target.server.baseURL) else { return .generic(.serverUnreadable) }
+        let pushed = MessageID(subscriptionID: target.subscription.id, ntfyID: payload.pollID)
+        let topicKey = AlertedMessages.topicKey(server: address, topic: target.subscription.topic)
+        await quietenGenericIfNeeded(pushed, topicKey: topicKey)
+
         // Read while the phone is locked: the items are saved
         // `AfterFirstUnlockThisDeviceOnly` (#3).
         let login = target.server.authKind == .none ? nil : (try? credentials.load(for: address)) ?? nil
@@ -98,12 +99,12 @@ nonisolated struct PushHandler: Sendable {
         do {
             fetched = try await fetchMessage(address, login, payload.pollID, target.subscription.topic)
         } catch {
-            await quietenGenericIfNeeded(pushed)
+            await quietenGenericIfNeeded(pushed, topicKey: topicKey)
             return .generic(.fetchFailed)
         }
         // Gone already: a short `cache-duration`, or deleted in the meantime.
         guard let fetched, fetched.event == .message else {
-            await quietenGenericIfNeeded(pushed)
+            await quietenGenericIfNeeded(pushed, topicKey: topicKey)
             return .generic(.messageGone)
         }
         checkpoint("fetch")
@@ -125,42 +126,51 @@ nonisolated struct PushHandler: Sendable {
             guard let row = try await messages.currentMessage(id: id),
                   let followed = current.first(where: { $0.id == id.subscriptionID })
             else {
-                await quietenGenericIfNeeded(pushed)
+                await quietenGenericIfNeeded(pushed, topicKey: topicKey)
                 return .generic(.storeFailed)
             }
             snapshot = row
             subscription = followed
             muted = Set(current.filter(\.isMuted).map(\.id))
         } catch {
-            await quietenGenericIfNeeded(pushed)
+            await quietenGenericIfNeeded(pushed, topicKey: topicKey)
             return .generic(.storeFailed)
         }
         checkpoint("upsert")
 
         let badge = (try? await messages.unreadCounts())?.badgeCount(mutedSubscriptionIDs: muted)
         checkpoint("badge")
-        // Claimed only when it may sound: a message delivered quietly hasn't
-        // alerted.
-        let claim: AlertedMessages.Claim = subscription.isMuted || snapshot.isRead
-            ? .repeated
-            : alerted?.claim(id) ?? .unknown
         // From the fetched message, not the stored row: `apple` isn't stored.
         // The generic outcomes above never get here, so a push whose message
         // couldn't be read is never critical.
-        let criticalVolume = CriticalAlerts.volume(
-            priority: fetched.effectivePriority,
-            apple: fetched.apple,
-            subscriptionID: target.subscription.id,
-            isMuted: subscription.isMuted,
-            isFirstAlert: claim == .first,
-            gate: gate
+        func criticalVolume(isFirstAlert: Bool) -> Float? {
+            CriticalAlerts.volume(
+                priority: fetched.effectivePriority,
+                apple: fetched.apple,
+                subscriptionID: target.subscription.id,
+                isMuted: subscription.isMuted,
+                isFirstAlert: isFirstAlert,
+                gate: gate
+            )
+        }
+        // Claimed only when it may sound: a message delivered quietly hasn't
+        // alerted, and silent ones would use up the record (#119,
+        // F-59b09e8cb9). A low priority sounds only as a critical alert.
+        let maySound = !snapshot.isRead && (
+            PushNotificationContent.level(
+                priority: snapshot.priority, isMuted: subscription.isMuted, isRepeat: false
+            ).playsSound || criticalVolume(isFirstAlert: true) != nil
         )
+        let sent = AlertedMessages.Sent(time: snapshot.time, originalTime: snapshot.originalTime)
+        let claim: AlertedMessages.Claim = maySound
+            ? alerted?.claim(id.ntfyID, sent: sent, topic: topicKey) ?? .unknown
+            : .repeated
         let content = PushNotificationContent(
             message: snapshot,
             subscription: subscription,
             badge: badge,
             isRepeat: claim == .repeated,
-            criticalVolume: criticalVolume,
+            criticalVolume: criticalVolume(isFirstAlert: claim == .first),
             emojiTable: emojiTable
         )
         return .rewritten(content, message: snapshot, server: target.server)
@@ -169,9 +179,9 @@ nonisolated struct PushHandler: Sendable {
     /// Whether the push must stay quiet, on what's stored now. A state that
     /// can't be read leaves the generic text as the relay sent it, which is
     /// never critical.
-    private func quietenGenericIfNeeded(_ id: MessageID) async {
+    private func quietenGenericIfNeeded(_ id: MessageID, topicKey: String) async {
         let subscription = try? await subscriptions.currentSubscriptions().first { $0.id == id.subscriptionID }
-        if subscription?.isMuted == true || alerted?.contains(id) == true {
+        if subscription?.isMuted == true || alerted?.contains(id.ntfyID, topic: topicKey) == true {
             return quietenGeneric()
         }
         if (try? await messages.currentMessage(id: id))?.isRead == true { quietenGeneric() }

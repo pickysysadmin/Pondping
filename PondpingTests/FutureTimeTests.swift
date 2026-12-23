@@ -35,7 +35,7 @@ struct FutureTimeTests {
 
     init() async throws {
         let clock = clock
-        store = SwiftDataStore(modelContainer: try PondpingSchema.container(.inMemory), now: { clock.now })
+        store = SwiftDataStore(modelContainer: try PondpingSchema.container(.inMemory), alerted: nil, now: { clock.now })
         let server = try await store.addServer(try NtfyServerURL("https://ntfy.example.com"), authKind: .none, usesRelay: true)
         alerts = try await store.addSubscription(topic: "alerts", serverID: server.id)
     }
@@ -286,7 +286,7 @@ struct FutureTimeTests {
             context.insert(PendingClear(subscriptionID: subscriptionID, sequenceID: "f0", messageTime: future))
         }
 
-        let store = SwiftDataStore(modelContainer: try PondpingSchema.container(.file(file.url)))
+        let store = SwiftDataStore(modelContainer: try PondpingSchema.container(.file(file.url)), alerted: nil)
         let limit = Date.now.addingTimeInterval(SwiftDataStore.futureAllowance)
 
         let rows = try await store.messages(matching: MessageQuery(scope: .subscription(subscriptionID)))

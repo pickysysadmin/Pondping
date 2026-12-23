@@ -31,7 +31,7 @@ struct MarkAllReadBoundsTests {
 
     private func makeSetup(pageSize: Int = 1_000) async throws -> Setup {
         let store = SwiftDataStore(
-            modelContainer: try PondpingSchema.container(.inMemory),
+            modelContainer: try PondpingSchema.container(.inMemory), alerted: nil,
             now: { TestDate.storeNow },
             pageSize: pageSize
         )

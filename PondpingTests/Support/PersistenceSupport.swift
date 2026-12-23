@@ -9,7 +9,7 @@ import SwiftData
 
 /// A store over a fresh in-memory container. (#4)
 nonisolated func makeTestStore() throws -> SwiftDataStore {
-    SwiftDataStore(modelContainer: try PondpingSchema.container(.inMemory), now: { TestDate.storeNow })
+    SwiftDataStore(modelContainer: try PondpingSchema.container(.inMemory), alerted: nil, now: { TestDate.storeNow })
 }
 
 extension SwiftDataStore {
@@ -67,8 +67,13 @@ nonisolated struct TemporaryStoreFile {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
-    func makeStore() throws -> SwiftDataStore {
-        SwiftDataStore(modelContainer: try PondpingSchema.container(.file(url)), now: { TestDate.storeNow })
+    func makeStore(alerted: AlertedMessages? = nil) throws -> SwiftDataStore {
+        SwiftDataStore(modelContainer: try PondpingSchema.container(.file(url)), alerted: alerted, now: { TestDate.storeNow })
+    }
+
+    /// The alert record beside the store, as in the App Group (#119).
+    func alertRecord(now: @escaping @Sendable () -> Date = { TestDate.storeNow }) -> AlertedMessages {
+        AlertedMessages(directory: directory.appending(path: AlertedMessages.folderName), now: now)
     }
 
     func remove() {

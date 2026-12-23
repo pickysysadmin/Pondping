@@ -25,7 +25,8 @@ argument was still returned. It wouldn't have covered the global domain either.
 **The fix.** `UserDefaultsSettingsStore` reads with `CFPreferencesCopyValue`, which takes the exact
 domain, and still writes through `UserDefaults`. Every setting goes through that type, in the app
 and in the extension, so this covers them all and not only the relay URL and retention. It sees
-another process's writes, and its own at once, which `AlertedMessages.claim` depends on.
+another process's writes, and its own at once. (`AlertedMessages` depended on that until #119 moved it
+to files.)
 
 - It's made from a suite's name, because a `UserDefaults` can't say which domain it writes. Don't add
   an initialiser that takes one.

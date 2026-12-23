@@ -124,7 +124,7 @@ struct PagedFetchTests {
     /// in a store with pages of three.
     private func makeStore(count: Int = 8, downloaded: Bool = true) async throws -> (SwiftDataStore, [UUID]) {
         let store = SwiftDataStore(
-            modelContainer: try PondpingSchema.container(.inMemory), now: { TestDate.storeNow }, pageSize: 3
+            modelContainer: try PondpingSchema.container(.inMemory), alerted: nil, now: { TestDate.storeNow }, pageSize: 3
         )
         let server = try await store.addServer(try NtfyServerURL("https://ntfy.example.com"), authKind: .none, usesRelay: true)
         var topics: [UUID] = []

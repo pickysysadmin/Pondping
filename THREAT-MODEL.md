@@ -233,7 +233,7 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
 - sinks: SwiftData upserts, deletes and read marks; `PUT` clear, `DELETE` and `POST` publish to the server.
 
 ### S2 Push payload, Notification Service Extension and loudness
-- paths: `PondpingNotificationService/**`, `Pondping/Push/PushPayload.swift`, `Pondping/Push/PushHandler.swift`, `Pondping/Push/PushNotificationContent.swift`, `Pondping/Push/CriticalAlerts.swift`, `Pondping/Push/RelayTargets.swift`, `Pondping/Push/NotificationActions.swift`, `Pondping/Push/PushCheckNotice.swift`, `Pondping/Push/ExtensionPreferences.swift`, `Pondping/Push/ExtensionMemory.swift`, `Pondping/Push/NotificationRouter.swift`, `Pondping/Push/DeliveredNotifications.swift`, `Pondping/Push/StoreChangeSignal.swift`
+- paths: `PondpingNotificationService/**`, `Pondping/Push/PushPayload.swift`, `Pondping/Push/PushHandler.swift`, `Pondping/Push/AlertedMessages.swift`, `Pondping/Push/PushNotificationContent.swift`, `Pondping/Push/CriticalAlerts.swift`, `Pondping/Push/RelayTargets.swift`, `Pondping/Push/NotificationActions.swift`, `Pondping/Push/PushCheckNotice.swift`, `Pondping/Push/ExtensionPreferences.swift`, `Pondping/Push/ExtensionMemory.swift`, `Pondping/Push/NotificationRouter.swift`, `Pondping/Push/DeliveredNotifications.swift`, `Pondping/Push/StoreChangeSignal.swift`
 - reached by: P3, P5, P1
 - input: APNs `userInfo`; the message the server returns for the poll ID; its priority and `apple` options
 - invariants:
@@ -249,12 +249,21 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   - I10 A notification is critical only with the build flag, the reader's per-topic opt-in, the topic unmuted,
     the system setting enabled, the publisher asking (`apple.critical`, else priority 5), and the message unread and
     not alerted before on this device; volume is clamped to (0, 1]. The mute state and the opt-in are read after the
-    fetch, and an alert record that can't be read or written means not critical (#106). Enforced:
+    fetch, and an alert record that can't be read, written or locked means not critical (#106). Forgetting means not
+    critical too: a message at or before its topic's forgotten-through time that isn't on the topic's list may have
+    alerted or been read. That time moves up, before anything is deleted, when the list drops an entry, the cap trims a
+    row or drops a tombstone, the server deletes a message in the second it was sent, a version from the same second
+    replaces a read message, or the reader removes the topic, whose record is kept for 30 days under a hash of its
+    server's origin and its name (#119). Enforced:
     `Pondping/Push/CriticalAlerts.swift` `volume(priority:apple:subscriptionID:isMuted:isFirstAlert:gate:)`,
-    `publisherAsks`; `Pondping/Push/AlertedMessages.swift` `claim`; `Pondping/Push/PushHandler.swift` `handle(_:)`;
+    `publisherAsks`; `Pondping/Push/AlertedMessages.swift` `claim`, `forget`, `hasForgotten`, `removeExpired`,
+    `locked`, `topicKey`; `Pondping/Persistence/SwiftDataStore.swift` `recordForgotten`, `recordRemoval`,
+    `newestSent`; `scripts/check-decisions.sh`; `Pondping/Push/PushHandler.swift` `handle(_:)`;
     `PondpingNotificationService/NotificationService.swift` `criticalAlertGate`.
-  - I11 A muted topic, priority 1-2, or a message already read or among the last 1,000 alerted on this device, is
-    passive and silent; only priority 4-5 is time-sensitive. For a muted topic or such a message, that includes the
+  - I11 A muted topic, priority 1-2, or a message already read or among the last 1,000 that sounded in its topic, is
+    passive and silent; only priority 4-5 is time-sensitive. Other topics and silent messages don't use up those
+    1,000. A message the record has forgotten can sound again at its priority's level, which is accepted: it could be
+    a real one that arrived very late (#119). For a muted topic or such a message, that includes the
     relay's generic text when the fetch fails or time runs out (#106). A made-up poll ID on an unmuted topic still
     sounds the generic text, which is accepted. Enforced: `Pondping/Push/PushNotificationContent.swift`
     `level(priority:isMuted:isRepeat:)`, `quieten`; `Pondping/Push/AlertedMessages.swift` `claim`, `contains`;
@@ -402,7 +411,7 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     Enforced: `Pondping.xcodeproj/project.xcproj` (`ENABLE_APP_SANDBOX`, `ENABLE_HARDENED_RUNTIME`);
     `Pondping-Info.plist` (`NSAllowsLocalNetworking`); pinned by `PondpingTests/AppTransportSecurityTests.swift`
     and, for the build settings, `scripts/check-threat-model.sh`.
-  - I29 Settings, the critical-alert opt-ins and the alert record are read only from the preferences domain they
+  - I29 Settings and the critical-alert opt-ins are read only from the preferences domain they
     were saved in (the app's own or the App Group's), so a launch argument or the account's global preferences
     can't set or override one (#107). Enforced: `Pondping/Features/Settings/SettingsStoring.swift`
     `UserDefaultsSettingsStore`, `saved`.
@@ -443,7 +452,8 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   stops at its limit (#52). Mark All as Read marks each topic in pages of light rows (#83). The attachment
   download queue is read in pages of id, time and attachment fields only (#82). Each stored message keeps at most `StoredMessageLimits` of every field, and a
   message whose id or sequence id is over 64 bytes isn't stored (#71). The cap's trims leave no tombstones,
-  and a topic keeps at most 10,000 tombstones without a queued server delete, the oldest going first (#84).
+  and a topic keeps at most 10,000 tombstones without a queued server delete, the oldest going first (#84). While the
+  alert record can't be written, both wait (#119).
   A topic keeps at most 10,000 queued read clears, the oldest going first, and a prune clears aged-out
   attachments in pages (#105).
   A prune also deletes messages, queued clears and tombstones whose topic is gone (#103).

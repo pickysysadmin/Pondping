@@ -160,6 +160,14 @@ gate="$(section "$SERVICE" 'private static func criticalAlertGate' '^    }' | un
 [[ "$rewrite" == *'criticalAlerts: { await criticalAlertGate(preferences) }'* && "$(code '\bcriticalAlertGate\(' | grep -v 'func ' | count)" == 1 ]] \
   || fail "$SERVICE: hand PushHandler the gate as a closure, so it's read after the fetch (#106)."
 
+# --- Both processes use the one alert record (#119, docs/notes/76-alert-record.md)
+# Without it in the app's store, a trimmed or removed message can be critical again.
+[[ "$rewrite" == *'SwiftDataStore(modelContainer: container, alerted: .appGroup())'* && "$rewrite" == *$'\n            alerted: .appGroup(),\n'* ]] \
+  || fail "$SERVICE: the store and PushHandler both need AlertedMessages.appGroup() (#119)."
+[[ "$(code 'let alerted: AlertedMessages\? = if case \.appGroup = wanted, failure == nil \{ \.appGroup\(\) \} else \{ nil \}' | count)" == 1 \
+  && "$(code 'SwiftDataStore\(modelContainer: built, alerted: alerted\)' | count)" == 1 ]] \
+  || fail "$ENV: the real store needs AlertedMessages.appGroup() (#119)."
+
 # --- A flood of the extension's signals reloads once a second (#70, #113)
 [[ "$(code 'extensionReload = CoalescedReload\(minimumInterval: \.seconds\(1\)\)' | count)" == 1 ]] \
   || fail "$ENV: extensionReload needs its 1 s gap; any app can post the signal (#70)."

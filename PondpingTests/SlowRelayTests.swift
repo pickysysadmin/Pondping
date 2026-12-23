@@ -64,7 +64,7 @@ struct SlowRelayTests {
     }
 
     private func subscribedStore() async throws -> SwiftDataStore {
-        let store = SwiftDataStore(modelContainer: try PondpingSchema.container(.inMemory), now: { TestDate.storeNow })
+        let store = SwiftDataStore(modelContainer: try PondpingSchema.container(.inMemory), alerted: nil, now: { TestDate.storeNow })
         try await subscribe(store)
         return store
     }

@@ -3,6 +3,9 @@
 Written 2026-12-22, from the fourth security audit. All four findings held against the code. Eric
 approved the rule below the same day.
 
+**Changed by #119** (`76-alert-record.md`): the record is now one file for each topic, keyed by a hash,
+and a message it has forgotten is never critical.
+
 ## The rule (F-40de24b780)
 
 The relay is open and doesn't drop a poll ID it has already forwarded (its `docs/decisions.md`), so
@@ -18,12 +21,12 @@ anyone who knew a topic's address and a message's ID could sound that message ag
 - **Stored isn't alerted.** The live stream often stores a message before its push arrives, so being in
   the store can't be what silences it.
 - **Read is a deliberate act**, here or on another device. The last-read marker doesn't set it.
-- **The record** is `AlertedMessages`: the last 1,000 `subscription/message` ids in the App Group
-  defaults. The extension claims a message just before deciding its loudness, under a lock, so
-  one of several copies is first. The subscription is part of the key, so one server can't silence
-  another's message by reusing its ID. The record outlives a deleted row.
-- **What counts as alerted.** A message delivered quietly (muted, or read) or as the generic text isn't
-  claimed, so a push after a failed fetch still sounds.
+- **The record** is `AlertedMessages`: each topic's last 1,000 message ids. The extension claims a
+  message just before deciding its loudness, under a lock, so one of several copies is first. One
+  server can't silence another's message by reusing its ID. The record outlives a deleted row, and a
+  removed topic by 30 days.
+- **What counts as alerted.** A message delivered quietly (muted, read, or priority 1–2) or as the generic
+  text isn't claimed, so a push after a failed fetch still sounds.
 - **A record that can't be read or written** leaves the priority's own loudness, and is never critical.
   Losing an alert is worse than repeating one, and doubt means not critical (`13-critical-alerts.md`).
 
@@ -32,7 +35,8 @@ anyone who knew a topic's address and a message's ID could sound that message ag
 - A message read on the Mac before the iPhone handles its push is silent on the iPhone, critical or not.
 - Anyone who can write to the topic can send a clear that marks a message read. If it lands before
   the push is handled, it silences that alert.
-- A message that has dropped out of the record and is still unread can alert once more.
+- A message the record has forgotten can sound once more, at its priority's level. **Never critical**: that
+  part was accepted here until #119.
 - A made-up poll ID still sounds the generic "New message" on an unmuted topic. It's never critical.
   Silencing it would hide real messages while the server can't be reached.
 

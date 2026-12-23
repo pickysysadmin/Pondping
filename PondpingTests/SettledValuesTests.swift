@@ -79,12 +79,13 @@ struct SettledValuesTests {
         #expect(OutboxSender.defaultSendDeadline == .seconds(30))
     }
 
-    @Test("What one catch-up and one page may hold (#23, #99, #100, #106)")
+    @Test("What one catch-up and one page may hold (#23, #99, #100, #106, #119)")
     func batches() {
         #expect(SyncEngine.maxPollsPerCatchUp == 4)
         #expect(SyncEngine.storeChunk == 500)
         #expect(MessageListModel.fetchLimit == 500)
         #expect(AlertedMessages.limit == 1_000)
+        #expect(AlertedMessages.keptAfterRemoval == 30 * 86_400)
     }
 
     @Test("What one message may store, and the disk space left free (#71)")

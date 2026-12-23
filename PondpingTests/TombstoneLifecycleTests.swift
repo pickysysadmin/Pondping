@@ -69,7 +69,7 @@ struct TombstoneLifecycleTests {
     @Test("F-c141321c79: retention and Delete All Read keep at most the ceiling, never a queued server delete")
     func F_c141321c79_ceiling() async throws {
         let store = SwiftDataStore(
-            modelContainer: try PondpingSchema.container(.inMemory),
+            modelContainer: try PondpingSchema.container(.inMemory), alerted: nil,
             now: { TestDate.storeNow },
             tombstonesPerTopic: 4
         )

@@ -158,10 +158,12 @@ struct CriticalAlertsTests {
     // THREAT-MODEL I10
     @Test("The push handler makes an opted-in priority-5 message critical, and nothing else")
     func handler() async throws {
-        let store = SwiftDataStore(modelContainer: try PondpingSchema.container(.inMemory), now: { TestDate.storeNow })
+        let store = SwiftDataStore(modelContainer: try PondpingSchema.container(.inMemory), alerted: nil, now: { TestDate.storeNow })
         let server = try await store.addServer(try NtfyServerURL("https://ntfy.example.com"), authKind: .none, usesRelay: true)
         let subscription = try await store.addSubscription(topic: "alerts", serverID: server.id)
         let payload = PushSample.userInfo(hash: RelayTargetsTests.alertsHash)
+        let records = FileManager.default.temporaryDirectory.appending(path: "PondpingTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: records) }
 
         func level(priority: Int, apple: NtfyAppleOptions? = nil, gate: CriticalAlerts.Gate) async -> UNNotificationInterruptionLevel? {
             let handler = PushHandler(
@@ -174,7 +176,7 @@ struct CriticalAlertsTests {
                 removeFiles: { _ in },
                 quietenGeneric: {},
                 // A new record each time: the same message again is a repeat (#106).
-                alerted: AlertedMessages(storage: InMemorySettingsStore()),
+                alerted: AlertedMessages(directory: records.appending(path: UUID().uuidString)),
                 emojiTable: [:],
                 criticalAlerts: { gate }
             )

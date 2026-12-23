@@ -90,6 +90,8 @@ nonisolated struct MessageSnapshot: Sendable, Identifiable, Hashable {
     let id: MessageID
     let sequenceID: String
     let time: Date
+    /// The server's own time, when `time` was limited (#116).
+    var originalTime: Date? = nil
     let title: String?
     let body: String
     let isMarkdown: Bool
@@ -537,6 +539,7 @@ nonisolated extension Message {
             id: messageID,
             sequenceID: sequenceID,
             time: time,
+            originalTime: originalTime,
             title: title,
             body: body,
             isMarkdown: isMarkdown,
