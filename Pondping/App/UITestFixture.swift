@@ -49,6 +49,14 @@ enum UITestFixture {
         ProcessInfo.processInfo.arguments.contains(missedArgument)
     }
 
+    /// Gives the self-hosted server a slow catch-up (#111), for its line in
+    /// Settings. The offline API never catches up, so nothing replaces it.
+    static let slowArgument = "-PondpingUITestFixtureSlow"
+
+    static var isSlowRequested: Bool {
+        ProcessInfo.processInfo.arguments.contains(slowArgument)
+    }
+
     /// Adds `largeTopic`, 10,000 messages, for #17's performance tests. Its
     /// own argument, because seeding it takes a few seconds that no other
     /// test should pay.

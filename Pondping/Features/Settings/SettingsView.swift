@@ -147,6 +147,16 @@ struct SettingsView: View {
                         Text(Self.serverDetail(section, pushCheck: environment.pushCheck.result(for: section.id)))
                             .font(.footnote)
                             .foregroundStyle(Palette.secondaryText)
+                        // Here and not in the sidebar (#111): it's for whoever
+                        // runs the server, and nothing is wrong for a reader.
+                        if let time = environment.sync.slowCatchUps[section.id] {
+                            Text(Self.slowText(time))
+                                .font(.footnote)
+                                .foregroundStyle(Palette.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                                // The units in full, not "sec".
+                                .accessibilityLabel(Self.slowText(time, width: .wide))
+                        }
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("settings.server.\(section.host)")
@@ -201,6 +211,17 @@ struct SettingsView: View {
         default: "not checked"
         }
         return "\(topics) · Instant push \(push)"
+    }
+
+    /// "Slow to respond: last catch-up took 48 sec" (#111). The time, and no
+    /// blame: the reader's own connection can be what's slow.
+    nonisolated static func slowText(
+        _ time: Duration,
+        width: Duration.UnitsFormatStyle.UnitWidth = .abbreviated,
+        locale: Locale = .autoupdatingCurrent
+    ) -> String {
+        let style = Duration.UnitsFormatStyle(allowedUnits: [.hours, .minutes, .seconds], width: width).locale(locale)
+        return "Slow to respond: last catch-up took \(time.formatted(style))"
     }
 
     // MARK: - Appearance

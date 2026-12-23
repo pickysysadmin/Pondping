@@ -75,6 +75,13 @@ final class SyncEngine {
     /// missed a message published in between.
     @ObservationIgnored private var topicsBehind: [UUID: Int] = [:]
     @ObservationIgnored private var lastGap = 0
+    /// How long each server's latest catch-up in the foreground took, for the
+    /// servers where that was slow (#111). Settings shows it.
+    ///
+    /// Not `ServerTime`'s marks, which only decide who goes last: one can stay
+    /// for weeks, and be about attachments. Not saved either: the next launch
+    /// catches up anyway, and measures again.
+    private(set) var slowCatchUps: [UUID: Duration] = [:]
     private(set) var isRefreshing = false
     /// True between `startLive()` and `stopLive()`.
     private(set) var isLive = false
@@ -266,11 +273,16 @@ final class SyncEngine {
             // Read again each time (#103, F-e10a5ff42f): the reader may have
             // removed the server while the ones before it were polled.
             guard let (server, topics) = await currentTopics(of: queue.removeFirst()), !topics.isEmpty else { continue }
+            // Read before the poll (#111): one that began in the background
+            // isn't the reader's, even if they join part way.
+            let isInFront = isRefreshWantedInFront
+            let turnStarted = clock.now
             let outcome = await catchUpWithinDeadline(server, topics, limit: limit, isShort: isShort, tally: &tally)
             // Out of background time (#89). No reload either: it can send to
             // the relay and start a download sweep, and coming to the front
             // reloads the panes anyway.
             if Task.isCancelled { return }
+            if isInFront { noteCatchUp(of: server.id, took: clock.now - turnStarted) }
             switch outcome {
             case .finished:
                 finishCatchUp(server.id)
@@ -300,6 +312,18 @@ final class SyncEngine {
         for server in current where streamTasks[server.id] == nil || state(for: server.id).isFailed {
             openStream(server, topics.filter { $0.serverID == server.id })
         }
+    }
+
+    /// Records a whole foreground catch-up's time, or that it was quick
+    /// (#111). However it ended, as in `ServerTime` (#103): a live server
+    /// whose polls run out of time shows no problem anywhere else.
+    ///
+    /// Not for a subscribe's catch-up, which polls only the new topics. The
+    /// stream it reopens catches up on all of them.
+    func noteCatchUp(of serverID: UUID, took time: Duration) {
+        let slow = ServerTime.isSlow(time, of: serverDeadline) ? time : nil
+        // Only a change, so Settings isn't redrawn by every refresh.
+        if slowCatchUps[serverID] != slow { slowCatchUps[serverID] = slow }
     }
 
     private enum CatchUpOutcome {
@@ -535,6 +559,7 @@ final class SyncEngine {
         streamTasks.removeValue(forKey: serverID)?.cancel()
         guard let server = try? await subscriptions.server(id: serverID) else {
             serverStates[serverID] = nil
+            slowCatchUps[serverID] = nil
             serversAwaitingCatchUp.remove(serverID)
             serverTime.forget(serverID)
             return
@@ -558,6 +583,8 @@ final class SyncEngine {
         let streamed = topics.filter { topicProblems[$0.id] != .forbidden }
         guard !streamed.isEmpty, let api = api(for: server) else {
             serverStates[server.id] = .idle
+            // Nothing left to catch up, so nothing would replace it (#111).
+            slowCatchUps[server.id] = nil
             finishCatchUp(server.id)
             return
         }
@@ -618,9 +645,16 @@ final class SyncEngine {
                 isFirstConnection = false
                 mayHaveGap = false
                 if !behind.isEmpty {
+                    let started = clock.now
                     _ = await catchUp(server, behind)
                     // Cancelled, a newer stream has its own catch-up to do.
-                    if !Task.isCancelled { finishCatchUp(server.id) }
+                    if !Task.isCancelled {
+                        // A few topics' time says nothing about the rest (#111).
+                        if behind.count == topics.count {
+                            noteCatchUp(of: server.id, took: clock.now - started)
+                        }
+                        finishCatchUp(server.id)
+                    }
                     await didChangeStore()
                 }
             case .message(let message):
@@ -769,6 +803,9 @@ final class SyncEngine {
         // Forget servers that have gone.
         for id in serverStates.keys where !servers.contains(where: { $0.id == id }) {
             serverStates[id] = nil
+        }
+        for id in slowCatchUps.keys where !servers.contains(where: { $0.id == id }) {
+            slowCatchUps[id] = nil
         }
         missedMessages.retain(Set(all.map(\.id)))
         return (servers, all)

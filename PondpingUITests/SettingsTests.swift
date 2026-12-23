@@ -67,6 +67,22 @@ nonisolated final class SettingsTests: XCTestCase {
         XCTAssertTrue(UITest.closeSettings(in: app), "Settings should close")
     }
 
+    /// A slow catch-up is a line in the server's row, read as text with the
+    /// units in full (#111). The other server has none.
+    @MainActor
+    func testSlowServerSaysSo() {
+        let app = UITest.launch(extra: ["-PondpingUITestFixtureSlow"])
+        XCTAssertTrue(UITest.openSettings(in: app), "Settings should open")
+        let slow = UITest.element("settings.server.ntfy.pond.example:8443", in: app)
+        XCTAssertTrue(slow.waitForExistence(timeout: 10))
+        XCTAssertTrue(UITest.waitForText(containing: "Slow to respond: last catch-up took 48 seconds", of: slow), slow.text)
+        XCTAssertFalse(UITest.element("settings.server.ntfy.sh", in: app).text.contains("Slow"))
+
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     /// Usage by Topic is its own page (#63): the Usage section's row pushes
     /// it, it lists the fixture's topics, and Back returns to Settings.
     @MainActor

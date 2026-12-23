@@ -934,6 +934,10 @@ final class AppEnvironment {
         if UITestFixture.isMissedRequested {
             await UITestFixture.noteMissedMessages(in: store, missedMessages)
         }
+        if UITestFixture.isSlowRequested,
+           let server = try? await store.servers().first(where: { $0.baseURL == UITestFixture.topics[0].server }) {
+            sync.noteCatchUp(of: server.id, took: .seconds(48))
+        }
         if UITestFixture.isLastReadRequested {
             await UITestFixture.seedLastReadTopic(into: store)
         }
