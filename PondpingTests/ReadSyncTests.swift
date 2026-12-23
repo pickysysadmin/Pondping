@@ -124,7 +124,7 @@ struct ReadSyncTests {
             )
             let context = ModelContext(v1)
             let subscriptionID = UUID()
-            context.insert(Message(subscriptionID: subscriptionID, ntfyID: "old", time: TestDate.reference))
+            context.insert(PondpingSchemaV3.Message(subscriptionID: subscriptionID, ntfyID: "old", time: TestDate.reference))
             try context.save()
         }
 

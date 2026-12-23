@@ -9,6 +9,9 @@ written. F-e54ed3667a didn't hold on OS 27 (see below), but its fix went in anyw
 marker itself, for scheduled messages that arrive late. Tombstones cover that minute, and a
 server's `message_delete` leaves one there too.
 
+**Changed by #116** (`74-future-times.md`): the marker's time is limited to the device's clock plus 30 s,
+so the check is never off. "Not while the marker is in the future" below is gone.
+
 ## The rule: behind the marker and not stored means removed
 
 The tombstones from #42 expire once the `since=` marker passes them, because "a `since=` poll

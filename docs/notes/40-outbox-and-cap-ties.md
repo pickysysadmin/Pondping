@@ -3,6 +3,9 @@
 Written 2026-12-18, from the second security audit's findings F-6cd1d9c628 and
 F-95a04306b9. Both were checked against the code before fixing and held.
 
+**Changed by #116** (`74-future-times.md`): a time from the future is now limited as it's stored, so
+both "why not clamp" points below no longer hold. The fixes here stay.
+
 A server (P5) picks every message's `time`. Two places trusted it to be spread out and
 in the past.
 

@@ -456,7 +456,7 @@ private extension SwiftDataStore {
     /// What's left when a topic goes between the extension's check for it and
     /// its save.
     func insertOrphan(subscriptionID: UUID, path: String) throws {
-        let row = try #require(Message(Sample.message("orphan"), subscriptionID: subscriptionID))
+        let row = try #require(Message(Sample.message("orphan"), subscriptionID: subscriptionID, latestTime: .distantFuture))
         row.attachmentLocalPath = path
         modelContext.insert(row)
         modelContext.insert(PendingClear(subscriptionID: subscriptionID, sequenceID: "orphan", messageTime: row.time))

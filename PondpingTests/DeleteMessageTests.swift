@@ -148,7 +148,7 @@ struct DeleteMessageTests {
                 configurations: ModelConfiguration(url: file.url, cloudKitDatabase: .none)
             )
             let context = ModelContext(v2)
-            context.insert(Message(subscriptionID: subscriptionID, ntfyID: "old", time: TestDate.reference))
+            context.insert(PondpingSchemaV3.Message(subscriptionID: subscriptionID, ntfyID: "old", time: TestDate.reference))
             context.insert(PendingClear(subscriptionID: subscriptionID, sequenceID: "old", messageTime: TestDate.reference))
             try context.save()
         }

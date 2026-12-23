@@ -304,6 +304,7 @@ nonisolated struct DeletedMessages: Sendable, Equatable {
         let ntfyID: String
         let sequenceID: String
         let time: Date
+        let originalTime: Date?
         let title: String?
         let body: String
         let isMarkdown: Bool
@@ -374,15 +375,31 @@ nonisolated extension Subscription {
     }
 }
 
+nonisolated extension DeletedMessage {
+    /// See `Message.orderTime`.
+    var orderTime: Date { originalTime ?? messageTime }
+}
+
 nonisolated extension Message {
 
     /// Builds a row from a received message. Returns nil for anything that
     /// isn't a `message` event: control events aren't content, and deletes and
     /// clears act on other rows (#6).
-    convenience init?(_ message: NtfyMessage, subscriptionID: UUID) {
+    convenience init?(_ message: NtfyMessage, subscriptionID: UUID, latestTime: Date) {
         guard message.event == .message else { return nil }
-        self.init(subscriptionID: subscriptionID, ntfyID: message.id, time: message.time)
-        _ = apply(message)
+        self.init(subscriptionID: subscriptionID, ntfyID: message.id, time: .distantPast)
+        setTime(message.time, latest: latestTime)
+        _ = apply(message, latestTime: latestTime)
+    }
+
+    /// The server's own time, limited or not. Which of two events in a
+    /// sequence is newer, and whether a message is behind the sync marker, go
+    /// by this: limited times depend on when each was delivered (#116).
+    var orderTime: Date { originalTime ?? time }
+
+    private func setTime(_ sent: Date, latest: Date) {
+        time = min(sent, latest)
+        originalTime = sent > latest ? sent : nil
     }
 
     /// Copies the server's fields onto the row, leaving the local ones (read
@@ -393,12 +410,17 @@ nonisolated extension Message {
     /// Every field goes through `StoredMessageLimits` (#71), so a message
     /// keeps a bounded number of bytes whatever the server sends.
     ///
+    /// The time only changes when the server's own time does. Limiting it
+    /// again on a re-delivery would give a later one, and move the message up
+    /// the list each time (#116).
+    ///
+    /// - Parameter latestTime: the most `time` may be.
     /// - Returns: the downloaded file the row no longer points to, if any
     ///   (#101).
-    func apply(_ message: NtfyMessage) -> String? {
+    func apply(_ message: NtfyMessage, latestTime: Date) -> String? {
         let previousPath = attachmentLocalPath
         sequenceID = message.effectiveSequenceID
-        time = message.time
+        if message.time != orderTime { setTime(message.time, latest: latestTime) }
         title = message.title.map { StoredMessageLimits.truncated($0, maxBytes: StoredMessageLimits.titleBytes) }
         body = StoredMessageLimits.storedBody(Self.decodedBody(message))
         isMarkdown = message.isMarkdown
@@ -462,6 +484,7 @@ nonisolated extension Message {
             ntfyID: ntfyID,
             sequenceID: sequenceID,
             time: time,
+            originalTime: originalTime,
             title: title,
             body: body,
             isMarkdown: isMarkdown,
@@ -488,6 +511,7 @@ nonisolated extension Message {
             ntfyID: record.ntfyID,
             sequenceID: record.sequenceID,
             time: record.time,
+            originalTime: record.originalTime,
             title: record.title,
             body: record.body,
             isMarkdown: record.isMarkdown,

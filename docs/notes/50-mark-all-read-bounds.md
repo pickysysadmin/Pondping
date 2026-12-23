@@ -38,6 +38,7 @@ because a list reloads within a second of any arrival. A future-dated message is
 the server's own to mark: per topic, it's marked with the rest of its topic (the
 regression test checks that).
 
+(**Changed by #116**, `74-future-times.md`: a stored `time` is now limited, to the clock plus 30 s.)
 **Why not clamp a stored `time`** on upsert, the other suggestion: for #72's reasons
 (`40-outbox-and-cap-ties.md`). The time is shown, orders the list and decides the
 last-read marker and tombstone expiry.

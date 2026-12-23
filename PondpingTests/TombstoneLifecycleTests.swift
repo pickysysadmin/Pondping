@@ -181,13 +181,14 @@ struct TombstoneLifecycleTests {
         #expect(try await ids() == ["a1", "sameSecond", "newer"])
     }
 
-    @Test("X-c4b55f3bb4: a marker in the future doesn't hold back what's behind it (N7)")
+    @Test("X-c4b55f3bb4: a message from the future doesn't hold back what the server sends next (#116)")
     func X_c4b55f3bb4_futureMarker() async throws {
         // A server whose clock ran ahead; then it's put right.
         try await sync([ntfyEvent("ahead", time: 2_000_000_000)])
 
-        try await push(ntfyEvent("pushed", time: 1_700_000_000))
-        try await sync([ntfyEvent("polled", time: 1_700_000_100)])
+        let now = Int(TestDate.storeNow.timeIntervalSince1970)
+        try await push(ntfyEvent("pushed", time: now))
+        try await sync([ntfyEvent("polled", time: now + 1)])
 
         #expect(try await ids() == ["ahead", "pushed", "polled"])
     }

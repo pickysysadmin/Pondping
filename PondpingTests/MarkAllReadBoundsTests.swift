@@ -15,6 +15,8 @@ struct MarkAllReadBoundsTests {
 
     /// 2100-01-01: a compromised server's far-future `time`.
     private static let future = Date(timeIntervalSince1970: 4_102_444_800)
+    /// What it's stored as (#116): still far past every other message here.
+    private static let futureStored = TestDate.storeNow.addingTimeInterval(SwiftDataStore.futureAllowance)
 
     /// Topic `a` on one server and `b` on another.
     private struct Setup {
@@ -107,7 +109,7 @@ struct MarkAllReadBoundsTests {
 
         #expect(try await !setup.isRead(setup.b, "late"), "past B's own cutoff, whatever A's time says")
         #expect(try await setup.isRead(setup.b, "b0"))
-        #expect(try await setup.isRead(setup.a, "far"), "a topic's own future message is still marked: no clock clamp")
+        #expect(try await setup.isRead(setup.a, "far"), "a topic's own future message is still marked: the cutoff itself isn't clamped")
         #expect(try await setup.store.lastReadMarker(for: setup.b.id)?.messageID == "b0")
         #expect(try await setup.store.pendingClears(limit: 100).count == 2, "no clear for the unseen message")
     }
@@ -127,11 +129,11 @@ struct MarkAllReadBoundsTests {
         ], subscriptionID: setup.b.id, advancesSyncMarker: true)
 
         let all = try await setup.store.readCutoffs(in: .all, includingMuted: true)
-        #expect(all.bySubscription == [setup.a.id: Self.future, setup.b.id: TestDate.reference.addingTimeInterval(60)])
+        #expect(all.bySubscription == [setup.a.id: Self.futureStored, setup.b.id: TestDate.reference.addingTimeInterval(60)])
         #expect(all.priority == nil)
 
         let urgent = try await setup.store.readCutoffs(in: .priority(5), includingMuted: true)
-        #expect(urgent.bySubscription == [setup.a.id: Self.future, setup.b.id: TestDate.reference])
+        #expect(urgent.bySubscription == [setup.a.id: Self.futureStored, setup.b.id: TestDate.reference])
         #expect(urgent.priority == 5)
 
         // A muted topic is left out of an inbox that leaves muted topics out.

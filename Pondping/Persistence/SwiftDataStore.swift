@@ -47,7 +47,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     /// `StoreThreadingTests` reads it.
     private(set) var contextWasCreatedOnMainThread: Bool?
 
-    /// The clock `upsert` checks the sync marker against (#84). Tests fix it,
+    /// The clock `upsert` limits future times by (#116). Tests fix it,
     /// so a fixture's times stay in the past whatever the date.
     nonisolated let now: @Sendable () -> Date
 
@@ -70,6 +70,18 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     /// timer. Tombstones cover the same minute (`tombstoneFloor`), so what was
     /// removed in it still stays out.
     static let lateArrivalAllowance: TimeInterval = 60
+
+    /// How far past this device's clock a message's time may be before it's
+    /// limited (#116). The server picks the time, and one far ahead used to
+    /// hold the top of the list and switch off what the sync marker decides.
+    ///
+    /// 30 s, because clocks set over the network agree to well within a
+    /// second, so an honest server's times are kept exactly. It has to stay
+    /// under `lateArrivalAllowance`: the marker takes a limited time too, so
+    /// after one, whatever the server sends next with its clock put right is
+    /// up to this far behind the marker and must still be stored. The other
+    /// 30 s covers ntfy's timer for scheduled messages (10 s by default).
+    nonisolated static let futureAllowance: TimeInterval = 30
 
     /// The most rows any page of the last Mark All as Read held, so a test
     /// fails if the pages go (#83).
@@ -97,13 +109,16 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     }
 
     /// What a tombstone needs from a deleted row (#84). The bulk deletes read
-    /// only these four columns, not whole rows: a flood can put thousands of
+    /// only these columns, not whole rows: a flood can put thousands of
     /// rows past the marker, and the extension has about 24 MB to spare.
     fileprivate nonisolated struct TombstoneKey: Sendable {
         let subscriptionID: UUID
         let sequenceID: String
         let ntfyID: String
         let time: Date
+        let originalTime: Date?
+
+        var orderTime: Date { originalTime ?? time }
     }
 
     /// Tombstones the bulk deletes owe (#42), written once the batch deletes
@@ -274,23 +289,38 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         var updated: Set<String> = []
         var result = UpsertResult()
         let markerBefore = subscription.newestMessageTime
-        // Behind the marker means removed (#84), but not while the marker is
-        // in the future: a server whose clock ran ahead would otherwise
-        // silence its topic until the real time caught up. That case falls
-        // back to tombstones alone, which N7 already accepts.
-        let floor = markerBefore.flatMap { $0 <= now() ? Self.tombstoneFloor(marker: $0) : nil }
+        // Behind the marker means removed (#84).
+        let floor = markerBefore.map(tombstoneFloor)
+        // The newest limited time so far, to keep limited messages in order.
+        var newestLimited = markerBefore
 
         for message in incoming {
             let sequenceID = message.effectiveSequenceID
+            // The one place a future time is limited (#116). Just past the
+            // marker if that's later than the clock allows: on a device whose
+            // clock is slow, every honest message is from the future, and
+            // each still goes on top of the last instead of below everything
+            // stored before the clock went wrong. A millisecond apart, so a
+            // whole poll of them keeps the server's order.
+            let latestTime = max(
+                now().addingTimeInterval(Self.futureAllowance),
+                newestLimited?.addingTimeInterval(0.001) ?? .distantPast
+            )
+            if message.time > latestTime { newestLimited = latestTime }
+            // The time the message is stored with, or was when it's held back,
+            // for the marker: a re-delivery mustn't move that on either.
+            let storedTime: Date
             if known[message.id] == nil,
                let tombstone = tombstones[sequenceID],
-               message.time <= tombstone.messageTime {
+               message.time <= tombstone.orderTime {
                 // The reader deleted it (#42): a catch-up from a marker a push
                 // never moved, or the extension fetching it late. It still
                 // moves the marker below, which is what lets the tombstone go.
+                storedTime = min(message.time, tombstone.messageTime)
             } else if let row = known[message.id] {
-                if let path = row.apply(message) { result.supersededAttachmentPaths.append(path) }
+                if let path = row.apply(message, latestTime: latestTime) { result.supersededAttachmentPaths.append(path) }
                 if current[sequenceID] == nil { current[sequenceID] = row }
+                storedTime = row.time
             } else if let row = current[sequenceID], Self.isSuperseded(message, by: row) {
                 // Older than what its sequence already holds (#99): a push
                 // the relay replayed or APNs delivered late (F-7f8685f44c),
@@ -298,6 +328,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
                 // returns the original after a push stored its update
                 // (X-e0161a2d87). Storing it would roll the message back, or
                 // add a second row. It still moves the marker below.
+                storedTime = min(message.time, row.time)
             } else if let row = current[sequenceID] {
                 // An update (#6): a new id carrying an earlier message's
                 // `sequence_id`. ntfy publishes one to replace a notification in
@@ -306,7 +337,8 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
                 // as new for the extension, which should show it.
                 known.removeValue(forKey: row.ntfyID)
                 row.ntfyID = message.id
-                if let path = row.apply(message) { result.supersededAttachmentPaths.append(path) }
+                if let path = row.apply(message, latestTime: latestTime) { result.supersededAttachmentPaths.append(path) }
+                storedTime = row.time
                 row.isRead = false
                 row.readAt = nil
                 // A clear queued for the old content would name this
@@ -325,8 +357,10 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
                 // can all return it (X-614c0b6824, X-c4b55f3bb4). This is
                 // what makes expiring tombstones by the marker safe. Not
                 // right up to the marker: see `lateArrivalAllowance`.
-            } else if let row = Message(message, subscriptionID: subscriptionID) {
+                storedTime = message.time
+            } else if let row = Message(message, subscriptionID: subscriptionID, latestTime: latestTime) {
                 modelContext.insert(row)
+                storedTime = row.time
                 // Registered at once, so a batch that repeats an id updates the
                 // row it just inserted instead of inserting it twice.
                 known[message.id] = row
@@ -339,14 +373,16 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
                 // The same for a clear queued before the old row went.
                 if sequenceID != message.id { updated.insert(sequenceID) }
                 result.inserted.append(row.messageID)
+            } else {
+                continue
             }
 
             // In arrival order, so among messages in the same second the last
             // one the server sent wins, which is the one `since=` must name.
             if advancesSyncMarker,
-               subscription.newestMessageTime.map({ message.time >= $0 }) ?? true {
+               subscription.newestMessageTime.map({ storedTime >= $0 }) ?? true {
                 subscription.newestMessageID = message.id
-                subscription.newestMessageTime = message.time
+                subscription.newestMessageTime = storedTime
             }
         }
 
@@ -604,7 +640,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         // Not a row newer than the delete: that's a message republished after
         // it, and this is the old delete replayed (#99, X-53ef595877).
         let rows = try fetchMessages(withSequenceIDs: Array(deletedAt.keys), subscriptionID: subscriptionID)
-            .filter { row in deletedAt[row.sequenceID].map { row.time <= $0 } ?? false }
+            .filter { row in deletedAt[row.sequenceID].map { row.orderTime <= $0 } ?? false }
         guard !rows.isEmpty else { return RemovalResult() }
         // The server still returns a deleted message by id, so a late push
         // would bring it back (#99, X-35be865cb4). Behind the floor `upsert`
@@ -612,9 +648,11 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         // second: times are whole seconds, so the tombstone would also hold
         // back one republished in that second, and losing a message is worse
         // than an old one returning.
-        let floor = try fetchSubscription(subscriptionID)?.newestMessageTime.map(Self.tombstoneFloor) ?? .distantPast
+        let floor = try fetchSubscription(subscriptionID)?.newestMessageTime.map(tombstoneFloor) ?? .distantPast
         try writeTombstones(
-            for: rows.filter { row in row.time >= floor && deletedAt[row.sequenceID].map { row.time < $0 } ?? false },
+            for: rows.filter { row in
+                row.orderTime >= floor && deletedAt[row.sequenceID].map { row.orderTime < $0 } ?? false
+            },
             deletedAt: .now, awaitsServerDelete: false
         )
         let paths = rows.compactMap(\.attachmentLocalPath)
@@ -698,7 +736,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
             // Published after the clear, so the clear was for what this row
             // held before: an update a push stored ahead of a catch-up that
             // then returns the older clear (#99, X-070a4f1124).
-            if row.time > clearedAt { continue }
+            if row.orderTime > clearedAt { continue }
             // The reader's unread came after this clear: most likely the
             // reader's own clear (#28), replayed by a later poll (#34). The
             // clear's time is the server's, in whole seconds, and the unread's
@@ -1059,18 +1097,20 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         if leavesTombstones {
             let marker = try fetchSubscription(subscriptionID)?.newestMessageTime
             let anyTime = marker == nil
-            let since = marker.map(Self.tombstoneFloor) ?? .distantPast
+            let since = marker.map(tombstoneFloor) ?? .distantPast
             var descriptor = FetchDescriptor<Message>(predicate: #Predicate { message in
                 message.subscriptionID == subscriptionID
                     && (anyAge || message.time < cutoff)
                     && (anyID || ntfyIDs.contains(message.ntfyID))
                     && (!readOnly || message.isRead)
-                    && (anyTime || message.time >= since)
+                    && (anyTime || message.time >= since || message.originalTime != nil)
             })
             // Not whole rows (#84): bodies and attachment fields aren't needed
             // for a tombstone.
-            descriptor.propertiesToFetch = [\.subscriptionID, \.sequenceID, \.ntfyID, \.time]
-            unpassed = try modelContext.fetch(descriptor).map(\.tombstoneKey)
+            descriptor.propertiesToFetch = [\.subscriptionID, \.sequenceID, \.ntfyID, \.time, \.originalTime]
+            // By `orderTime`, which a predicate can't compute: a message from
+            // the future stays ahead of the marker (#116).
+            unpassed = try modelContext.fetch(descriptor).map(\.tombstoneKey).filter { $0.orderTime >= since }
         }
 
         var withFiles = FetchDescriptor<Message>(predicate: #Predicate { message in
@@ -1140,8 +1180,9 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
             var existing = try fetchTombstones(sequenceIDs: group.map(\.sequenceID), subscriptionID: subscriptionID)
             for row in group {
                 if let tombstone = existing[row.sequenceID] {
-                    if row.time >= tombstone.messageTime {
+                    if row.orderTime >= tombstone.orderTime {
                         tombstone.messageTime = row.time
+                        tombstone.originalTime = row.originalTime
                         tombstone.ntfyID = row.ntfyID
                     }
                     tombstone.deletedAt = deletedAt
@@ -1152,6 +1193,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
                         sequenceID: row.sequenceID,
                         ntfyID: row.ntfyID,
                         messageTime: row.time,
+                        originalTime: row.originalTime,
                         deletedAt: deletedAt,
                         awaitsServerDelete: awaitsServerDelete
                     )
@@ -1196,8 +1238,13 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     /// sync marker is at `marker`. `upsert` keeps out anything older that
     /// isn't stored, and lets anything newer in, so writing and expiring
     /// tombstones must both use this same line (#84, #99).
-    private static func tombstoneFloor(marker: Date) -> Date {
-        marker.addingTimeInterval(-lateArrivalAllowance)
+    ///
+    /// The marker counts as no later than a message stored now could be
+    /// (#116). Its own time was limited when it was stored, but the device's
+    /// clock can be put back afterwards, and a line in the future would keep
+    /// out every new message.
+    private func tombstoneFloor(marker: Date) -> Date {
+        min(marker, now().addingTimeInterval(Self.futureAllowance)).addingTimeInterval(-Self.lateArrivalAllowance)
     }
 
     /// Tombstones the sync marker has passed by `lateArrivalAllowance`:
@@ -1213,12 +1260,14 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     /// (#84). Only the app's sync moves the marker, so the extension never
     /// runs this.
     private func dropPassedTombstones(subscriptionID: UUID, marker: Date) throws {
-        let floor = Self.tombstoneFloor(marker: marker)
+        let floor = tombstoneFloor(marker: marker)
         var passed = FetchDescriptor<DeletedMessage>(predicate: #Predicate {
             $0.subscriptionID == subscriptionID && !$0.awaitsServerDelete && $0.messageTime < floor
         })
-        passed.propertiesToFetch = [\.messageTime]
-        for tombstone in try modelContext.fetch(passed) { modelContext.delete(tombstone) }
+        passed.propertiesToFetch = [\.messageTime, \.originalTime]
+        // Not one for a message from the future: delivered again, it's still
+        // ahead of the marker, so only the tombstone keeps it out (#116).
+        for tombstone in try modelContext.fetch(passed) where tombstone.orderTime < floor { modelContext.delete(tombstone) }
     }
 
     /// A gone subscription's tombstones. The caller saves.
@@ -1371,7 +1420,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     /// original (its id is the sequence id) came before every update, so it
     /// loses a tie.
     private static func isSuperseded(_ message: NtfyMessage, by row: Message) -> Bool {
-        message.time < row.time || (message.time == row.time && message.id == message.effectiveSequenceID)
+        message.time < row.orderTime || (message.time == row.orderTime && message.id == message.effectiveSequenceID)
     }
 
     /// The newest stored row of each sequence. Normally the only one, but
@@ -1379,7 +1428,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     private func fetchNewestRows(sequenceIDs: [String], subscriptionID: UUID) throws -> [String: Message] {
         Dictionary(
             try fetchMessages(withSequenceIDs: sequenceIDs, subscriptionID: subscriptionID).map { ($0.sequenceID, $0) },
-            uniquingKeysWith: { $0.time >= $1.time ? $0 : $1 }
+            uniquingKeysWith: { $0.orderTime >= $1.orderTime ? $0 : $1 }
         )
     }
 
@@ -1418,8 +1467,10 @@ nonisolated extension RemovalResult {
 }
 
 nonisolated private extension Message {
-    /// The four columns a tombstone needs (#84).
+    /// The columns a tombstone needs (#84).
     var tombstoneKey: SwiftDataStore.TombstoneKey {
-        SwiftDataStore.TombstoneKey(subscriptionID: subscriptionID, sequenceID: sequenceID, ntfyID: ntfyID, time: time)
+        SwiftDataStore.TombstoneKey(
+            subscriptionID: subscriptionID, sequenceID: sequenceID, ntfyID: ntfyID, time: time, originalTime: originalTime
+        )
     }
 }

@@ -77,8 +77,8 @@ whether that message was read or not, and sets `lastReadAt`. With nothing unread
 changes nothing.
 
 **Prune** deletes **read** messages older than the cutoff, measured by the server's
-`time`. That time is assigned by the server, so unlike an RSS date it can't be in the
-future on a publisher's whim. Unread messages are kept at any age. A subscription's
+`time`, which is limited to the device's clock plus 30 s as it's stored (#116,
+`74-future-times.md`). Unread messages are kept at any age. A subscription's
 `retentionOverrideDays` replaces the cutoff with `now - days`, and negative values clamp
 to 0. Prune, `deleteSubscription` and `deleteServer` return `RemovalResult`, with the
 `attachmentLocalPath`s they orphaned. The store never touches files.

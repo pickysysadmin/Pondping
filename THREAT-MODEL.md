@@ -90,10 +90,10 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
 - N6 A server resetting the stream's reconnect backoff with `open` events. Reason: that server already controls
   an unbounded stream on the same connection, so it gains no new cost to impose. Source: audit 1 (F-8e8978a00d),
   owner review (#45).
-- N7 A server or publisher changing its own topic's history: a future `time` from a compromised server drops
-  that subscription's tombstones and turns off I6c's check until real time catches up (#84), and
-  `sequence_id` updates replace an earlier message. Reason: P5 is trusted for
-  its own topics' content and `sequence_id` updates are ntfy's design; both stay within one subscription (I5).
+- N7 A server or publisher changing its own topic's history: `sequence_id` updates replace an earlier message.
+  Reason: P5 is trusted for its own topics' content and `sequence_id` updates are ntfy's design; it stays
+  within one subscription (I5). A future `time` is no longer accepted here: it's limited as it's stored
+  (I6c, #116).
   Source: audit 1, owner review (#45).
 - N8 Plain http to a local-network server the reader added, and a relay URL the reader set to any host. Reason:
   the reader (P7) chose them; ATS still refuses http to a public host (I25). Source: audit 1, owner review (#45).
@@ -186,10 +186,13 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     returns it: a poll, the stream resuming from its own cursor, or the NSE's fetch by id. Nearer the marker or
     past it, a tombstone keeps out a message the reader deleted, retention or Delete All Read removed, or the
     server deleted (unless published in the delete's own second), so those stay gone; one the cap trimmed there
-    can return until the next trim. The marker check is off only while the marker is in the future (N7)
-    (#84, #99). Enforced: `Pondping/Persistence/SwiftDataStore.swift` `upsert`, `lateArrivalAllowance`,
-    `tombstoneFloor`, `deleteMessages`.
-  - I6d An event applies to a sequence only if it is not older, by the server's times, than the message the
+    can return until the next trim, as can a trimmed one whose own time is still in the future. The check is
+    never off: a stored message's time, and so the marker's, is limited to the device's clock plus
+    `futureAllowance` (30 s), or a millisecond past the marker if that's later, while tombstones go by the
+    server's own time (#84, #99, #116). Enforced: `Pondping/Persistence/SwiftDataStore.swift` `upsert`,
+    `lateArrivalAllowance`, `futureAllowance`, `tombstoneFloor`, `deleteMessages`;
+    `Pondping/Persistence/Snapshots.swift` `orderTime`.
+  - I6d An event applies to a sequence only if it is not older, by the server's own times (not limited ones, #116), than the message the
     stored row holds, whichever path delivers it: an older message doesn't replace the row, mark it unread or
     add a second one, an older `message_delete` doesn't remove it, and an older `message_clear` doesn't mark it
     read. Times are whole seconds, so events in the same second apply in arrival order. New content stored in a

@@ -175,9 +175,15 @@ nonisolated final class Message {
     /// Stored even when the server omitted it (it then equals `ntfyID`), so a
     /// lookup by sequence never has to special-case the first message.
     var sequenceID: String
-    /// Server-assigned, so unlike an RSS date it can't be in the future or the
-    /// far past on a publisher's whim. Ordering and retention use it.
+    /// When the message was sent, by its server's clock, but never far in the
+    /// future: a time past this device's clock plus
+    /// `SwiftDataStore.futureAllowance` is limited as it's stored (#116). So
+    /// the list, the cap, retention, read cutoffs and queues can use it as it
+    /// is. To decide which of two events is newer, use `orderTime`.
     var time: Date
+    /// The server's own time, when `time` had to be limited. Nil otherwise,
+    /// and on every row from before V4 whose time was in the past (#116).
+    var originalTime: Date?
     var title: String?
     var body: String
     var isMarkdown: Bool
@@ -214,6 +220,7 @@ nonisolated final class Message {
         ntfyID: String,
         sequenceID: String? = nil,
         time: Date,
+        originalTime: Date? = nil,
         title: String? = nil,
         body: String = "",
         isMarkdown: Bool = false,
@@ -235,6 +242,7 @@ nonisolated final class Message {
         self.ntfyID = ntfyID
         self.sequenceID = sequenceID ?? ntfyID
         self.time = time
+        self.originalTime = originalTime
         self.title = title
         self.body = body
         self.isMarkdown = isMarkdown
@@ -300,12 +308,12 @@ nonisolated final class PendingClear {
 /// too, so their deletes leave one as well.
 ///
 /// **What it holds back:** a message in the sequence at or before
-/// `messageTime`, by the server's clock. An update published later is new
+/// `orderTime`, by the server's clock. An update published later is new
 /// content and comes through, as `SyncEngine.apply` already lets a message
 /// republished after a server's `message_delete` stay (#6).
 ///
 /// **When it goes:** once the marker is `lateArrivalAllowance` past
-/// `messageTime`, `upsert` keeps the message out by itself and drops the
+/// `orderTime`, `upsert` keeps the message out by itself and drops the
 /// tombstone, unless it still has a server delete to send (#84, #99).
 @Model
 nonisolated final class DeletedMessage {
@@ -317,8 +325,12 @@ nonisolated final class DeletedMessage {
     var sequenceID: String
     /// The deleted row's id, which a relay-only notification names (#26).
     var ntfyID: String
-    /// The deleted row's server time: the newest of the sequence held back.
+    /// The deleted row's `Message.time`. Orders the server deletes.
     var messageTime: Date
+    /// The deleted row's `Message.originalTime`. What's held back is decided
+    /// by `orderTime`, or a message from the future, limited to a later time
+    /// when it's delivered again, would get past its tombstone (#116).
+    var originalTime: Date?
     /// When the reader deleted it, by this device's clock. The server delete
     /// waits out the undo window from here, so a quit during the window
     /// still sends it at the next launch, and an undo in time sends nothing.
@@ -332,6 +344,7 @@ nonisolated final class DeletedMessage {
         sequenceID: String,
         ntfyID: String,
         messageTime: Date,
+        originalTime: Date? = nil,
         deletedAt: Date,
         awaitsServerDelete: Bool
     ) {
@@ -339,6 +352,7 @@ nonisolated final class DeletedMessage {
         self.sequenceID = sequenceID
         self.ntfyID = ntfyID
         self.messageTime = messageTime
+        self.originalTime = originalTime
         self.deletedAt = deletedAt
         self.awaitsServerDelete = awaitsServerDelete
     }
@@ -359,7 +373,7 @@ nonisolated enum PondpingSchemaV1: VersionedSchema {
     static var versionIdentifier: Schema.Version { Schema.Version(1, 0, 0) }
 
     static var models: [any PersistentModel.Type] {
-        [Server.self, Subscription.self, Message.self]
+        [Server.self, Subscription.self, PondpingSchemaV3.Message.self]
     }
 }
 
@@ -369,19 +383,175 @@ nonisolated enum PondpingSchemaV2: VersionedSchema {
     static var versionIdentifier: Schema.Version { Schema.Version(2, 0, 0) }
 
     static var models: [any PersistentModel.Type] {
-        [Server.self, Subscription.self, Message.self, PendingClear.self]
+        [Server.self, Subscription.self, PondpingSchemaV3.Message.self, PendingClear.self]
     }
 }
 
 /// Adds `DeletedMessage`, the tombstones and server-delete outbox (#42).
-/// Again only a new entity, so the stage is lightweight. An entity, not
-/// columns on `PendingClear`: every version lists the same live classes, so
-/// a column added to one would change V2's own version hash under it.
+/// Again only a new entity, so the stage is lightweight.
+///
+/// `Message` and `DeletedMessage` here are copies, frozen as they were before
+/// V4 gave each a column (#116). A version's hash comes from its classes, so
+/// listing the live ones would change what V1 to V3 describe, and a store
+/// they wrote wouldn't open. Never edit them: `FutureTimeTests` pins their
+/// hashes. Before changing another live class, freeze it here the same way.
 nonisolated enum PondpingSchemaV3: VersionedSchema {
     static var versionIdentifier: Schema.Version { Schema.Version(3, 0, 0) }
 
     static var models: [any PersistentModel.Type] {
+        [Server.self, Subscription.self, PondpingSchemaV3.Message.self, PendingClear.self, PondpingSchemaV3.DeletedMessage.self]
+    }
+
+    @Model
+    nonisolated final class Message {
+        #Unique<Message>([\.subscriptionID, \.ntfyID])
+        #Index<Message>([\.subscriptionID], [\.isRead], [\.time], [\.subscriptionID, \.isRead], [\.priority])
+
+        var subscriptionID: UUID
+        var ntfyID: String
+        var sequenceID: String
+        var time: Date
+        var title: String?
+        var body: String
+        var isMarkdown: Bool
+        var priority: Int
+        var tags: [String]
+        var click: String?
+        var icon: String?
+        var actionsJSON: Data?
+        var isRead: Bool
+        var readAt: Date?
+
+        var attachmentName: String?
+        var attachmentType: String?
+        var attachmentSize: Int64?
+        var attachmentExpires: Date?
+        var attachmentURL: String?
+        var attachmentLocalPath: String?
+
+        init(
+            subscriptionID: UUID,
+            ntfyID: String,
+            sequenceID: String? = nil,
+            time: Date,
+            title: String? = nil,
+            body: String = "",
+            isMarkdown: Bool = false,
+            priority: Int = 3,
+            tags: [String] = [],
+            click: String? = nil,
+            icon: String? = nil,
+            actionsJSON: Data? = nil,
+            isRead: Bool = false,
+            readAt: Date? = nil,
+            attachmentName: String? = nil,
+            attachmentType: String? = nil,
+            attachmentSize: Int64? = nil,
+            attachmentExpires: Date? = nil,
+            attachmentURL: String? = nil,
+            attachmentLocalPath: String? = nil
+        ) {
+            self.subscriptionID = subscriptionID
+            self.ntfyID = ntfyID
+            self.sequenceID = sequenceID ?? ntfyID
+            self.time = time
+            self.title = title
+            self.body = body
+            self.isMarkdown = isMarkdown
+            self.priority = priority
+            self.tags = tags
+            self.click = click
+            self.icon = icon
+            self.actionsJSON = actionsJSON
+            self.isRead = isRead
+            self.readAt = readAt
+            self.attachmentName = attachmentName
+            self.attachmentType = attachmentType
+            self.attachmentSize = attachmentSize
+            self.attachmentExpires = attachmentExpires
+            self.attachmentURL = attachmentURL
+            self.attachmentLocalPath = attachmentLocalPath
+        }
+    }
+
+    @Model
+    nonisolated final class DeletedMessage {
+        #Unique<DeletedMessage>([\.subscriptionID, \.sequenceID])
+        #Index<DeletedMessage>([\.subscriptionID], [\.awaitsServerDelete])
+
+        var subscriptionID: UUID
+        var sequenceID: String
+        var ntfyID: String
+        var messageTime: Date
+        var deletedAt: Date
+        var awaitsServerDelete: Bool
+
+        init(
+            subscriptionID: UUID,
+            sequenceID: String,
+            ntfyID: String,
+            messageTime: Date,
+            deletedAt: Date,
+            awaitsServerDelete: Bool
+        ) {
+            self.subscriptionID = subscriptionID
+            self.sequenceID = sequenceID
+            self.ntfyID = ntfyID
+            self.messageTime = messageTime
+            self.deletedAt = deletedAt
+            self.awaitsServerDelete = awaitsServerDelete
+        }
+    }
+}
+
+/// Adds `originalTime` to `Message` and `DeletedMessage` (#116).
+nonisolated enum PondpingSchemaV4: VersionedSchema {
+    static var versionIdentifier: Schema.Version { Schema.Version(4, 0, 0) }
+
+    static var models: [any PersistentModel.Type] {
         [Server.self, Subscription.self, Message.self, PendingClear.self, DeletedMessage.self]
+    }
+
+    /// Limits the times a store already holds, as `upsert` does for new ones.
+    ///
+    /// Here, and not in every prune, because it must run only once: on a
+    /// device whose clock is reset to years ago, a repeated pass would take
+    /// every message for one from the future and flatten the whole history.
+    ///
+    /// Rows keep their order, a millisecond apart, ending at the limit. In
+    /// pages of light rows, because the extension may be the one to open the
+    /// store first after an update, and it has little memory.
+    static func limitStoredTimes(in context: ModelContext, now: Date, pageSize: Int = 500) throws {
+        let limit = now.addingTimeInterval(SwiftDataStore.futureAllowance)
+
+        let messages = #Predicate<Message> { $0.time > limit }
+        var messagePage = FetchDescriptor(predicate: messages, sortBy: [SortDescriptor(\.time), SortDescriptor(\.ntfyID)])
+        messagePage.fetchLimit = pageSize
+        messagePage.propertiesToFetch = [\.time, \.originalTime]
+        var left = try context.fetchCount(FetchDescriptor(predicate: messages))
+        while left > 0 {
+            let rows = try context.fetch(messagePage)
+            guard !rows.isEmpty else { break }
+            for row in rows {
+                left -= 1
+                row.originalTime = row.time
+                row.time = limit.addingTimeInterval(-Double(max(left, 0)) / 1_000)
+            }
+            try context.save()
+        }
+
+        for tombstone in try context.fetch(FetchDescriptor<DeletedMessage>(predicate: #Predicate { $0.messageTime > limit })) {
+            tombstone.originalTime = tombstone.messageTime
+            tombstone.messageTime = limit
+        }
+        for clear in try context.fetch(FetchDescriptor<PendingClear>(predicate: #Predicate { $0.messageTime > limit })) {
+            clear.messageTime = limit
+        }
+        for subscription in try context.fetch(FetchDescriptor<Subscription>()) {
+            if let marker = subscription.newestMessageTime, marker > limit { subscription.newestMessageTime = limit }
+            if let lastRead = subscription.lastReadAt, lastRead > limit { subscription.lastReadAt = limit }
+        }
+        try context.save()
     }
 }
 
@@ -389,13 +559,20 @@ nonisolated enum PondpingSchemaV3: VersionedSchema {
 /// rows there. See `PondpingSchemaV1`.
 nonisolated enum PondpingMigrationPlan: SchemaMigrationPlan {
     static var schemas: [any VersionedSchema.Type] {
-        [PondpingSchemaV1.self, PondpingSchemaV2.self, PondpingSchemaV3.self]
+        [PondpingSchemaV1.self, PondpingSchemaV2.self, PondpingSchemaV3.self, PondpingSchemaV4.self]
     }
 
     static var stages: [MigrationStage] {
         [
             .lightweight(fromVersion: PondpingSchemaV1.self, toVersion: PondpingSchemaV2.self),
             .lightweight(fromVersion: PondpingSchemaV2.self, toVersion: PondpingSchemaV3.self),
+            // `try?`: a throw here would fail the store's open, which costs
+            // pushes as well as the app. A time left in the future only sorts
+            // wrongly, because `tombstoneFloor` never trusts one.
+            .custom(
+                fromVersion: PondpingSchemaV3.self, toVersion: PondpingSchemaV4.self, willMigrate: nil,
+                didMigrate: { try? PondpingSchemaV4.limitStoredTimes(in: $0, now: .now) }
+            ),
         ]
     }
 }
@@ -406,7 +583,7 @@ nonisolated enum PondpingSchema {
 
     static let appGroupIdentifier = "group.ca.pickysysadmin.Pondping"
 
-    static var models: [any PersistentModel.Type] { PondpingSchemaV3.models }
+    static var models: [any PersistentModel.Type] { PondpingSchemaV4.models }
 
     /// Where a container keeps its rows.
     nonisolated enum Location: Sendable, Equatable {
