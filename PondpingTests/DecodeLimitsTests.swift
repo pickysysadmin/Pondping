@@ -43,20 +43,21 @@ struct DecodeLimitsTests {
     }
 
     // THREAT-MODEL I18a
-    @Test("O-002: quotes 100 deep are parsed, and drawn no deeper than maxDepth")
+    @Test("O-002: quotes at the column limit are parsed, and drawn no deeper than maxDepth")
     func quotesFoldIntoMaxDepth() {
-        let source = String(repeating: ">", count: MarkdownDocument.maxQuoteMarkers) + " word *em*"
+        let source = String(repeating: ">", count: MarkdownDocument.maxContainerColumns) + " word *em*"
         let blocks = MarkdownDocument.blocks(from: source)
         // maxDepth components: maxDepth - 1 quotes and the paragraph.
         #expect(Self.nesting(blocks) == MarkdownDocument.maxDepth - 1)
         #expect(MarkdownDocument.plainText(blocks) == "word em")
     }
 
-    @Test("O-002: lists stop at the parser's own limit and are drawn no deeper than maxDepth")
+    @Test("O-002: lists at the column limit are parsed, and drawn no deeper than maxDepth")
     func deepListsFold() {
-        let source = (0..<150).map { String(repeating: " ", count: $0 * 2) + "- item" }.joined(separator: "\n")
+        let source = (0..<MarkdownDocument.maxContainerColumns / 2).map { String(repeating: " ", count: $0 * 2) + "- item" }.joined(separator: "\n")
         let blocks = MarkdownDocument.blocks(from: source)
-        #expect(Self.nesting(blocks) <= MarkdownDocument.maxDepth)
+        let nesting = Self.nesting(blocks)
+        #expect(nesting > 10 && nesting <= MarkdownDocument.maxDepth)
         #expect(MarkdownDocument.plainText(blocks).hasPrefix("item item"))
     }
 
@@ -72,27 +73,24 @@ struct DecodeLimitsTests {
     // THREAT-MODEL I18a
     @Test("O-002: the pre-parse check counts a line's leading quote markers only")
     func quoteMarkerCount() {
-        let limit = MarkdownDocument.maxQuoteMarkers
-        #expect(!MarkdownDocument.quotesTooDeep(String(repeating: ">", count: limit) + " x"))
-        #expect(MarkdownDocument.quotesTooDeep(String(repeating: ">", count: limit + 1) + " x"))
-        // CommonMark allows spaces before each marker.
-        #expect(MarkdownDocument.quotesTooDeep(String(repeating: "  > ", count: limit + 1) + "x"))
-        #expect(MarkdownDocument.quotesTooDeep("ok\n" + String(repeating: "\t>", count: limit + 1)))
+        #expect(MarkdownDocument.containerColumns(String(repeating: ">", count: 40) + " x") == 40)
+        // CommonMark allows spaces before each marker, and they're columns too.
+        #expect(MarkdownDocument.containerColumns(String(repeating: "  > ", count: 10) + "x") == 39)
+        #expect(MarkdownDocument.containerColumns("ok\n" + String(repeating: "\t>", count: 10)) == 41)
         // Each line counts on its own, and `>` after text isn't a marker.
-        #expect(!MarkdownDocument.quotesTooDeep(String(repeating: ">>>>>>>>>>\n", count: 100)))
-        #expect(!MarkdownDocument.quotesTooDeep("x" + String(repeating: ">", count: limit * 2)))
-        #expect(!MarkdownDocument.quotesTooDeep("> a\r\n" + String(repeating: ">", count: limit)))
+        #expect(MarkdownDocument.containerColumns(String(repeating: ">>>>>>>>>>\n", count: 100)) == 10)
+        #expect(MarkdownDocument.containerColumns("x" + String(repeating: ">", count: 200)) == 0)
+        #expect(MarkdownDocument.containerColumns("> a\r\n" + String(repeating: ">", count: 40)) == 40)
     }
 
     // THREAT-MODEL I18a
     @Test("F-e26be38c5d: a quote chain behind a list marker is counted", arguments: [
-        "- ", "* ", "+ ", "1. ", "123456789) ", "> - ", "- * + ", "  -\t", "1. - ",
+        ("- ", 2), ("* ", 2), ("+ ", 2), ("1. ", 3), ("123456789) ", 11), ("> - ", 4), ("- * + ", 6),
+        ("  -\t", 4), ("1. - ", 5),
     ])
-    func quotesBehindListMarker(prefix: String) {
-        let limit = MarkdownDocument.maxQuoteMarkers
-        #expect(!MarkdownDocument.quotesTooDeep(prefix + String(repeating: ">", count: limit - 1) + " x"))
-        #expect(MarkdownDocument.quotesTooDeep(prefix + String(repeating: ">", count: limit + 1) + " x"))
-        #expect(MarkdownDocument.quotesTooDeep("ok\n\n" + prefix + String(repeating: "> ", count: limit + 1) + "x"))
+    func quotesBehindListMarker(prefix: String, width: Int) {
+        #expect(MarkdownDocument.containerColumns(prefix + String(repeating: ">", count: 50) + " x") == width + 50)
+        #expect(MarkdownDocument.containerColumns("ok\n\n" + prefix + String(repeating: "> ", count: 50) + "x") == width + 99)
     }
 
     // THREAT-MODEL I18a
@@ -104,7 +102,7 @@ struct DecodeLimitsTests {
 
     @Test("F-e26be38c5d: ordinary lists and quotes are still parsed")
     func listsAndQuotesStillParse() {
-        #expect(!MarkdownDocument.quotesTooDeep("- > quoted\n1. item\n> - a\n---\n12 > 3 and 4 > 5"))
+        #expect(MarkdownDocument.containerColumns("- > quoted\n1. item\n> - a\n---\n12 > 3 and 4 > 5") == 4)
         let blocks = MarkdownDocument.blocks(from: "- > quoted *em*")
         #expect(Self.nesting(blocks) == 2)
         #expect(MarkdownDocument.plainText(blocks) == "quoted em")

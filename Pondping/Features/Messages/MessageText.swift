@@ -98,11 +98,43 @@ nonisolated struct MessageRow: Identifiable, Hashable, Sendable {
     /// **Why not all of it.** A row draws three lines of headline and two of
     /// preview, but parsed the whole stored body, up to 32 KB, for each of
     /// the 500 rows in a page. A 32 KB body of nested lists takes about 0.4 s
-    /// and hundreds of megabytes; 1 KB of it takes about 10 ms. The detail
+    /// and a hundred megabytes; 1 KB of it takes about 10 ms. The detail
     /// still parses the whole body, and so does the notification extension
     /// (#92 settled that).
     static let previewBytes = 1_024
 
+    /// A row for each message, reusing the ones that haven't changed.
+    ///
+    /// **The only way the app makes a row, off the main actor (#104,
+    /// F-5b75463d3c; #120, F-1263c9d22d).** A markdown row is a parse, and a
+    /// page is 500 of them. `previewBytes` bounds each one, but a page
+    /// crafted to be slow still adds up to seconds, which froze the app at
+    /// every launch. It was the message list's own until the menu bar extra
+    /// turned out to build ten rows on the main actor at every reload.
+    /// `scripts/check-decisions.sh` fails on a `MessageRow(` anywhere else.
+    @concurrent
+    static func rows(
+        for messages: [MessageSnapshot],
+        reusing cache: [MessageID: MessageRow]
+    ) async -> [MessageID: MessageRow] {
+        var rows: [MessageID: MessageRow] = [:]
+        rows.reserveCapacity(messages.count)
+        for message in messages {
+            let cached = cache[message.id].flatMap { $0.message == message ? $0 : nil }
+            rows[message.id] = cached ?? MessageRow(message)
+        }
+        return rows
+    }
+
+    /// The title with its emoji in front, or nil when there's no title. No
+    /// parse, so the detail can ask for it on every draw.
+    static func title(of message: MessageSnapshot, tags: EmojiTags.Split) -> String? {
+        let title = message.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !title.isEmpty else { return nil }
+        return tags.emoji.isEmpty ? title : "\(tags.emoji) \(title)"
+    }
+
+    /// `rows(for:reusing:)` is how the app makes one.
     init(_ message: MessageSnapshot, table: [String: String] = EmojiTags.table) {
         self.message = message
         let tags = EmojiTags.split(message.tags, table: table)
@@ -118,16 +150,14 @@ nonisolated struct MessageRow: Identifiable, Hashable, Sendable {
         // So VoiceOver, which reads all of it, says it isn't the whole body.
         if start.utf8.count < message.body.utf8.count { flattened += "…" }
 
-        let title = message.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let base: String
-        if title.isEmpty {
-            base = flattened.isEmpty ? "Untitled" : flattened
-            preview = nil
-        } else {
-            base = title
+        if let title = Self.title(of: message, tags: tags) {
+            headline = title
             preview = flattened.isEmpty ? nil : flattened
+        } else {
+            let base = flattened.isEmpty ? "Untitled" : flattened
+            headline = tags.emoji.isEmpty ? base : "\(tags.emoji) \(base)"
+            preview = nil
         }
-        headline = tags.emoji.isEmpty ? base : "\(tags.emoji) \(base)"
     }
 }
 

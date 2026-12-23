@@ -38,6 +38,9 @@ final class MenuBarModel {
 
     private let subscriptions: any SubscriptionStore
     private let messages: any MessageStore
+    /// The rows behind `items`, so a reload parses only what's new.
+    private var rowCache: [MessageID: MessageRow] = [:]
+    private var loadToken = 0
 
     init(subscriptions: any SubscriptionStore, messages: any MessageStore) {
         self.subscriptions = subscriptions
@@ -46,7 +49,14 @@ final class MenuBarModel {
 
     /// Reads the count and the newest unread messages again. A failed read
     /// keeps what's shown, rather than blanking the menu bar.
+    ///
+    /// **The rows are built off the main actor (#120, F-1263c9d22d)**, through
+    /// the message list's `MessageRow.rows`. A headline can be a parse, this
+    /// runs at every reload of the panes, and a publisher sets how often that
+    /// is.
     func load() async {
+        loadToken += 1
+        let token = loadToken
         do {
             let subscriptionSnapshots = try await subscriptions.subscriptions()
             let counts = try await messages.unreadCounts()
@@ -73,11 +83,17 @@ final class MenuBarModel {
                 newest.sort { $0.time > $1.time }
             }
 
+            let shown = Array(newest.prefix(Self.itemLimit))
+            let rows = await MessageRow.rows(for: shown, reusing: rowCache)
+            rowCache = rows
+            // A newer load started meanwhile, and what it read is newer.
+            guard token == loadToken else { return }
             unreadCount = counts.badgeCount(mutedSubscriptionIDs: muted)
-            items = newest.prefix(Self.itemLimit).map { message in
-                Item(
+            items = shown.compactMap { message in
+                guard let row = rows[message.id] else { return nil }
+                return Item(
                     id: message.id,
-                    headline: Self.shortened(MessageRow(message).headline),
+                    headline: Self.shortened(row.headline),
                     topic: names[message.subscriptionID] ?? "",
                     time: message.time
                 )

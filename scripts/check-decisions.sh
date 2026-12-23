@@ -85,6 +85,15 @@ hits="$(code '\bAsyncImage\b')"
 hits="$(code '\.host\(' | grep -vE '\bSelf\.host\(|^Pondping/Attachments/AttachmentPolicy\.swift:[0-9]+: *var host = url\.host\(percentEncoded: false\)')"
 [[ -z "$hits" ]] || fail "Show a host with URL.shownHost (#115):\n$hits"
 
+# --- A row is built off the main actor (#104, #120,
+# docs/notes/77-markdown-columns.md). Building one can parse markdown, and a
+# publisher decides how slow that is. Only MessageRow.rows may.
+TEXT=Pondping/Features/Messages/MessageText.swift
+[[ "$(code '\bMessageRow(\.init)?\(|\.map\(MessageRow\.init' | count)" == 1 ]] \
+  && section "$TEXT" 'static func rows[(]' '^    }' | grep -qF 'MessageRow(message)' \
+  && grep -B1 -F 'static func rows(' "$TEXT" | grep -qF '@concurrent' \
+  || fail "Build rows with MessageRow.rows, which is @concurrent, never MessageRow( (#120)."
+
 # --- Settings go through SettingsStoring (#107, docs/notes/68-settings-domain.md)
 # UserDefaults answers from launch arguments too, so one could set the relay.
 hits="$(code '@AppStorage\b|\bUserDefaults(\.standard|\()|defaultAppStorage' \

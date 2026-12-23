@@ -60,8 +60,9 @@ A real attack file needs real compressed rows. The regression test builds an 800
 
 Foundation's `AttributedString(markdown:)` returns one `PresentationIntent` component per `>`,
 with no limit. 32,000 `>` before a word (the stored body's 32 KB cap, #71) parses in 6 ms into a
-run 32,001 components deep. **Lists don't go that deep**: the parser stops nesting at about 100
-levels, which is 199 components with their items. Any list in a chain of quotes brings that
+run 32,001 components deep. **Lists don't go that deep on one line**: the parser stops nesting at about 100
+levels, which is 199 components with their items. (Corrected in #120: lists indented under one another
+over several lines have no limit. See `77-markdown-columns.md`.) Any list in a chain of quotes brings that
 limit back (`- > ` repeated gave 151). So only an unbroken chain of quotes gets through.
 
 The parse itself was fine at every depth, even on a 512 KB stack. **Pondping's walk wasn't.**
@@ -81,7 +82,8 @@ followed by `a *b* ` repeated took 1.36 s to parse, against 0.06 s for the same 
 
 **The fix** (`MarkdownDocument.swift`):
 
-- **`maxQuoteMarkers = 100`, before the parse.** `quotesTooDeep` makes one pass over the bytes
+- **`maxQuoteMarkers = 100`, before the parse.** (Replaced in #120 by `maxContainerColumns = 40`, which
+  counts lists too: `77-markdown-columns.md`.) `quotesTooDeep` makes one pass over the bytes
   and counts each line's leading `>`, ignoring spaces and tabs. If any line has more than 100,
   the body skips the parse and shows as plain text, the same fallback as a body that won't
   parse. 100 matches the parser's own limit for lists. At 100 levels and 5,300 runs the whole
@@ -89,7 +91,7 @@ followed by `a *b* ` repeated took 1.36 s to parse, against 0.06 s for the same 
 - **`maxDepth = 32`, in the walk.** A run's components are cut to the outermost 31 plus the
   innermost, which is the block that holds the text. Deeper containers fold into the deepest one
   kept. Only the kept components are copied, so a run costs 32, not its depth. Nothing deeper
-  than 32 reaches the recursion or the views, which also covers lists at the parser's 199.
+  than 32 reaches the recursion or the views, which also covers lists.
 
 ## Tests
 
@@ -120,7 +122,7 @@ that wasn't `>`, a space or a tab, so a chain behind a list marker got past it. 
 | `- [ ] ` (a task item) | 3 | 0 |
 
 **The finding held.** Inside a list item, Foundation nests one quote per `>` with no limit, as it
-does for a bare chain. The parser's limit of about 100 applies only to nesting lists. A footnote
+does for a bare chain. The parser's limit of about 100 applies only to lists nested on one line. A footnote
 definition doesn't open a container on OS 27: the whole line is one paragraph (a footnote
 reference before the definition made no difference). So the audit's second form isn't a way in,
 and the fix doesn't try to parse `[^label]:`.
@@ -139,7 +141,7 @@ Memory is the bigger cost: every run carries its whole chain of components. #74 
 time. 2.9 GB would get the notification extension killed at once, and could get the app killed
 on an iPhone.
 
-**The fix** (`quotesTooDeep`): the line prefix now runs through spaces, tabs and every byte of a
+**The fix** (`quotesTooDeep`, replaced in #120): the line prefix now runs through spaces, tabs and every byte of a
 list marker (`-`, `*`, `+`, digits, `.`, `)`), in any order, and every `>` among them counts.
 That covers `- >>>`, `> - >>>`, nested lists and ordered items without parsing marker syntax
 exactly. It overcounts a `>` after something that isn't a real marker (`-->`, `12>`), which only
@@ -153,6 +155,11 @@ failed with the old check.
 ## Markdown memory in the notification extension: accepted (#92)
 
 **Decision (Eric, 2026-12-21): accepted risk. No code change, and I18a stays as it is.**
+
+**Updated in #120 (2026-12-23):** the table below assumed lists stop at about 100 levels, but over several
+lines they don't, and a 4 KB body reached about 100 MB. A body that nests past 40 columns is no longer
+parsed, so the worst found is 17 MB at 4 KB and about 120 MB at 32 KB. The extension still parses the
+whole body, which Eric confirmed. See `77-markdown-columns.md`.
 
 The extension parses the whole markdown body to make the notification's plain text
 (`PushNotificationContent.plainBody`). #92 asked whether a body at the 100-quote cap could push it
@@ -169,7 +176,7 @@ past its memory limit, usually quoted near 24 MB. Measured on 2026-12-21 on macO
 | Ordinary markdown (headings, lists, links) | 8 MB | 3.1 MB | 2.6 MB | 2.5 MB |
 
 **Nested lists are worse than quotes**, and I18a's quote count doesn't see them. The parser stops
-lists near 100 levels, but each level is two components, and a soft line break makes two runs out
+lists on one line near 100 levels, but each level is two components, and a soft line break makes two runs out
 of two bytes. So a publisher within ntfy's default 4 KB limit could probably do it, not only a
 hostile server. That the system then ends the extension is an inference from these numbers: it
 hasn't been tried on a device.
@@ -189,7 +196,7 @@ Why it's accepted:
   behaviour on such a body wasn't tested.
 
 The app parses the full body too, so a 32 KB body from a hostile server could briefly take about
-380 MB there. That's accepted along with this.
+380 MB there. That's accepted along with this. (About 120 MB since #120.)
 
 **Revisit if** Settings → About → Last Push Memory goes above about 12 MB, or real notifications
 start showing the generic text. The fix would then be parsing only the first 1 KB in `plainBody`.
@@ -197,8 +204,8 @@ start showing the generic text. The fix would then be parsing only the first 1 K
 ## If it changes
 
 - A new ImageIO format that streams doesn't matter, because the size check runs first.
-- If Foundation's parser starts capping quote depth itself, `quotesTooDeep` becomes redundant
+- If Foundation's parser starts capping depth itself, `containerColumns` becomes redundant
   but harmless. Re-measure with `String(repeating: ">", count: 32_000) + " word"`.
 - If Foundation starts parsing GFM footnote definitions as containers, re-measure with
-  `"[^a]: " + String(repeating: ">", count: 16_000) + " word"`. If it nests, `quotesTooDeep`
+  `"[^a]: " + String(repeating: ">", count: 16_000) + " word"`. If it nests, `containerColumns`
   must skip `[^label]:` as well.

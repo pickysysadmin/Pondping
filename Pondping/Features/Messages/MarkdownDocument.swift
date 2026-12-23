@@ -53,10 +53,11 @@ nonisolated enum MarkdownDocument {
             interpretedSyntax: .full,
             failurePolicy: .returnPartiallyParsedIfPossible
         )
-        guard !quotesTooDeep(source), !tablesTooLarge(source),
+        guard containerColumns(source) <= maxContainerColumns, !tablesTooLarge(source),
               let parsed = try? AttributedString(markdown: source, options: options)
         else {
-            return [.paragraph(AttributedString(source))]
+            // With its links, as in a plain body.
+            return [.paragraph(linkingURLs ? PlainText.linkified(source) : AttributedString(source))]
         }
         return blocks(from: parsed, linkingURLs: linkingURLs)
     }
@@ -140,73 +141,106 @@ nonisolated enum MarkdownDocument {
     /// notification extension's and Swift concurrency's threads) at 700
     /// levels and the iPhone's 1 MB main thread at 2,000: a 2 KB body, inside
     /// ntfy's default 4 KB limit, that crashed the app every time its row
-    /// was drawn. Lists stop at about 100 levels in the parser itself, about
-    /// 200 components with their items, so quotes were the way in. The
-    /// parse itself is iterative and didn't overflow at any depth, so the
-    /// recursion is capped here; `maxQuoteMarkers` bounds the parse's time.
+    /// was drawn. The parse itself is iterative and didn't overflow at any
+    /// depth, so the recursion is capped here; `maxContainerColumns` bounds
+    /// what the parse costs.
     /// See `docs/notes/42-image-size-and-markdown-depth.md`.
     ///
     /// 32 is far past anything written by hand: a quote in a list five
     /// levels deep is about a dozen components.
     static let maxDepth = 32
 
-    /// The most `>` a line may open with before the body is shown as plain
-    /// text instead of parsed (#74).
+    /// The furthest column a quote or a list may open at before the body is
+    /// shown as plain text instead of parsed (#120, F-8a401b4bd5).
     ///
     /// **Why a check before the parse as well as `maxDepth`.** The parse
-    /// isn't recursive, but its time grows with depth times inline runs,
-    /// because every run carries its whole chain of components: a 32 KB
-    /// body of 16,000 `>` and then `a *b* ` repeated took Foundation 1.4 s
-    /// on a Mac, once per row as a page loads. Only a chain of quotes gets
-    /// that deep, though it may sit in a list item (#80): lists themselves
-    /// stop at the parser's own limit of about 100 levels (151 components
-    /// measured for `- > ` repeated). So the same 100 for quotes keeps the
-    /// parse near its time for an ordinary body of that size, and nobody
-    /// writes a quote 100 levels deep. A plain-text body still shows every
-    /// word.
-    static let maxQuoteMarkers = 100
+    /// isn't recursive, but every inline run carries its whole chain of
+    /// components, so its time and memory grow with depth times runs. Quotes
+    /// have no depth limit in Foundation's parser (#74). Lists have one, about
+    /// 100 levels, but only for the markers on one line: indented under one
+    /// another over several lines they nest without limit, and a 32 KB body
+    /// 1,500 lists deep peaked at 2.6 GB on a Mac.
+    ///
+    /// 40 is 20 nested bullets, 10 when they're indented with tabs, or 40
+    /// quotes. The worst body found at the limit peaked at about 120 MB for
+    /// 32 KB and 17 MB for 4 KB. A plain-text body still shows every word.
+    /// See `docs/notes/77-markdown-columns.md`.
+    static let maxContainerColumns = 40
 
-    /// Whether any line opens with more than `maxQuoteMarkers` `>`, counting
-    /// those among its leading container openers. One pass over the bytes,
-    /// at any length.
+    /// The furthest column at which `source` could open a quote or a list,
+    /// counting the marker: an upper bound on how many components deep the
+    /// parser can nest it, whatever the mix and over however many lines. One
+    /// pass over the bytes.
     ///
-    /// **Why list markers stay in the prefix (#80).** A list item is a
-    /// container too, and Foundation nests one quote per `>` inside it with
-    /// no limit: `- `, `* `, `+ `, `1. ` or `1) ` and then 16,000 `>` parsed
-    /// 16,000 quotes deep, and so did `> - >>>…` and `- * + >>>…`. Stopping
-    /// at the first character that wasn't `>`, a space or a tab let all of
-    /// them past. A 32 KB body like that took 1.3 s and peaked at 2.9 GB.
-    /// So the prefix runs through every byte a list marker is made of, in
-    /// any order. That also counts `>` after something that isn't a real
-    /// marker (`-->`, `12>`), which only matters past 100 of them: a line
-    /// like that falls back to plain text, which shows every word anyway.
+    /// **Why columns.** The checks before this one counted what they knew the
+    /// parser nested, and each audit found something it nested that they
+    /// didn't count (#47, #74, #80, #104). A column can't be reused: for a
+    /// container to open inside another, the outer one's marker or
+    /// indentation has to come first on that same line. A quote is one
+    /// component and at least one column; a list is two (the list and its
+    /// item) and at least two, the marker and the space after it.
+    /// `columnsBoundTheParsersDepth` checks that against the real parser.
     ///
-    /// A GFM footnote definition (`[^a]: >>>…`) isn't a container here:
-    /// Foundation parsed it as one plain paragraph, so it isn't counted.
-    /// See `docs/notes/42-image-size-and-markdown-depth.md`.
+    /// **Only where a marker is, not every line's indentation.** Text after
+    /// spaces opens nothing, so it can't be deeper than the marker lines
+    /// above it. That leaves deeply indented code and right-aligned text
+    /// alone. A list marker also needs a space or the line's end after it,
+    /// so a rule of 80 dashes, `**bold**` and `12.5` aren't markers. What's
+    /// left over-counts, a `- ` far into a code block for one, which only
+    /// costs that message its formatting. Code blocks aren't exempt, because
+    /// telling where one ends means agreeing with the parser about it.
     ///
     /// **One byte order mark at the start is skipped (#104, F-714ea60e6b)**,
-    /// because the parser skips it: with one in front, 16,000 `>` parsed
-    /// 16,000 deep. A second one, or one on a later line, is text to the
-    /// parser and the quotes after it don't open, so those aren't skipped.
-    static func quotesTooDeep(_ source: String) -> Bool {
-        var markers = 0
-        var inPrefix = true
+    /// because the parser skips it. A second one, or one on a later line, is
+    /// text to the parser and nothing after it opens.
+    static func containerColumns(_ source: String) -> Int {
+        enum State {
+            /// Only spaces and markers so far: a container can open here.
+            case open
+            /// In the digits of what may be an ordered item's number.
+            case number
+            /// After a list marker, which counts only if a space, a tab or
+            /// the line's end is next.
+            case marker
+            /// Past anything that can open a container.
+            case text
+        }
+        var state = State.open
+        var column = 0
+        var furthest = 0
         let bytes = source.utf8
         for byte in bytes.starts(with: [0xEF, 0xBB, 0xBF]) ? bytes.dropFirst(3) : bytes[...] {
             if byte == 0x0A || byte == 0x0D {
-                markers = 0
-                inPrefix = true
-            } else if !inPrefix {
+                if state == .marker { furthest = max(furthest, column + 1) }
+                state = .open
+                column = 0
                 continue
-            } else if byte == UInt8(ascii: ">") {
-                markers += 1
-                if markers > maxQuoteMarkers { return true }
-            } else if !isContainerPrefixByte(byte) {
-                inPrefix = false
+            }
+            if state == .text { continue }
+            switch byte {
+            // Vertical tab and form feed end a marker too, and are then text.
+            case 0x20, 0x09, 0x0B, 0x0C:
+                if state == .marker { furthest = max(furthest, column + 1) }
+                state = state == .number || byte == 0x0B || byte == 0x0C ? .text : .open
+                // A tab runs to the next multiple of four, as in CommonMark.
+                column = byte == 0x09 ? (column / 4 + 1) * 4 : column + 1
+            case UInt8(ascii: ">") where state == .open:
+                column += 1
+                furthest = max(furthest, column)
+            case UInt8(ascii: "-"), UInt8(ascii: "*"), UInt8(ascii: "+"):
+                state = state == .open ? .marker : .text
+                column += 1
+            case UInt8(ascii: "0")...UInt8(ascii: "9") where state != .marker:
+                state = .number
+                column += 1
+            case UInt8(ascii: "."), UInt8(ascii: ")"):
+                state = state == .number ? .marker : .text
+                column += 1
+            default:
+                state = .text
             }
         }
-        return false
+        return state == .marker ? max(furthest, column + 1) : furthest
     }
 
     /// The most table cells a body may ask the parser for before it's shown
@@ -268,21 +302,6 @@ nonisolated enum MarkdownDocument {
         // The last line may not have been blank, so its stretch is still open.
         endLine()
         return cells > maxTableCells
-    }
-
-    /// Spaces and tabs, which CommonMark allows before each marker, and the
-    /// bytes of a list marker: `-`, `*`, `+`, and digits followed by `.` or
-    /// `)` (#80).
-    private static func isContainerPrefixByte(_ byte: UInt8) -> Bool {
-        switch byte {
-        case 0x20, 0x09,
-             UInt8(ascii: "-"), UInt8(ascii: "*"), UInt8(ascii: "+"),
-             UInt8(ascii: "."), UInt8(ascii: ")"),
-             UInt8(ascii: "0")...UInt8(ascii: "9"):
-            true
-        default:
-            false
-        }
     }
 
     /// A run's components outermost first, cut to `maxDepth`. The innermost

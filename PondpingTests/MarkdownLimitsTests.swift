@@ -12,9 +12,9 @@ import Testing
 @Suite("Markdown parse, preview and layout limits (#104)")
 struct MarkdownLimitsTests {
 
-    /// The slowest start of a body found for a row: the parser's deepest list, and two
-    /// runs for every two bytes after it (#92).
-    private static let slowBody = String(repeating: "- ", count: 98) + String(repeating: "a\n", count: 16_000)
+    /// The slowest start of a body found for a row: the deepest list that's still parsed
+    /// (#120), and two runs for every two bytes after it (#92).
+    private static let slowBody = String(repeating: "- ", count: 20) + String(repeating: "a\n", count: 16_000)
 
     private static func snapshot(_ body: String, isMarkdown: Bool = true, title: String? = "Title") -> MessageSnapshot {
         MessageSnapshot(
@@ -44,16 +44,14 @@ struct MarkdownLimitsTests {
     // THREAT-MODEL I18a
     @Test("F-714ea60e6b: quotes behind a byte order mark are counted")
     func quotesBehindByteOrderMark() {
-        let limit = MarkdownDocument.maxQuoteMarkers
-        #expect(!MarkdownDocument.quotesTooDeep("\u{FEFF}" + String(repeating: ">", count: limit) + " x"))
-        #expect(MarkdownDocument.quotesTooDeep("\u{FEFF}" + String(repeating: ">", count: limit + 1) + " x"))
-        #expect(MarkdownDocument.quotesTooDeep("\u{FEFF}- " + String(repeating: ">", count: limit + 1) + " x"))
+        #expect(MarkdownDocument.containerColumns("\u{FEFF}" + String(repeating: ">", count: 50) + " x") == 50)
+        #expect(MarkdownDocument.containerColumns("\u{FEFF}- " + String(repeating: ">", count: 50) + " x") == 52)
         let source = "\u{FEFF}" + String(repeating: ">", count: 16_000) + " word"
         let isPlain = Self.isPlain(MarkdownDocument.blocks(from: source), source)
         #expect(isPlain)
     }
 
-    /// What `quotesTooDeep` relies on. If this fails, the parser has changed
+    /// What `containerColumns` relies on. If this fails, the parser has changed
     /// and the check has to follow it.
     @Test("F-714ea60e6b: the parser skips one byte order mark, at the start only")
     func parserSkipsOneByteOrderMark() {
@@ -63,6 +61,148 @@ struct MarkdownLimitsTests {
         #expect(opensQuote("\u{FEFF}> x"))
         #expect(!opensQuote("\u{FEFF}\u{FEFF}> x"))
         #expect(!opensQuote("a\n\n\u{FEFF}> x"))
+    }
+
+    // MARK: - F-8a401b4bd5: lists nested over lines (#120)
+
+    /// Lists indented under one another, `perLine` more on each line, then
+    /// one-letter lines up to `size` bytes.
+    private static func nestedOverLines(size: Int, perLine: Int, tabs: Bool) -> String {
+        var source = ""
+        var column = 0
+        while true {
+            let indent = tabs
+                ? String(repeating: "\t", count: column / 4) + String(repeating: " ", count: column % 4)
+                : String(repeating: " ", count: column)
+            let line = indent + String(repeating: "- ", count: perLine) + "a\n"
+            guard source.utf8.count + line.utf8.count <= size / 3 else { break }
+            source += line
+            column += perLine * 2
+        }
+        return source + String(repeating: "a\n", count: (size - source.utf8.count) / 2)
+    }
+
+    // THREAT-MODEL I18a
+    @Test("F-8a401b4bd5: lists nested over many lines show as plain text", arguments: [1, 5, 98], [false, true])
+    func listsNestedOverLines(perLine: Int, tabs: Bool) {
+        let source = Self.nestedOverLines(size: 4_000, perLine: perLine, tabs: tabs)
+        let isPlain = Self.isPlain(MarkdownDocument.blocks(from: source), source)
+        #expect(isPlain)
+        // Only counted, not parsed: without the limit, parsing one of these in
+        // a Debug build took 11 GB.
+        let large = Self.nestedOverLines(size: 32_000, perLine: perLine, tabs: tabs)
+        #expect(MarkdownDocument.containerColumns(large) > MarkdownDocument.maxContainerColumns)
+        // A tab after each marker as well as before it.
+        let tabbed = (0..<30).map { String(repeating: "\t", count: $0) + "-\ta\n" }.joined()
+        let tabbedIsPlain = Self.isPlain(MarkdownDocument.blocks(from: tabbed), tabbed)
+        #expect(tabbedIsPlain)
+    }
+
+    // THREAT-MODEL I18a
+    @Test("F-8a401b4bd5: the limit is inclusive, on one line and over several")
+    func columnLimitIsInclusive() {
+        func isParsed(_ source: String) -> Bool { !Self.isPlain(MarkdownDocument.blocks(from: source), source) }
+        func onOneLine(_ levels: Int) -> String { String(repeating: "- ", count: levels) + "x" }
+        func overLines(_ levels: Int) -> String {
+            (0..<levels).map { String(repeating: "  ", count: $0) + "- x" }.joined(separator: "\n")
+        }
+        #expect(isParsed(onOneLine(20)) && isParsed(overLines(20)))
+        #expect(!isParsed(onOneLine(21)) && !isParsed(overLines(21)))
+        // Ten levels of tabs, for people who indent with those.
+        #expect(isParsed((0..<10).map { String(repeating: "\t", count: $0) + "- x" }.joined(separator: "\n")))
+        #expect(isParsed(String(repeating: ">", count: 40) + " x") && !isParsed(String(repeating: ">", count: 41) + " x"))
+        // The end of the line ends a marker as a space does, and so does the body's.
+        let deep = String(repeating: " ", count: 40)
+        #expect(MarkdownDocument.containerColumns(deep + "-\n") == 42)
+        #expect(MarkdownDocument.containerColumns(deep + "1.\r\n") == 43)
+        #expect(MarkdownDocument.containerColumns(deep + "-") == 42)
+        #expect(MarkdownDocument.containerColumns(deep + "-\u{0B}- - -") == 42)
+    }
+
+    private nonisolated static func rep(_ text: String, _ count: Int) -> String { String(repeating: text, count: count) }
+
+    /// Ordinary text whose lines start with many of the bytes a marker is
+    /// made of, or far from the margin.
+    private nonisolated static let ordinary: [String] = {
+        var bodies: [String] = []
+        bodies.append(rep("-", 80))
+        bodies.append(rep("*", 80))
+        bodies.append("Heading\n" + rep("-", 72))
+        bodies.append("```\n" + rep(" ", 60) + "return value\n" + rep("\t", 15) + "}\n```")
+        bodies.append("```\n" + rep(" ", 60) + "-flag --other *pointer 12.5\n```")
+        bodies.append(rep(" ", 60) + "right-aligned")
+        bodies.append("120   340   560   780   910   120   340   560   780")
+        bodies.append("  12.5  13.5  14.5  15.5  16.5  17.5  18.5  19.5")
+        bodies.append(rep("-", 30) + " | " + rep("-", 30))
+        bodies.append("text " + rep("- ", 60))
+        return bodies
+    }()
+
+    @Test("F-8a401b4bd5: rules, indented code, columns and numbers keep their formatting", arguments: ordinary)
+    func ordinaryPrefixes(source: String) {
+        #expect(MarkdownDocument.containerColumns(source) <= MarkdownDocument.maxContainerColumns)
+    }
+
+    @Test("F-8a401b4bd5: a body shown as plain text keeps its links in the detail")
+    func fallbackKeepsLinks() {
+        let source = String(repeating: "- ", count: 30) + "https://a.example/x"
+        guard case .paragraph(let text)? = MarkdownDocument.drawnBlocks(from: source).first else {
+            Issue.record("not a paragraph")
+            return
+        }
+        #expect(PlainText.links(in: text).map(\.url.absoluteString) == ["https://a.example/x"])
+    }
+
+    /// What the limit relies on, checked against the parser rather than
+    /// against what we think it does: whatever the mix of markers and lines,
+    /// no text is nested more components deep than `containerColumns` says.
+    /// If this fails, the parser opens a container the check doesn't see.
+    // THREAT-MODEL I18a
+    @Test("F-8a401b4bd5: the parser never nests deeper than the columns counted")
+    func columnsBoundTheParsersDepth() throws {
+        var random = SeededRandom(seed: 120)
+        let markers = [" ", "  ", "    ", "\t", ">", "> ", "- ", "-\t", "* ", "+ ", "1. ", "12) ", "-", "-\u{0B}"]
+        let others = ["[ ] ", "[^a]: ", "a", "# ", "```", "|", "|-|", "<div>", "---", "\u{A0}", "\u{FEFF}", "123456789. ", "\u{0}"]
+        let options = AttributedString.MarkdownParsingOptions(
+            interpretedSyntax: .full, failurePolicy: .returnPartiallyParsedIfPossible
+        )
+        var deepest = 0
+        for round in 0..<20_000 {
+            var source = round.isMultiple(of: 9) ? "\u{FEFF}" : ""
+            var indent = 0
+            for _ in 0..<Int.random(in: 1...12, using: &random) {
+                if Bool.random(using: &random) {
+                    let columns = max(0, indent + Int.random(in: -3...3, using: &random))
+                    source += Bool.random(using: &random)
+                        ? String(repeating: " ", count: columns)
+                        : String(repeating: "\t", count: columns / 4) + String(repeating: " ", count: columns % 4)
+                }
+                for _ in 0..<Int.random(in: 0...8, using: &random) {
+                    let part = (round.isMultiple(of: 2) ? markers : markers + others).randomElement(using: &random)!
+                    source += part
+                    indent += part.count
+                }
+                source += (Bool.random(using: &random) ? "a" : "") + ["\n", "\n\n", "\r\n", "\r"].randomElement(using: &random)!
+                indent = min(indent, 60)
+            }
+            source += "a"
+            let depth = try AttributedString(markdown: source, options: options).runs.map { run in
+                (run.presentationIntent?.components ?? []).count { component in
+                    switch component.kind {
+                    case .blockQuote, .orderedList, .unorderedList, .listItem: true
+                    default: false
+                    }
+                }
+            }.max() ?? 0
+            deepest = max(deepest, depth)
+            let columns = MarkdownDocument.containerColumns(source)
+            if depth > columns {
+                Issue.record("\(depth) components deep, counted as \(columns): \(source.debugDescription)")
+                return
+            }
+        }
+        // The bodies really were nested, so the comparison meant something.
+        #expect(deepest > 15)
     }
 
     // MARK: - F-c12acf0c12: table cells
@@ -198,5 +338,22 @@ struct MarkdownLimitsTests {
         }
         #expect(over.count == 1)
         #expect(PlainText.links(in: text).map(\.url.absoluteString) == ["https://a.example/x"])
+    }
+
+    // MARK: - F-4d25c7af40: links as accessibility actions (#120)
+
+    // THREAT-MODEL I18c
+    @Test("F-4d25c7af40: a text offers its first 50 links as actions, not thousands")
+    func linkActionsAreCapped() {
+        let blocks = AlignedText.plainBlocks((0..<1_500).map { "https://a.example/\($0)" }.joined(separator: " "))
+        guard case .paragraph(let text)? = blocks.first else {
+            Issue.record("not a paragraph")
+            return
+        }
+        #expect(PlainText.links(in: text).count == 1_500)
+        let offered = LinkAccessibilityActions.offered(in: text)
+        #expect(offered.count == 50)
+        #expect(offered.first?.url.absoluteString == "https://a.example/0")
+        #expect(offered.last?.url.absoluteString == "https://a.example/49")
     }
 }

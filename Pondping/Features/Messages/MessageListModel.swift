@@ -568,7 +568,7 @@ final class MessageListModel {
                 results = Self.splice(sticky, into: results)
             }
 
-            let built = await Self.rows(for: results, reusing: rowCache)
+            let built = await MessageRow.rows(for: results, reusing: rowCache)
             // Kept even if a newer load has started, so that load doesn't
             // build the same rows again. Under a flood of arrivals each load
             // could otherwise be overtaken before the slow rows were done.
@@ -630,26 +630,6 @@ final class MessageListModel {
         }
         hasLoaded = true
         revision += 1
-    }
-
-    /// A row for each message, reusing the ones that haven't changed.
-    ///
-    /// **Off the main actor (#104, F-5b75463d3c).** A markdown row is a parse,
-    /// and a page is 500 of them. `MessageRow.previewBytes` bounds each one,
-    /// but a page crafted to be slow still adds up to seconds, which froze
-    /// the app at every launch.
-    @concurrent
-    nonisolated static func rows(
-        for messages: [MessageSnapshot],
-        reusing cache: [MessageID: MessageRow]
-    ) async -> [MessageID: MessageRow] {
-        var rows: [MessageID: MessageRow] = [:]
-        rows.reserveCapacity(messages.count)
-        for message in messages {
-            let cached = cache[message.id].flatMap { $0.message == message ? $0 : nil }
-            rows[message.id] = cached ?? MessageRow(message)
-        }
-        return rows
     }
 
     /// The opened message, when the Unread filter has just dropped it. Nil

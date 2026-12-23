@@ -18,11 +18,24 @@ struct LinkAccessibilityActions: ViewModifier {
 
     let text: AttributedString
 
+    /// The most links one text offers as actions (#120, F-4d25c7af40).
+    ///
+    /// SwiftUI builds an action for each when VoiceOver reads the text, on
+    /// the main thread: 4,000, which fit in a 32 KB body, took about 0.9 s on
+    /// a Mac. Nobody steps through a list of thousands either. The rest of
+    /// the links still show, and Copy Message has them all.
+    static let maxLinks = 50
+
+    /// The links in `text` that get an action, in reading order.
+    static func offered(in text: AttributedString) -> [(title: String, url: URL)] {
+        Array(PlainText.links(in: text).prefix(maxLinks))
+    }
+
     @Environment(\.openURL) private var openURL
 
     func body(content: Content) -> some View {
         #if os(macOS)
-        let links = PlainText.links(in: text)
+        let links = Self.offered(in: text)
         content.accessibilityActions {
             ForEach(Array(links.enumerated()), id: \.offset) { _, link in
                 Button("Open \(link.title)") { openURL(link.url) } // tap-rule: a button

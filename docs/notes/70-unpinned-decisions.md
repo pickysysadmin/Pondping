@@ -224,6 +224,8 @@ but that a tap alone sends nothing rested on a `tap-rule` comment. `MessageFlowT
 | A message's `icon` is never fetched (#5) | none | Pinned: `check-decisions.sh`, for `AsyncImage`; `check-network-rules.sh` for the rest |
 | Images in markdown are never loaded (#7) | `MarkdownDocument` | Pinned: `MarkdownDocumentTests` |
 | Line breaks, escaped bodies, aligned columns (#29, #31) | `MarkdownDocument` | Pinned: `MarkdownDocumentTests`, `EscapedMarkdownTests` |
+| Nothing nested past 40 columns is parsed (#120) | `MarkdownDocument` | Pinned: `MarkdownLimitsTests`, `DecodeLimitsTests` |
+| Rows are built off the main actor, in one place (#104, #120) | `MessageRow` | Pinned: `MarkdownLimitsTests`, `MenuBarTests`, `check-decisions.sh` |
 | Opening marks read and keeps the row in the list (#7) | `MessageListModel` | Pinned: `MessageListModelTests`, `MessageFlowTests` (UI) |
 | Pane 2's Mark All asks first (#7, #35) | `MessageListView` | Pinned: `MessageFlowTests` (UI) |
 | An `http` action asks first (#7) | `MessageDetailView` | Pinned: `MessageFlowTests` (UI) |

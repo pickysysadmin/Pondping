@@ -132,7 +132,7 @@ struct MessageDetailView: View {
 
     @ViewBuilder
     private func content(_ message: MessageSnapshot) -> some View {
-        let row = MessageRow(message)
+        let tags = EmojiTags.split(message.tags)
         VStack(alignment: .leading, spacing: Spacing.large) {
             VStack(alignment: .leading, spacing: Spacing.small) {
                 HStack(alignment: .firstTextBaseline, spacing: Spacing.small) {
@@ -145,18 +145,18 @@ struct MessageDetailView: View {
                         .font(typography.messageTime)
                         .foregroundStyle(Palette.secondaryText)
                 }
-                if message.title?.isEmpty == false {
-                    Text(row.headline)
+                if let title = MessageRow.title(of: message, tags: tags) {
+                    Text(title)
                         .font(typography.detailTitle)
                         .foregroundStyle(Palette.primaryText)
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("detail.title")
-                } else if case let emoji = EmojiTags.split(message.tags).emoji, !emoji.isEmpty {
+                } else if !tags.emoji.isEmpty {
                     // No title to put them in front of, so they lead the body.
-                    Text(emoji).font(typography.detailTitle)
+                    Text(tags.emoji).font(typography.detailTitle)
                 }
-                if !row.tagWords.isEmpty {
-                    Text(row.tagWords.joined(separator: " · "))
+                if !tags.words.isEmpty {
+                    Text(tags.words.joined(separator: " · "))
                         .font(typography.messageTag)
                         .foregroundStyle(Palette.tertiaryText)
                 }

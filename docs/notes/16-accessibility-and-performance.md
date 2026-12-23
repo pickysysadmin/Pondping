@@ -122,7 +122,8 @@ is dropped, so the button had to replace the link.
 
 **Links in a message body.** SwiftUI gives a link inside a `Text` no action on the Mac,
 and VoiceOver read "See the log." as plain words. Every body `Text` with links now
-carries one "Open …" accessibility action per link (`LinkAccessibilityActions`).
+carries one "Open …" accessibility action per link (`LinkAccessibilityActions`), for its first 50 links
+since #120.
 VoiceOver says "actions available", and VO-Space opens the link.
 
 **Listened to on 2026-12-13**, with VoiceOver driven by script on Eric's Mac (macOS 27):

@@ -7,7 +7,7 @@ app's own sources). Nothing was measured on an iPhone. **All five held, and all 
 
 ## A byte order mark hid the quotes (F-714ea60e6b)
 
-The parser skips one U+FEFF at the start of the body. `quotesTooDeep` took it for text and stopped
+The parser skips one U+FEFF at the start of the body. `quotesTooDeep` (`containerColumns` since #120) took it for text and stopped
 counting, so 16,000 `>` after it nested 16,000 deep again (gigabytes of memory at 32 KB). The check now
 skips it too. A second mark, or one on a later line, is text to the parser, so those aren't skipped.
 `parserSkipsOneByteOrderMark` fails if the parser changes its mind.
@@ -33,7 +33,8 @@ fixes were needed:
 - **A row reads the first 1 KB** (`MessageRow.previewBytes`), plain bodies included. When that cuts the
   body, the text ends in "…", so VoiceOver, which reads all of it, says there's more. Search still covers
   the whole body, because it runs in the store.
-- **Rows are built off the main actor** (`MessageListModel.rows`). 1 KB alone isn't enough: 1 KB of
+- **Rows are built off the main actor** (`MessageListModel.rows`, now `MessageRow.rows`, which the menu bar
+  extra uses too since #120). 1 KB alone isn't enough: 1 KB of
   nested lists takes about 10 ms, so a crafted page still adds up to seconds. The built rows are kept even
   when a newer load has overtaken this one, so a stream of arrivals can't keep a slow page from finishing.
 
@@ -61,8 +62,10 @@ its columns.
 
 ## Still accepted
 
-Opening a 32 KB body of nested lists parses all of it, about 0.4 s and hundreds of megabytes for a moment.
-That's the detail, one message at a time, on the reader's tap, and #92 accepted it.
+Opening a 32 KB body of nested lists parses all of it. This said about 0.4 s and hundreds of megabytes, which
+assumed that lists stop at about 100 levels. They don't when they're nested over several lines: such a body
+took 2.6 GB. Since #120 nothing nested past 40 columns is parsed, and the worst found is about 0.6 s and 120 MB
+(`77-markdown-columns.md`). That's the detail, one message at a time, on the reader's tap, and #92 accepted it.
 
 ## Tests
 

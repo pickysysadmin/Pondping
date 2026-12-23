@@ -65,7 +65,8 @@ off the menu.
 
 **Reloads.** The model reloads with the panes after sync, attachment, prune and subscription
 writes (`CoalescedReload`), after the extension's writes, when the sidebar's total changes
-(reading in the window), and when the setting turns on. Only while it's shown.
+(reading in the window), and when the setting turns on. Only while it's shown. Its rows are
+built off the main actor by `MessageRow.rows`, as the message list's are (#120).
 
 **Headlines are cut at about 60 characters,** at a word. A menu is as wide as its longest
 item.

@@ -72,6 +72,52 @@ struct MenuBarTests {
         #expect(model.items.map(\.id.subscriptionID) == [quiet.id, quiet.id])
     }
 
+    /// A row can be a markdown parse, and a publisher decides how often this
+    /// runs. The gap is compared with what the rows cost on this machine now,
+    /// and the best of a few tries counts, so a busy machine can't fail it;
+    /// rows built on the main actor hold it for all of that every time.
+    // THREAT-MODEL I18c
+    @Test("F-1263c9d22d: the main actor stays free while the menu's rows are built", .timeLimit(.minutes(1)))
+    func rowsAreBuiltOffTheMainActor() async throws {
+        let (store, subscription) = try await makeStoreWithSubscription()
+        let body = String(repeating: "- ", count: 20) + String(repeating: "a\n", count: 1_000)
+        let messages = try (0..<MenuBarModel.itemLimit).map { index in
+            let line: [String: Any] = [
+                "id": "slow\(index)", "time": 1_700_000_000 + index, "event": "message",
+                "topic": "t", "message": body, "content_type": "text/markdown",
+            ]
+            return try JSONDecoder().decode(NtfyMessage.self, from: JSONSerialization.data(withJSONObject: line))
+        }
+        try await store.upsert(messages, subscriptionID: subscription.id, advancesSyncMarker: true)
+        let stored = try await store.messages(matching: MessageQuery(unreadOnly: true))
+        try #require(stored.count == MenuBarModel.itemLimit)
+        let clock = ContinuousClock()
+
+        var tries: [(gap: Duration, cost: Duration)] = []
+        for _ in 0..<5 {
+            let cost = clock.measure { for message in stored { _ = MessageRow(message) } }
+            // A new model each time, so nothing is cached.
+            let model = MenuBarModel(subscriptions: store, messages: store)
+            var isLoading = true
+            let load = Task {
+                await model.load()
+                isLoading = false
+            }
+            var longestGap = Duration.zero
+            var last = clock.now
+            while isLoading {
+                try await Task.sleep(for: .milliseconds(1))
+                longestGap = max(longestGap, clock.now - last)
+                last = clock.now
+            }
+            await load.value
+            #expect(model.items.count == MenuBarModel.itemLimit)
+            tries.append((longestGap, cost))
+            if longestGap < cost / 2 { return }
+        }
+        Issue.record("the main actor was held in every try: \(tries)")
+    }
+
     @Test("A long headline is cut at a word, with an ellipsis")
     func shortened() {
         #expect(MenuBarModel.shortened("Short") == "Short")

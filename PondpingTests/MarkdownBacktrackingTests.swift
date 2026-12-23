@@ -108,7 +108,7 @@ struct MarkdownBacktrackingTests {
 
 /// SplitMix64, so a failure names a string that the next run will produce
 /// again.
-private struct SeededRandom: RandomNumberGenerator {
+struct SeededRandom: RandomNumberGenerator {
     var state: UInt64
     init(seed: UInt64) { state = seed }
     mutating func next() -> UInt64 {

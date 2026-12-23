@@ -348,17 +348,22 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
 - invariants:
   - I18 Markdown images are never fetched: an image run becomes a link to its URL. Enforced:
     `Pondping/Features/Messages/MarkdownDocument.swift` `neutraliseImage`.
-  - I18a A markdown body with a line opening with more than `MarkdownDocument.maxQuoteMarkers` (100) `>` is shown
-    as plain text without a parse, and the rendered block tree is at most `MarkdownDocument.maxDepth` (32) levels
-    deep (#74). Enforced: `Pondping/Features/Messages/MarkdownDocument.swift` `quotesTooDeep`, `cappedPath`.
+  - I18a A markdown body that could open a quote or a list past column `MarkdownDocument.maxContainerColumns` (40)
+    of any line, the marker included, is shown as plain text without a parse, so the parser never nests one more
+    than 40 components deep (20 lists, or 40 quotes), on one line or over many (#120). The rendered block tree is
+    at most `MarkdownDocument.maxDepth` (32) levels deep (#74). Enforced:
+    `Pondping/Features/Messages/MarkdownDocument.swift` `containerColumns`, `cappedPath`.
   - I18b A markdown body whose tables could need more than `MarkdownDocument.maxTableCells` (10,000) cells,
     counting the ones the parser adds to short rows, is shown as plain text without a parse (#104). Enforced:
     `Pondping/Features/Messages/MarkdownDocument.swift` `tablesTooLarge`.
-  - I18c A list row reads at most the first `MessageRow.previewBytes` (1 KB) of a body, and a page's rows are
-    built off the main actor. The detail draws at most `MarkdownDocument.maxDrawnTexts` (1,000) blocks, cells
+  - I18c A list row reads at most the first `MessageRow.previewBytes` (1 KB) of a body, and rows, the message
+    list's and the menu bar extra's, are built off the main actor (#104, #120). On the Mac each text offers at
+    most `LinkAccessibilityActions.maxLinks` (50) of its links as accessibility actions (#120). The detail draws at most `MarkdownDocument.maxDrawnTexts` (1,000) blocks, cells
     and list markers, and shows a body with more as one plain paragraph (#104). Enforced:
-    `Pondping/Features/Messages/MessageText.swift` `previewBytes`; `Pondping/Features/Messages/MessageListModel.swift`
-    `rows`; `Pondping/Features/Messages/MarkdownDocument.swift` `drawnBlocks`, `drawable`;
+    `Pondping/Features/Messages/MessageText.swift` `previewBytes`, `rows`;
+    `Pondping/Features/Messages/MessageListModel.swift` `rowCache`; `Pondping/Features/MenuBar/MenuBarModel.swift`
+    `rowCache`; `scripts/check-decisions.sh`; `Pondping/Features/Messages/LinkAccessibilityActions.swift`
+    `offered`; `Pondping/Features/Messages/MarkdownDocument.swift` `drawnBlocks`, `drawable`;
     `Pondping/Features/Messages/AlignedText.swift` `plainBlocks`.
   - I19 An `http` action is sent only after the reader confirms it, only to an `http`/`https` URL, on an
     ephemeral session without the reader's credentials and with no cookie store, cache (#73) or credential
