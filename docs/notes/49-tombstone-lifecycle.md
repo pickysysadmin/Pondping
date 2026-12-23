@@ -95,7 +95,7 @@ promises the next SQLite will do the same, and a throw there stops retention for
 `deleteMessages(subscriptionID:…)` fetched whole rows, with bodies and attachment
 fields, only to build `DeletedMessages.Record`, which is meant for an undo. It now fetches the four
 columns a tombstone uses (`subscriptionID`, `sequenceID`, `ntfyID`, `time`) into a
-`TombstoneKey`, and `unwrittenTombstones` holds those. With trims no longer writing
+`TombstoneKey` (since #117 in pages, saved before the delete: `75-paged-fetches.md`). With trims no longer writing
 tombstones, the flood case that worried the review (a whole trimmed batch at the marker's
 time, in the extension) no longer reaches this fetch at all.
 

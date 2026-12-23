@@ -520,7 +520,9 @@ nonisolated enum PondpingSchemaV4: VersionedSchema {
     ///
     /// Rows keep their order, a millisecond apart, ending at the limit. In
     /// pages of light rows, because the extension may be the one to open the
-    /// store first after an update, and it has little memory.
+    /// store first after an update, and it has little memory. The messages'
+    /// pages are by hand, not `forEachPage`, because each new time depends on
+    /// the order.
     static func limitStoredTimes(in context: ModelContext, now: Date, pageSize: Int = 500) throws {
         let limit = now.addingTimeInterval(SwiftDataStore.futureAllowance)
 
@@ -540,13 +542,21 @@ nonisolated enum PondpingSchemaV4: VersionedSchema {
             try context.save()
         }
 
-        for tombstone in try context.fetch(FetchDescriptor<DeletedMessage>(predicate: #Predicate { $0.messageTime > limit })) {
-            tombstone.originalTime = tombstone.messageTime
-            tombstone.messageTime = limit
+        // Finished even if cancelled, because this never runs again.
+        try context.forEachPage(
+            matching: #Predicate<DeletedMessage> { $0.messageTime > limit },
+            fetching: [\.messageTime, \.originalTime], size: pageSize, finishesIfCancelled: true
+        ) { rows in
+            for tombstone in rows {
+                tombstone.originalTime = tombstone.messageTime
+                tombstone.messageTime = limit
+            }
         }
-        for clear in try context.fetch(FetchDescriptor<PendingClear>(predicate: #Predicate { $0.messageTime > limit })) {
-            clear.messageTime = limit
-        }
+        try context.forEachPage(
+            matching: #Predicate<PendingClear> { $0.messageTime > limit },
+            fetching: [\.messageTime], size: pageSize, finishesIfCancelled: true
+        ) { for clear in $0 { clear.messageTime = limit } }
+        // fetch-rule: the topics the reader added
         for subscription in try context.fetch(FetchDescriptor<Subscription>()) {
             if let marker = subscription.newestMessageTime, marker > limit { subscription.newestMessageTime = limit }
             if let lastRead = subscription.lastReadAt, lastRead > limit { subscription.lastReadAt = limit }

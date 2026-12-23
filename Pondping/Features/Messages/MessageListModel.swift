@@ -551,9 +551,9 @@ final class MessageListModel {
         do {
             // One more than the pages, to know whether there's an older one.
             var probe = query
-            probe.limit = query.limit.map { $0 + 1 }
+            probe.limit += 1
             var results = try await messages.messages(matching: probe)
-            let hasOlder = query.limit.map { results.count > $0 } ?? false
+            let hasOlder = results.count > query.limit
             if hasOlder { results.removeLast() }
             let scopeUnread: Int = switch query.scope {
             case .all: try await messages.unreadCounts().total

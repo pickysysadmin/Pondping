@@ -230,7 +230,7 @@ struct BoundedWorkTests {
     @Test("F-0b4ae236dd: a prune takes aged-out attachments in pages")
     func F_0b4ae236dd_prunesInPages() async throws {
         let store = SwiftDataStore(
-            modelContainer: try PondpingSchema.container(.inMemory), now: { TestDate.storeNow }, markReadPageSize: 3
+            modelContainer: try PondpingSchema.container(.inMemory), now: { TestDate.storeNow }, pageSize: 3
         )
         let server = try await store.addServer(Self.server, authKind: .none, usesRelay: true)
         let alerts = try await store.addSubscription(topic: "alerts", serverID: server.id)

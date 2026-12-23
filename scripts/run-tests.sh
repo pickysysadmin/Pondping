@@ -295,6 +295,8 @@ if [[ "$TARGETS" != "ui" ]]; then
   # Settled decisions no unit test can reach (#108): entitlements, plists, and
   # which code may call what.
   scripts/check-decisions.sh || exit 1
+  # Every store fetch has a limit, pages, or says why it's bounded (#117).
+  scripts/check-fetch-rules.sh || exit 1
 fi
 
 # Devices outermost, so a sweep boots each simulator once rather than once per

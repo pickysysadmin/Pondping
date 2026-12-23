@@ -95,6 +95,7 @@ outline is eric/Pondping#1.
 | `72-server-lanes.md` | A lane for each server (#114): catch-up, outboxes and downloads side by side, and removing a server or topic ending its work; why the number of servers at once isn't limited, only decoding (two at a time) and disk room (reservations); what replaced the slow-server order, budgets and `isFollowed`; the delays still accepted |
 | `73-foreign-names.md` | One type, `ForeignName`, for names other people choose (#115): a label that hid the host in the `http` confirmation, why the host is now the dialog's title, what was decided for each short string the app shows, and `URL.shownHost` for every host |
 | `74-future-times.md` | A message's time limited once, as it's stored (#116): the device's clock plus 30 s, and why that has to stay under the 60 s behind the marker; `originalTime` for ordering and tombstones; wrong device clocks; schema V4, the frozen V3 classes and limiting stored times once |
+| `75-paged-fetches.md` | One paging helper, `ModelContext.forEachPage` (#117): why pages follow the model id, what a cancel does, the measurements (one big save was the slow part), tombstones written before a bulk delete, what stays by hand, and `scripts/check-fetch-rules.sh` with its `// fetch-rule:` reasons |
 | `server-setup.md` | For ntfy server admins: `upstream-base-url`, why `base-url` must match the address users type, the trade-off with the official iOS app, privacy, load, and checking it works |
 
 ## Conventions

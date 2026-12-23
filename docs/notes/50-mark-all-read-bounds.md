@@ -54,7 +54,9 @@ Both store methods fetched every unread row in scope at once, whole, and held th
 while setting read state and queuing one `PendingClear` per row before one save. All
 Topics or a server isn't bounded by the per-topic cap (G3), as search wasn't (#52).
 
-Now each topic is marked in pages of `markReadPageSize` (1,000) rows:
+(**Changed by #117**, `75-paged-fetches.md`: the pages come from `forEachPage`, which follows the model
+id instead of counting first, and each topic saves at least once.)
+Now each topic is marked in pages of `markReadPageSize` (1,000) rows, now `pageSize`:
 
 - **Light rows.** `propertiesToFetch` is the subscription, sequence id, time and read
   fields a clear needs, not the body (up to 32 KB) or the actions.

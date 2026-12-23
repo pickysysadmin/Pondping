@@ -41,6 +41,7 @@
             "Networking/SameOriginRedirect.swift",
             "Networking/UntrustedText.swift",
             "Persistence/Models.swift",
+            "Persistence/PagedFetch.swift",
             "Persistence/Retention.swift",
             "Persistence/Snapshots.swift",
             "Persistence/Stores.swift",

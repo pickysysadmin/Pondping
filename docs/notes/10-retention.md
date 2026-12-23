@@ -155,7 +155,7 @@ each one keeps (a 32 KB body and capped fields), so a topic at the cap is at mos
 600 MB, and caps attachment downloads at 5 GB in total.
 
 **Search fetches in chunks** of 1,000 (`SwiftDataStore.searchChunkSize`), sorted by time
-then id so chunks can't overlap, and stops once it has its limit. All Topics isn't
+then id (since #117 the row's own, not ntfy's) so chunks can't overlap, and stops once it has its limit. All Topics isn't
 capped by the per-topic limit, and a search for a common word used to load every row.
 
 **Last read and paging.** The last-read marker keeps its time when its message is

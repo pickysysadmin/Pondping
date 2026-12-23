@@ -29,11 +29,11 @@ struct MarkAllReadBoundsTests {
         }
     }
 
-    private func makeSetup(markReadPageSize: Int = 1_000) async throws -> Setup {
+    private func makeSetup(pageSize: Int = 1_000) async throws -> Setup {
         let store = SwiftDataStore(
             modelContainer: try PondpingSchema.container(.inMemory),
             now: { TestDate.storeNow },
-            markReadPageSize: markReadPageSize
+            pageSize: pageSize
         )
         let serverA = try await store.addServer(try NtfyServerURL("https://ntfy.a.example"), authKind: .none, usesRelay: true)
         let serverB = try await store.addServer(try NtfyServerURL("https://ntfy.b.example"), authKind: .none, usesRelay: true)
@@ -51,7 +51,7 @@ struct MarkAllReadBoundsTests {
     // THREAT-MODEL G3
     @Test("Mark all read works in pages, and still marks, clears and moves markers for every row")
     func X_af035b97cf_marksInPages() async throws {
-        let setup = try await makeSetup(markReadPageSize: 3)
+        let setup = try await makeSetup(pageSize: 3)
         let a = (0..<8).map { message("a\($0)", at: TestDate.reference.addingTimeInterval(Double($0) * 60)) }
         let b = (0..<5).map { message("b\($0)", at: TestDate.reference.addingTimeInterval(Double($0) * 60 + 30)) }
         try await setup.store.upsert(a, subscriptionID: setup.a.id, advancesSyncMarker: true)
@@ -70,7 +70,7 @@ struct MarkAllReadBoundsTests {
 
     @Test("A page boundary doesn't stop the mark at the cutoff")
     func X_af035b97cf_pagesStopAtCutoff() async throws {
-        let setup = try await makeSetup(markReadPageSize: 2)
+        let setup = try await makeSetup(pageSize: 2)
         let a = (0..<7).map { message("a\($0)", at: TestDate.reference.addingTimeInterval(Double($0) * 60)) }
         try await setup.store.upsert(a, subscriptionID: setup.a.id, advancesSyncMarker: true)
 

@@ -481,3 +481,11 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   `Pondping/Attachments/AttachmentPolicy.swift` `shownHost`; `scripts/check-decisions.sh`;
   `Pondping/Features/Subscriptions/SubscriptionManager.swift` `pushWarning`; `Pondping/Push/RelayClient.swift`
   `errorCode`.
+- G6 No fetch from the store loads a number of rows that a server decides (#117): it has a limit, goes through
+  `ModelContext.forEachPage` in pages of 1,000, or says why it's bounded. Work that stops part way leaves each
+  page complete, and a list of files to keep is whole or an error. Enforced:
+  `Pondping/Persistence/PagedFetch.swift` `forEachPage`; `Pondping/Persistence/SwiftDataStore.swift`
+  `attachmentLocalPaths`, `clearAttachmentLocalPaths`, `removeAllPendingDeletes`, `attachmentPaths`;
+  `Pondping/Persistence/Snapshots.swift` `MessageQuery`; `scripts/check-fetch-rules.sh` (run by
+  scripts/run-tests.sh before every unit run) fails on a `FetchDescriptor` without a limit, the helper or a
+  `// fetch-rule:` reason.

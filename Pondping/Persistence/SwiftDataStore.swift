@@ -58,9 +58,9 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     /// Read. Tests lower it.
     nonisolated let tombstonesPerTopic: Int
 
-    /// The most rows one page of Mark All as Read holds (#83), as search's
-    /// chunk (#52). Tests lower it.
-    nonisolated let markReadPageSize: Int
+    /// The most rows a page of the store's own work holds (#83, #117). Tests
+    /// lower it.
+    nonisolated let pageSize: Int
 
     /// How far behind the sync marker a message may be and still be stored as
     /// new (#99, F-46ee4dd2d3). ntfy stamps a scheduled message with the time
@@ -86,8 +86,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     /// The most rows any page of the last Mark All as Read held, so a test
     /// fails if the pages go (#83).
     private(set) var largestMarkReadPage = 0
-    /// The same for the last prune's aged-out attachments, whose pages are
-    /// also `markReadPageSize` (#105).
+    /// The same for the last prune's aged-out attachments (#105).
     private(set) var largestPrunePage = 0
 
     /// The most read clears a topic keeps queued (#105): one for each message
@@ -98,14 +97,14 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         modelContainer: ModelContainer,
         now: @escaping @Sendable () -> Date = { .now },
         tombstonesPerTopic: Int = RetentionRules.defaultMessagesPerTopic,
-        markReadPageSize: Int = 1_000,
+        pageSize: Int = ModelContext.defaultPageSize,
         clearsPerTopic: Int = RetentionRules.defaultMessagesPerTopic
     ) {
         self.clearsPerTopic = clearsPerTopic
         self.modelContainer = modelContainer
         self.now = now
         self.tombstonesPerTopic = tombstonesPerTopic
-        self.markReadPageSize = max(markReadPageSize, 1)
+        self.pageSize = max(pageSize, 1)
     }
 
     /// What a tombstone needs from a deleted row (#84). The bulk deletes read
@@ -121,10 +120,6 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         var orderTime: Date { originalTime ?? time }
     }
 
-    /// Tombstones the bulk deletes owe (#42), written once the batch deletes
-    /// are done. See `deleteMessages(subscriptionID:…)`.
-    private var unwrittenTombstones: [TombstoneKey] = []
-
     /// The ceiling on ids in one `contains` predicate. One very wide predicate
     /// is slower than several narrow ones, and some SQLite builds refuse it.
     private static let fetchBatchSize = 500
@@ -132,6 +127,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     // MARK: - Servers
 
     func servers() throws -> [ServerSnapshot] {
+        // fetch-rule: the servers the reader added
         try modelContext.fetch(FetchDescriptor<Server>(sortBy: [SortDescriptor(\.createdAt)]))
             .map(\.snapshot)
     }
@@ -173,6 +169,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     func deleteServer(id: UUID) throws -> RemovalResult {
         let serverID = id
         let subscriptions = try modelContext.fetch(
+            // fetch-rule: the topics the reader added
             FetchDescriptor<Subscription>(predicate: #Predicate { $0.serverID == serverID })
         )
         var result = RemovalResult()
@@ -200,6 +197,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     /// On a context of its own, as a precaution: `modelContext` may still hold
     /// a row with the values it had before the other process saved.
     func currentSubscriptions() throws -> [SubscriptionSnapshot] {
+        // fetch-rule: the topics the reader added
         try ModelContext(modelContainer).fetch(FetchDescriptor<Subscription>(
             sortBy: [SortDescriptor(\.sortOrder), SortDescriptor(\.createdAt)]
         )).map(\.snapshot)
@@ -406,9 +404,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
             sortBy: [SortDescriptor(\.time, order: .reverse)]
         )
         guard let search = query.normalizedSearchText else {
-            if let limit = query.limit {
-                descriptor.fetchLimit = limit
-            }
+            descriptor.fetchLimit = query.limit
             return try modelContext.fetch(descriptor).map(\.snapshot)
         }
         // In memory, after the fetch (#7). `title` is optional, and
@@ -419,9 +415,11 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         // In chunks, stopping once there are `limit` matches (#52). A topic
         // is capped at `RetentionRules.defaultMessagesPerTopic`, but All
         // Topics isn't, and one fetch of everything put every row in scope
-        // in memory before the filter ran. The id breaks ties in time, so
-        // the chunks of one search can't overlap or skip.
-        descriptor.sortBy.append(SortDescriptor(\.ntfyID))
+        // in memory before the filter ran. By hand, not `forEachPage`: it
+        // needs the newest first, to stop early. The model id breaks ties in
+        // time, so the chunks of one search can't overlap or skip. The ntfy
+        // id can't: two topics may share it (#117).
+        descriptor.sortBy.append(SortDescriptor(\.persistentModelID))
         descriptor.fetchLimit = Self.searchChunkSize
         var matches: [MessageSnapshot] = []
         var offset = 0
@@ -432,7 +430,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
             where message.body.localizedStandardContains(search)
                 || (message.title?.localizedStandardContains(search) ?? false) {
                 matches.append(message.snapshot)
-                if let limit = query.limit, matches.count >= limit { return matches }
+                if matches.count >= query.limit { return matches }
             }
             guard chunk.count == Self.searchChunkSize else { return matches }
             offset += chunk.count
@@ -534,27 +532,21 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         let now = Date.now
         let anyPriority = cutoffs.priority == nil
         let priority = cutoffs.priority ?? 0
-        var unsaved = 0
         largestMarkReadPage = 0
         for (id, cutoff) in cutoffs.bySubscription {
             let unread = #Predicate<Message> { message in
                 message.subscriptionID == id && !message.isRead && message.time <= cutoff
                     && (anyPriority || message.priority == priority)
             }
-            // Counted first, so the pages are a fixed number however a save
-            // behaves: a row that somehow stayed unread can't loop forever.
-            let count = try modelContext.fetchCount(FetchDescriptor(predicate: unread))
-            guard count > 0 else { continue }
-            // No offset: a page marked and saved drops out of the predicate,
-            // so the next fetch starts at the rows still unread. The fields
-            // a clear needs, not the body (up to 32 KB) or the rest (#83).
-            var page = FetchDescriptor(predicate: unread)
-            page.fetchLimit = markReadPageSize
-            page.propertiesToFetch = [\.subscriptionID, \.sequenceID, \.time, \.isRead, \.readAt]
-            for _ in stride(from: 0, to: count, by: markReadPageSize) {
-                let rows = try modelContext.fetch(page)
-                guard !rows.isEmpty else { break }
-                largestMarkReadPage = max(largestMarkReadPage, rows.count)
+            // The fields a clear needs, not the body (up to 32 KB) or the
+            // rest (#83). Finished even if cancelled: the reader asked for
+            // it, and the marker below goes with it.
+            let largest = try modelContext.forEachPage(
+                matching: unread,
+                fetching: [\.subscriptionID, \.sequenceID, \.time, \.isRead, \.readAt],
+                size: pageSize,
+                finishesIfCancelled: true
+            ) { rows in
                 for row in rows {
                     row.isRead = true
                     row.readAt = now
@@ -562,14 +554,9 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
                 // In the same save as the read state, so a read is never
                 // stored without its clear.
                 try enqueueClears(for: rows)
-                unsaved += rows.count
-                // Saved before the next fetch, which has to see these as
-                // read; small topics share a save.
-                if unsaved >= markReadPageSize || rows.count == markReadPageSize {
-                    try modelContext.save()
-                    unsaved = 0
-                }
             }
+            guard largest > 0 else { continue }
+            largestMarkReadPage = max(largestMarkReadPage, largest)
 
             // The marker goes to the newest message the reader saw, read or
             // not, so a message they'd already opened individually still
@@ -722,10 +709,12 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     }
 
     func removeAllPendingDeletes() throws {
-        let queued = try modelContext.fetch(FetchDescriptor<DeletedMessage>(predicate: #Predicate { $0.awaitsServerDelete }))
-        guard !queued.isEmpty else { return }
-        for tombstone in queued { tombstone.awaitsServerDelete = false }
-        try modelContext.save()
+        // Finished even if cancelled: one left queued would be sent if the
+        // reader turned the setting back on.
+        try modelContext.forEachPage(
+            matching: #Predicate<DeletedMessage> { $0.awaitsServerDelete },
+            fetching: [\.awaitsServerDelete], size: pageSize, finishesIfCancelled: true
+        ) { for tombstone in $0 { tombstone.awaitsServerDelete = false } }
     }
 
     func markRead(clearedAt: [String: Date], subscriptionID: UUID) throws {
@@ -800,8 +789,8 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         // (#82): I14's origin rule (host case, default ports, a trailing dot,
         // the file route) can't be written as a predicate, and a stored flag
         // would go stale when a server's accepted `base_url` changes. A page
-        // of these fields is what each of them costs instead. The id breaks
-        // ties in time, so pages can't overlap or skip.
+        // of these fields is what each of them costs instead. The model id
+        // breaks ties in time, as in `messages(matching:)`.
         let isEverywhere = subscriptionIDs == nil
         let ids = Array(subscriptionIDs ?? [])
         var descriptor = FetchDescriptor<Message>(
@@ -809,7 +798,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
                 $0.attachmentURL != nil && $0.attachmentLocalPath == nil
                     && (isEverywhere || ids.contains($0.subscriptionID))
             },
-            sortBy: [SortDescriptor(\.time, order: .reverse), SortDescriptor(\.ntfyID)]
+            sortBy: [SortDescriptor(\.time, order: .reverse), SortDescriptor(\.persistentModelID)]
         )
         descriptor.fetchOffset = max(offset, 0)
         descriptor.fetchLimit = max(limit, 1)
@@ -837,22 +826,30 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         return PendingAttachmentPage(items: items, fetched: rows.count)
     }
 
+    /// Throws if cancelled, and never returns some of the paths: the orphan
+    /// sweep deletes every file that isn't in the answer (#117).
     func attachmentLocalPaths() throws -> Set<String> {
-        var descriptor = FetchDescriptor<Message>(predicate: #Predicate { $0.attachmentLocalPath != nil })
-        descriptor.propertiesToFetch = [\.attachmentLocalPath]
-        return Set(try modelContext.fetch(descriptor).compactMap(\.attachmentLocalPath))
+        var paths: Set<String> = []
+        try modelContext.forEachPage(
+            matching: #Predicate<Message> { $0.attachmentLocalPath != nil },
+            fetching: [\.attachmentLocalPath], size: pageSize
+        ) { paths.formUnion($0.compactMap(\.attachmentLocalPath)) }
+        return paths
     }
 
     func clearAttachmentLocalPaths(_ paths: Set<String>) throws {
         guard !paths.isEmpty else { return }
         // Matched after the fetch: a `contains` through an optional is the
         // kind of predicate SwiftData has failed to translate at run time.
-        var descriptor = FetchDescriptor<Message>(predicate: #Predicate { $0.attachmentLocalPath != nil })
-        descriptor.propertiesToFetch = [\.attachmentLocalPath]
-        let rows = try modelContext.fetch(descriptor).filter { $0.attachmentLocalPath.map(paths.contains) ?? false }
-        guard !rows.isEmpty else { return }
-        for row in rows { row.attachmentLocalPath = nil }
-        try modelContext.save()
+        //
+        // In pages because it can be every row: a backup leaves the files out,
+        // so after a restore they're all missing (#117).
+        try modelContext.forEachPage(
+            matching: #Predicate<Message> { $0.attachmentLocalPath != nil },
+            fetching: [\.attachmentLocalPath], size: pageSize
+        ) { rows in
+            for row in rows where row.attachmentLocalPath.map(paths.contains) ?? false { row.attachmentLocalPath = nil }
+        }
     }
 
     func lastMessageID(for subscriptionID: UUID) throws -> String? {
@@ -883,7 +880,6 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         for subscription in try fetchSubscriptions() {
             result.merge(try trimRows(subscriptionID: subscription.id, keeping: rules.messagesPerTopic))
         }
-        try writeUnwrittenTombstones()
 
         // Files that age out before their message (#11). Run after the
         // deletes, so a message that just went isn't fetched again here.
@@ -895,32 +891,38 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     }
 
     /// Takes the downloaded file off every message older than `cutoff`, in
-    /// pages of light rows as `markAllRead` does (#105, F-0b4ae236dd). One
-    /// fetch of whole rows took about 60 KB each, across every topic.
+    /// pages of light rows (#105, F-0b4ae236dd). One fetch of whole rows took
+    /// about 60 KB each, across every topic.
     ///
-    /// Each page is saved before the next fetch, which then starts at the rows
-    /// that still have a path. If a later page fails, the files of the earlier
-    /// ones go in the launch sweep.
+    /// If a later page fails, the files of the earlier ones go in the launch
+    /// sweep. A cancel returns what's done so far, and the next prune goes on.
     private func clearAgedOutPaths(before cutoff: Date, readOnly: Bool) throws -> [String] {
-        try modelContext.save()
         let agedOut = #Predicate<Message> { message in
             message.attachmentLocalPath != nil
                 && message.time < cutoff
                 && (!readOnly || message.isRead)
         }
-        var page = FetchDescriptor(predicate: agedOut)
-        page.fetchLimit = markReadPageSize
-        page.propertiesToFetch = [\.attachmentLocalPath]
         var paths: [String] = []
         largestPrunePage = 0
-        // Counted first, for the reason `markAllRead` gives.
-        for _ in stride(from: 0, to: try modelContext.fetchCount(FetchDescriptor(predicate: agedOut)), by: markReadPageSize) {
-            let rows = try modelContext.fetch(page)
-            largestPrunePage = max(largestPrunePage, rows.count)
-            paths += rows.compactMap(\.attachmentLocalPath)
-            for row in rows { row.attachmentLocalPath = nil }
-            try modelContext.save()
-        }
+        do {
+            largestPrunePage = try modelContext.forEachPage(
+                matching: agedOut, fetching: [\.attachmentLocalPath], size: pageSize
+            ) { rows in
+                paths += rows.compactMap(\.attachmentLocalPath)
+                for row in rows { row.attachmentLocalPath = nil }
+            }
+        } catch is CancellationError {}
+        return paths
+    }
+
+    /// The downloaded files of the messages matching `predicate`, for a bulk
+    /// delete, which returns nothing. Finished even if cancelled: the caller
+    /// has often deleted other rows by now, and would lose their files too.
+    private func attachmentPaths(matching predicate: Predicate<Message>) throws -> [String] {
+        var paths: [String] = []
+        try modelContext.forEachPage(
+            matching: predicate, fetching: [\.attachmentLocalPath], size: pageSize, finishesIfCancelled: true
+        ) { paths += $0.compactMap(\.attachmentLocalPath) }
         return paths
     }
 
@@ -928,7 +930,6 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     func trim(subscriptionID: UUID, keeping limit: Int) throws -> RemovalResult {
         let result = try trimRows(subscriptionID: subscriptionID, keeping: limit)
         guard result.messageCount > 0 else { return result }
-        try writeUnwrittenTombstones()
         try modelContext.save()
         return result
     }
@@ -939,7 +940,6 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         for subscription in try fetchSubscriptions() {
             result.merge(try deleteMessages(subscriptionID: subscription.id, olderThan: nil, readOnly: true))
         }
-        try writeUnwrittenTombstones()
         try modelContext.save()
         return result
     }
@@ -968,11 +968,9 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         let count = try modelContext.fetchCount(FetchDescriptor(predicate: orphans))
         var paths: [String] = []
         if count > 0 {
-            var withFiles = FetchDescriptor<Message>(predicate: #Predicate {
+            paths = try attachmentPaths(matching: #Predicate {
                 !followed.contains($0.subscriptionID) && $0.attachmentLocalPath != nil
             })
-            withFiles.propertiesToFetch = [\.attachmentLocalPath]
-            paths = try modelContext.fetch(withFiles).compactMap(\.attachmentLocalPath)
             try modelContext.delete(model: Message.self, where: orphans)
         }
         try modelContext.delete(model: PendingClear.self, where: #Predicate { !followed.contains($0.subscriptionID) })
@@ -1090,41 +1088,45 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         let count = try modelContext.fetchCount(FetchDescriptor(predicate: predicate))
         guard count > 0 else { return RemovalResult() }
 
-        // Read as values now, and written by the caller after its last batch
-        // delete (`writeUnwrittenTombstones`): a batch delete only sees saved
-        // rows, so nothing may be pending when one runs.
-        var unpassed: [TombstoneKey] = []
+        // Written and saved before the delete, a page at a time (#117), so if
+        // the app stops anywhere in between, no message is gone without its
+        // tombstone. One for a message that's still stored holds nothing back.
+        // Saved also because a batch delete only sees saved rows.
         if leavesTombstones {
             let marker = try fetchSubscription(subscriptionID)?.newestMessageTime
             let anyTime = marker == nil
             let since = marker.map(tombstoneFloor) ?? .distantPast
-            var descriptor = FetchDescriptor<Message>(predicate: #Predicate { message in
+            let owed = #Predicate<Message> { message in
                 message.subscriptionID == subscriptionID
                     && (anyAge || message.time < cutoff)
                     && (anyID || ntfyIDs.contains(message.ntfyID))
                     && (!readOnly || message.isRead)
                     && (anyTime || message.time >= since || message.originalTime != nil)
-            })
+            }
             // Not whole rows (#84): bodies and attachment fields aren't needed
             // for a tombstone.
-            descriptor.propertiesToFetch = [\.subscriptionID, \.sequenceID, \.ntfyID, \.time, \.originalTime]
-            // By `orderTime`, which a predicate can't compute: a message from
-            // the future stays ahead of the marker (#116).
-            unpassed = try modelContext.fetch(descriptor).map(\.tombstoneKey).filter { $0.orderTime >= since }
+            try modelContext.forEachPage(
+                matching: owed,
+                fetching: [\.subscriptionID, \.sequenceID, \.ntfyID, \.time, \.originalTime],
+                size: pageSize,
+                finishesIfCancelled: true
+            ) { rows in
+                // By `orderTime`, which a predicate can't compute: a message
+                // from the future stays ahead of the marker (#116).
+                let unpassed = rows.map(\.tombstoneKey).filter { $0.orderTime >= since }
+                try writeTombstones(for: unpassed, deletedAt: .now, awaitsServerDelete: false)
+            }
         }
 
-        var withFiles = FetchDescriptor<Message>(predicate: #Predicate { message in
+        let paths = try attachmentPaths(matching: #Predicate { message in
             message.subscriptionID == subscriptionID
                 && (anyAge || message.time < cutoff)
                 && (anyID || ntfyIDs.contains(message.ntfyID))
                 && (!readOnly || message.isRead)
                 && message.attachmentLocalPath != nil
         })
-        withFiles.propertiesToFetch = [\.attachmentLocalPath]
-        let paths = try modelContext.fetch(withFiles).compactMap(\.attachmentLocalPath)
 
         try modelContext.delete(model: Message.self, where: predicate)
-        unwrittenTombstones += unpassed
         return RemovalResult(messageCount: count, attachmentLocalPaths: paths)
     }
 
@@ -1228,12 +1230,6 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         for tombstone in try modelContext.fetch(oldest) { modelContext.delete(tombstone) }
     }
 
-    private func writeUnwrittenTombstones() throws {
-        guard !unwrittenTombstones.isEmpty else { return }
-        defer { unwrittenTombstones = [] }
-        try writeTombstones(for: unwrittenTombstones, deletedAt: .now, awaitsServerDelete: false)
-    }
-
     /// The oldest message time tombstones have to cover, for a topic whose
     /// sync marker is at `marker`. `upsert` keeps out anything older that
     /// isn't stored, and lets anything newer in, so writing and expiring
@@ -1261,13 +1257,17 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     /// runs this.
     private func dropPassedTombstones(subscriptionID: UUID, marker: Date) throws {
         let floor = tombstoneFloor(marker: marker)
+        // By `orderTime`, spelled out for the store: a message from the
+        // future, delivered again, is still ahead of the marker, so only its
+        // tombstone keeps it out (#116). In the predicate, so those aren't
+        // loaded again every time the marker moves (#117).
+        // fetch-rule: at most tombstonesPerTopic, and pages would save half an upsert
         var passed = FetchDescriptor<DeletedMessage>(predicate: #Predicate {
-            $0.subscriptionID == subscriptionID && !$0.awaitsServerDelete && $0.messageTime < floor
+            $0.subscriptionID == subscriptionID && !$0.awaitsServerDelete
+                && ($0.originalTime ?? $0.messageTime) < floor
         })
-        passed.propertiesToFetch = [\.messageTime, \.originalTime]
-        // Not one for a message from the future: delivered again, it's still
-        // ahead of the marker, so only the tombstone keeps it out (#116).
-        for tombstone in try modelContext.fetch(passed) where tombstone.orderTime < floor { modelContext.delete(tombstone) }
+        passed.propertiesToFetch = [\.messageTime]
+        for tombstone in try modelContext.fetch(passed) { modelContext.delete(tombstone) }
     }
 
     /// A gone subscription's tombstones. The caller saves.
@@ -1281,6 +1281,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         let unique = Array(Set(sequenceIDs))
         for start in stride(from: 0, to: unique.count, by: Self.fetchBatchSize) {
             let batch = Array(unique[start..<min(start + Self.fetchBatchSize, unique.count)])
+            // fetch-rule: one row for each of at most fetchBatchSize ids
             for tombstone in try modelContext.fetch(FetchDescriptor<DeletedMessage>(predicate: #Predicate {
                 $0.subscriptionID == subscriptionID && batch.contains($0.sequenceID)
             })) {
@@ -1300,6 +1301,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         let unique = Array(Set(sequenceIDs))
         for start in stride(from: 0, to: unique.count, by: Self.fetchBatchSize) {
             let batch = Array(unique[start..<min(start + Self.fetchBatchSize, unique.count)])
+            // fetch-rule: one row for each of at most fetchBatchSize ids
             found += try modelContext.fetch(FetchDescriptor<PendingClear>(predicate: #Predicate {
                 $0.subscriptionID == subscriptionID && batch.contains($0.sequenceID)
             }))
@@ -1366,6 +1368,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     /// (#41). Read here rather than passed in, so the inbox and its count
     /// agree with the store's own idea of what's muted.
     private func mutedSubscriptionIDs() throws -> [UUID] {
+        // fetch-rule: the topics the reader added
         try modelContext.fetch(FetchDescriptor<Subscription>(predicate: #Predicate { $0.isMuted })).map(\.id)
     }
 
@@ -1376,6 +1379,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     }
 
     private func fetchSubscriptions() throws -> [Subscription] {
+        // fetch-rule: the topics the reader added
         try modelContext.fetch(FetchDescriptor<Subscription>(
             sortBy: [SortDescriptor(\.sortOrder), SortDescriptor(\.createdAt)]
         ))
@@ -1401,6 +1405,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         let unique = Array(Set(ids))
         for start in stride(from: 0, to: unique.count, by: Self.fetchBatchSize) {
             let batch = Array(unique[start..<min(start + Self.fetchBatchSize, unique.count)])
+            // fetch-rule: one row for each of at most fetchBatchSize ids
             let descriptor = FetchDescriptor<Message>(predicate: #Predicate {
                 $0.subscriptionID == subscriptionID && batch.contains($0.ntfyID)
             })
@@ -1439,6 +1444,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         let unique = Array(Set(ids))
         for start in stride(from: 0, to: unique.count, by: Self.fetchBatchSize) {
             let batch = Array(unique[start..<min(start + Self.fetchBatchSize, unique.count)])
+            // fetch-rule: at most fetchBatchSize sequences, normally one row each
             found += try modelContext.fetch(FetchDescriptor<Message>(predicate: #Predicate {
                 $0.subscriptionID == subscriptionID && batch.contains($0.sequenceID)
             }))

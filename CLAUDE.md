@@ -197,6 +197,11 @@ it stays current across Xcode updates. Don't export or copy skills by hand, and 
   `scripts/check-network-rules.sh` (run by `run-tests.sh unit`) fails on a URLSession
   read, `contentsOf:` or non-literal `Duration` without `// network-rule: <reason>` on or
   above the line.
+- **Every store fetch is bounded** (#117, `docs/notes/75-paged-fetches.md`). A server decides how many
+  rows there are, so a `FetchDescriptor` has a `fetchLimit`, or the work goes through
+  `ModelContext.forEachPage`. `scripts/check-fetch-rules.sh` (run by `run-tests.sh unit`) fails on
+  any other without `// fetch-rule: <why it's bounded>` on or above the line. The reason has to be
+  true, as for `network-rule`.
 - **`THREAT-MODEL.md` is checked on every unit run** by `scripts/check-threat-model.sh`
   (`docs/notes/35-threat-model-check.md`):
   - Opening a URL or sending an `http` action needs `// tap-rule: <why it only runs on a

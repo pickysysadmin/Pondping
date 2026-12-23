@@ -101,8 +101,8 @@ messages are kept already existed. It couldn't be moved by push without losing #
 **No batch delete over unsaved changes.** `delete(model:where:)` only sees saved rows, and
 the store's helpers rely on nothing being pending when one runs. So `upsert` drops passed
 tombstones by fetching and deleting each one, since its own rows are still unsaved at that
-point. The bulk deletes collect their tombstones as values and write them after the last
-batch delete (`writeUnwrittenTombstones`).
+point. The bulk deletes write and save their tombstones first, a page at a time (#117,
+`75-paged-fetches.md`; until then they wrote them after the last batch delete).
 
 Not chosen: holding deleted rows back with a hidden column. Every query, count and predicate
 would have had to filter it, including the priority inboxes' tuned predicates (#41).

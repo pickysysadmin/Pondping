@@ -238,8 +238,9 @@ nonisolated struct MessageQuery: Sendable, Hashable {
     /// (ntfy-ios PR 60, #7). Blank means no search.
     var searchText: String?
     /// Newest first, as the list shows them. Applied after the search, so a
-    /// match that sorts late isn't cut before the search sees it.
-    var limit: Int?
+    /// match that sorts late isn't cut before the search sees it. Never nil,
+    /// so no query can load every message (#117).
+    var limit: Int = RetentionRules.defaultMessagesPerTopic
 
     /// The search with its whitespace trimmed, or nil when there's nothing to
     /// search for.

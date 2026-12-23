@@ -19,7 +19,8 @@ Now:
   of `PendingAttachment` values: the id, time, read state and attachment fields, with
   `propertiesToFetch` set to those columns. There's no body and no actions.
   `fetched` counts every row read, expired ones included, so the caller pages by rows
-  read rather than rows returned. The sort is `(time desc, ntfyID)`, so rows that share
+  read rather than rows returned. The sort is `(time desc, ntfyID)` (since #117 the row's
+  own id, because two topics can share both), so rows that share
   a time can't straddle a page twice or not at all.
 - **The sweep reads 500 rows at a time** (`AttachmentDownloader.sweepPageSize`). A
   recorded file leaves the queue and moves the later rows up, so the next offset is
