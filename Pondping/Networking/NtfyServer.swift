@@ -119,11 +119,14 @@ nonisolated struct NtfyServerURL: Sendable, Hashable, Codable, CustomStringConve
     }
 
     /// For display: the host, plus the port when one was given.
+    ///
+    /// By `URL.shownHost`'s rule, so an international name is in its `xn--…`
+    /// form (#118). `URLComponents.host` decodes it, and a link to `ntfу.sh`,
+    /// with a Cyrillic letter, gave a server that looked like ntfy.sh. A real
+    /// international server reads worse for it, which Eric accepted.
     var displayName: String {
-        guard let components = URLComponents(string: string), let host = components.host else {
-            return string
-        }
-        return components.port.map { "\(host):\($0)" } ?? host
+        guard let host = url.shownHost else { return string }
+        return url.port.map { "\(host):\($0)" } ?? host
     }
 
     /// `<base>/<topics>`, or `<base>/<topics>/<suffix>`. Topics are validated

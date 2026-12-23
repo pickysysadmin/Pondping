@@ -185,6 +185,19 @@ struct NtfyServerTests {
         #expect(try NtfyServerURL("http://ntfy.lan:8080").displayName == "ntfy.lan:8080")
     }
 
+    // THREAT-MODEL G5
+    /// Decoded, a server whose name has a Cyrillic letter in it looked like
+    /// ntfy.sh in the sidebar (#118).
+    @Test("An international address is shown in its xn-- form", arguments: [
+        ("https://ntf\u{443}.sh", "xn--ntf-ffd.sh"),
+        ("https://xn--bcher-kva.example:8443", "xn--bcher-kva.example:8443"),
+        ("http://[fe80::1]:8080", "[fe80::1]:8080"),
+        ("http://[fe80::1%25en0]", "[fe80::1%25en0]"),
+    ])
+    func internationalDisplayName(address: String, shown: String) throws {
+        #expect(try NtfyServerURL(address).displayName == shown)
+    }
+
     @Test("ntfy.sh is recognised, so its topics can be labelled as having no instant push")
     func ntfySH() throws {
         #expect(NtfyServer(baseURL: try NtfyServerURL("ntfy.sh")).isNtfySH)

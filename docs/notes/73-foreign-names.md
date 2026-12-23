@@ -56,8 +56,10 @@ must be declared as a `ForeignName`.
 in its `xn--` form, and nothing is removed. It's now also used for the `http` confirmation, the
 refused redirect and the click button. `scripts/check-decisions.sh` fails on any other `.host(` call.
 
-A server's own address goes through `NtfyServerURL.displayName`, which wasn't changed. It shows an
-international name decoded.
+A server's own address goes through `NtfyServerURL.displayName`, which follows the same rule since #118.
+It used to decode, so `ntfу.sh` with a Cyrillic letter looked like ntfy.sh in the sidebar, Settings,
+Usage by Topic and Subscribe. Eric chose `xn--` everywhere (2026-12-22), knowing that a real
+`bücher.example` shows as `xn--bcher-kva.example`. A link-local address's zone shows its `%25`.
 
 ## Tests
 

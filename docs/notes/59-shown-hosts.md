@@ -4,6 +4,7 @@ Written 2026-12-22. The fourth audit's findings about addresses and text from li
 publishers and the relay.
 
 `boundedName` is now `ForeignName`, and the host rule is `URL.shownHost` (#115, `73-foreign-names.md`).
+`NtfyServerURL.displayName` follows it too since #118.
 
 ## Escaped hosts in a server address
 

@@ -467,12 +467,13 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   control characters or the ones that reorder the text around it (U+202A–202E, U+2066–2069), and at most 128
   characters (256 for a file's name) and 1,024 Unicode scalars (#93, #115). A message's title, body and tags
   aren't names (N11). A host from a URL is shown only by `URL.shownHost`, with its percent escapes and
-  nothing removed, and the `http` confirmation shows it above the action's label (#98, #115). A server's
+  nothing removed, and the `http` confirmation shows it above the action's label (#98, #115). A server's own
+  address follows the same rule, an international name in its `xn--` form (#118). A server's
   reported `base_url` is shown only as a parsed address, and a relay's error only as a short code (#98).
   Enforced: `Pondping/Networking/UntrustedText.swift` `ForeignName`, `shownHost`;
   `Pondping/Persistence/Snapshots.swift` `AttachmentSnapshot`, `customDisplayName`;
   `Pondping/Networking/NtfyMessage.swift` `NtfyAction`, `NtfyAttachment`;
-  `Pondping/Networking/NtfyServer.swift` `ForeignName`; `Pondping/Networking/NtfyLink.swift` `ForeignName`;
+  `Pondping/Networking/NtfyServer.swift` `ForeignName`, `displayName`; `Pondping/Networking/NtfyLink.swift` `ForeignName`;
   `Pondping/Features/Messages/MessageDetailView.swift` `confirmation`;
   `Pondping/Attachments/AttachmentPolicy.swift` `shownHost`; `scripts/check-decisions.sh`;
   `Pondping/Features/Subscriptions/SubscriptionManager.swift` `pushWarning`; `Pondping/Push/RelayClient.swift`
