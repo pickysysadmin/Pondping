@@ -30,7 +30,9 @@ These decisions were made on 2026-11-29, with Eric at the machine for the Mac UI
 | Message | Mark All as Read… | ⌘K |
 | Message | Copy Message | ⇧⌘C |
 | Message | Open Link | ⌘O |
-| Topic | Rename…, Delete Messages After ▸, Critical Alerts, Unsubscribe…, Remove *server*… | none |
+| Message | Delete (#42) | none |
+| Topic | Mark All as Read (#62), Rename…, Delete Messages After ▸, Mute or Unmute (#40), Critical Alerts, Unsubscribe…, Remove *server*… | none |
+| Window | Pondping (#36) | ⌘0 |
 | Pondping | Settings… | ⌘, (the `Settings` scene) |
 
 In the window, without a modifier: **j** and **↓** open the next message, **k** and **↑** the

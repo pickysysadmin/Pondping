@@ -44,6 +44,9 @@ enum UITest {
         /// The renamed topic's newest message, unread and markdown
         /// (`UITestFixture.messageID(topicIndex: 0, index: 0)`).
         static let newestRenamedMessage = "fx0m0"
+        /// Its message with an `http` action, the second of its two
+        /// (`UITestFixture.httpActionID`).
+        static let httpActionMessage = "fx0m2"
 
         /// #8's topic, behind `lastReadArgument`: 50 messages, 10 new since
         /// the marker. `fx5m9` is the oldest new one, `fx5m10` the marker.

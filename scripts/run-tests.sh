@@ -292,6 +292,9 @@ if [[ "$TARGETS" != "ui" ]]; then
   # THREAT-MODEL.md's "Enforced:" pointers (#45): a renamed or moved function
   # fails here, not at the next audit.
   scripts/check-threat-model.sh || exit 1
+  # Settled decisions no unit test can reach (#108): entitlements, plists, and
+  # which code may call what.
+  scripts/check-decisions.sh || exit 1
 fi
 
 # Devices outermost, so a sweep boots each simulator once rather than once per

@@ -45,12 +45,21 @@ final class BackgroundRefresh {
 
     /// One part of a refresh, and what happens to it when time runs out.
     struct Step {
+        /// Which part this is, so a test can check the app's own list and
+        /// its order (#108).
+        enum Name: Equatable {
+            case catchUp, readSync, deleteSync, prune, relay, attachments
+        }
+
+        let name: Name?
+        /// False for a step the next one may start without.
+        let isAwaited: Bool
         fileprivate let run: @MainActor () async -> Void
 
         /// Ends by itself soon after it's cancelled, so it's awaited to the
         /// end and leaves nothing running.
-        static func stopping(_ work: @escaping @MainActor () async -> Void) -> Step {
-            Step(run: work)
+        static func stopping(_ name: Name? = nil, _ work: @escaping @MainActor () async -> Void) -> Step {
+            Step(name: name, isAwaited: true, run: work)
         }
 
         /// Shared with the app in front, or waiting on something that ignores
@@ -59,12 +68,16 @@ final class BackgroundRefresh {
         ///
         /// With `limit`, the next step starts after that long even so, and
         /// the work carries on beside it.
-        static func leaving(atMost limit: Duration? = nil, _ work: @escaping @MainActor () async -> Void) -> Step {
-            Step { await waitUnlessCancelled(for: Task { await work() }, atMost: limit) }
+        static func leaving(
+            _ name: Name? = nil, atMost limit: Duration? = nil, _ work: @escaping @MainActor () async -> Void
+        ) -> Step {
+            Step(name: name, isAwaited: false) {
+                await waitUnlessCancelled(for: Task { await work() }, atMost: limit)
+            }
         }
     }
 
-    private let steps: [Step]
+    let steps: [Step]
     private let serverTime: ServerTime?
     private let isTimeLimited: Bool
     private let now: () -> Date

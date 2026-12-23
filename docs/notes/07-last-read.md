@@ -11,7 +11,7 @@ the deep link and the message order.
 | `Persistence/Snapshots.swift` | `LastReadMarker` (id and server time) and `isNew(_:)` |
 | `Features/Messages/MessageListModel.swift` | Visits, the frozen marker, `dividerMessageID`, `scrollRequest` (`MessageScrollTarget`), seen rows, `land(on:)` |
 | `Features/Messages/MessageListView.swift` | The divider row, the `ScrollViewReader` landing, row visibility and scroll phase |
-| `Features/Messages/MessagePreferences.swift` | `MessageOrder` and its stored preference |
+| `Features/Messages/MessagePreferences.swift` | `MessageOrder` and its stored preference. Gone since #9: the preference is in `AppSettings` (`08-typography-settings.md`) |
 | `Features/Settings/SettingsView.swift` | A Reading section with Message Order |
 | `App/AppEnvironment.swift`, `App/RootView.swift` | `open(subscription:messageID:)` and its handling |
 | `App/UITestFixture.swift` | The `Reading` topic (`-PondpingUITestFixtureLastRead`) and `-PondpingUITestDeepLink <id>` |
@@ -84,9 +84,8 @@ something to land on.
 **Message order** is a setting (Settings, Reading, Message Order), not a bar button.
 The bar is already full, and #9 builds the text options. The store still fetches
 newest-first with the 500-row limit, and the model reverses the rows, so oldest-first
-shows the **newest 500** in time order, not the oldest 500. `MessagePreferences` goes
-through `SettingsStoring`, like `SidebarPreferences`. #9 can fold both into one
-settings owner.
+shows the **newest 500** in time order, not the oldest 500. The setting goes
+through `SettingsStoring`, in `AppSettings` since #9.
 
 **On the Mac, rows are measured by frame and scrolls by offset (#16).** The first Mac
 run found that neither API works in an AppKit-backed `List` on macOS 27. The test's
@@ -155,8 +154,7 @@ showing. The deep-link UI test checks the divider's height.
   response with the subscription's store id and the ntfy id. Store the message first
   (the NSE has already done that for a push). A missing topic is ignored. The marker is
   frozen before the open moves it.
-- **#9:** fold `MessagePreferences` (and `SidebarPreferences`) into one settings owner if
-  that's the shape. The Reading section in Settings is where text options can go.
+- **#9:** done: `MessagePreferences` and `SidebarPreferences` became `AppSettings`. The Reading section in Settings is where text options can go.
 - **#11:** a prune can delete the marker message. That's fine, because the marker keeps its
   time. Unread messages are never pruned, so "new" messages survive.
 - **#16:** done (see above). The skip in `testScrollingToTheNewestMovesTheMarker` is

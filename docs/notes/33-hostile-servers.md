@@ -106,7 +106,7 @@ only makes sense end to end, and its `MARK` comments point at the rest. It runs 
 
 | Case | Pinned by |
 |---|---|
-| Poll past 16 MiB (cut at its last line), single message, `/v1/config`, publish (1 MiB, throw), clear, delete, `/v1/account` (64 KiB, succeed) | `NtfyClientTests` `f_fece639150_*`, `x_539e099878_*` |
+| Poll past 16 MiB (cut at its last line), single message (256 KiB since #105, throw), `/v1/config`, publish (1 MiB, throw), clear, delete, `/v1/account` (64 KiB, succeed) | `NtfyClientTests` `f_fece639150_*`, `x_539e099878_*` |
 | `http` action answering 4 MB: reads 64 KiB, shows the status | `HostileServerTests` `f_8d2fa7f753_actionHugeBody`; session limits in `MessageTextTests` |
 | Download size cap while reading, tap limit, 1 GB ceiling, 30-minute timeout | `AttachmentFetcherTests`, `AttachmentPolicyTests` `f_e6931625cc_*` |
 | Stream line past its cap | `HostileServerTests` `streamLineCap` |

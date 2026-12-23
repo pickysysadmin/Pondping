@@ -228,6 +228,7 @@ final class AppEnvironment {
         location: PondpingSchema.Location? = nil,
         defaultsSuite: String? = nil,
         tips: (any TipStoring)? = nil,
+        makeAPI: NtfyAPIFactory? = nil,
         makePush: (@MainActor (SwiftDataStore) -> PushRegistrar)? = nil
     ) {
         let arguments = ProcessInfo.processInfo.arguments
@@ -328,7 +329,9 @@ final class AppEnvironment {
         } else {
             KeychainCredentialStore()
         }
-        let makeAPI = offline ? OfflineNtfyAPI.factory : NtfyClient.factory
+        // A unit test can pass a scripted server, to check how the pieces
+        // built here work together (#108).
+        let makeAPI = makeAPI ?? (offline ? OfflineNtfyAPI.factory : NtfyClient.factory)
         self.credentials = credentials
         // The list reloads with the sidebar, so a message that arrives, is
         // deleted or is cleared elsewhere shows up in both panes (#6, #7).
@@ -345,10 +348,10 @@ final class AppEnvironment {
             // An unsubscribed topic, or a removed server's, drops its critical
             // alerts opt-in (#15). Only after a good load: a failed one has
             // no topics to compare against.
-            if sidebar.loadFailure == nil {
-                criticalAlertPreferences.retainCriticalAlertTopics(
-                    Set(sidebar.sections.flatMap(\.topics).map(\.id))
-                )
+            if let topics = Self.criticalAlertTopicsToKeep(
+                sections: sidebar.sections, loadFailure: sidebar.loadFailure
+            ) {
+                criticalAlertPreferences.retainCriticalAlertTopics(topics)
             }
             await messageList.load()
             if settings.showsMenuBarExtra { await menuBar.load() }
@@ -451,16 +454,16 @@ final class AppEnvironment {
             sendServerDeletes: { await deleteSync.send() }
         )
         self.backgroundRefresh = BackgroundRefresh(serverTime: serverTime, steps: [
-            .stopping { await sync.refreshUntilCancelled() },
+            .stopping(.catchUp) { await sync.refreshUntilCancelled() },
             // Not for long either (#103, X-53a82563c9).
-            .leaving(atMost: BackgroundRefresh.outboxLimit) { await readSync.send() },
-            .leaving(atMost: BackgroundRefresh.outboxLimit) { await deleteSync.send() },
+            .leaving(.readSync, atMost: BackgroundRefresh.outboxLimit) { await readSync.send() },
+            .leaving(.deleteSync, atMost: BackgroundRefresh.outboxLimit) { await deleteSync.send() },
             // One pass over the store, with no network to wait for.
-            .stopping { await pruner.pruneIfDue() },
+            .stopping(.prune) { await pruner.pruneIfDue() },
             // Not for long (#102, X-5c1e643780, X-53176fffbf): a slow relay
             // would use the time the downloads below need. What it hasn't
             // finished by then carries on beside them.
-            .leaving(atMost: BackgroundRefresh.relayLimit) {
+            .leaving(.relay, atMost: BackgroundRefresh.relayLimit) {
                 guard usesRelay else { return }
                 if pushEnabled { PushTokenBroker.shared.listen(Self.tokenHandler(push)) }
                 await push.keepFresh(registerForRemote: {
@@ -474,7 +477,7 @@ final class AppEnvironment {
             // here. Unawaited, the sweep was suspended with the app anyway.
             // Last, because it can take the rest of the task's time, and iOS
             // cancelling it leaves the files queued.
-            .stopping { await attachments.downloadPending() },
+            .stopping(.attachments) { await attachments.downloadPending() },
         ])
         self.pushCheck = Self.makePushCheck(
             push: push,
@@ -796,6 +799,20 @@ final class AppEnvironment {
         attachments.requestSweep()
     }
 
+    /// The app came to the front, in this order. Here rather than in
+    /// `RootView`, so a test can check the order (#108).
+    func returnToFront() async {
+        // What the extension stored while the app was suspended (#12), before
+        // the stream's catch-up.
+        await didBecomeActive()
+        await pruner.pruneIfDue()
+        await sync.startLive()
+        // Deletes queued before a quit or while offline (#42). After the
+        // streams open, so a server's deletes wait for its catch-up, which
+        // may bring an update that cancels one (#99).
+        await deleteSync.send()
+    }
+
     /// Back in front, which can be after the extension wrote while the app
     /// was suspended and missed the signal.
     func didBecomeActive() async {
@@ -832,6 +849,9 @@ final class AppEnvironment {
     /// the lock screen agrees with the badge. Every caller here is already a
     /// read-state change, or a return to the app after one could have happened.
     private static func updateBadge(store: SwiftDataStore) async {
+        // The unit tests share a bundle ID with the Pondping installed on
+        // this machine, so its badge and its notifications aren't theirs.
+        guard !isHostingTests else { return }
         await DeliveredNotifications.removeRead(subscriptions: store, messages: store)
         guard let counts = try? await store.unreadCounts(),
               let subscriptions = try? await store.subscriptions() else { return }
@@ -867,6 +887,16 @@ final class AppEnvironment {
     /// applies straight away with no confirmation.
     func setMuted(_ isMuted: Bool, subscriptionID: UUID) async {
         try? await subscriptionManager.setMuted(isMuted, subscriptionID: subscriptionID)
+    }
+
+    /// The topics whose critical-alerts opt-in outlives a reload, or nil to
+    /// leave every opt-in alone (#15). A failed load has no topics to compare
+    /// against, and dropping an opt-in then would silence an urgent alert.
+    static func criticalAlertTopicsToKeep(
+        sections: [SidebarModel.ServerSection], loadFailure: String?
+    ) -> Set<UUID>? {
+        guard loadFailure == nil else { return nil }
+        return Set(sections.flatMap(\.topics).map(\.id))
     }
 
     /// What turning on critical alerts for a topic came to (#15).

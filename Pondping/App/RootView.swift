@@ -179,18 +179,7 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
-                Task {
-                    // What the extension stored while the app was suspended
-                    // (#12), before the stream's catch-up.
-                    await environment.didBecomeActive()
-                    await environment.pruner.pruneIfDue()
-                    await environment.sync.startLive()
-                    // Deletes queued before a quit or while offline (#42).
-                    // After the streams open, so a server's deletes wait for
-                    // its catch-up, which may bring an update that cancels
-                    // one (#99).
-                    await environment.deleteSync.send()
-                }
+                Task { await environment.returnToFront() }
                 // Reads queued while offline, or before a quit (#28).
                 Task { await environment.readSync.send() }
             case .background:

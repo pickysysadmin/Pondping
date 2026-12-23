@@ -13,6 +13,29 @@ nonisolated final class MessageFlowTests: XCTestCase {
         continueAfterFailure = false
     }
 
+    /// The publisher chose the request, so the reader sees where it goes
+    /// before anything is sent (#7, #108). The status line is set as soon as
+    /// a send starts, and stays, so without one nothing was sent.
+    @MainActor
+    func testAnHTTPActionAsksBeforeSending() {
+        let app = UITest.launch()
+        let topic = UITest.Fixture.renamedTopic
+        XCTAssertTrue(UITest.select("sidebar.topic.\(topic)", expectingTitle: UITest.Fixture.renamedTitle, in: app))
+        let row = UITest.element("messages.row.\(UITest.Fixture.httpActionMessage)", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.tapOrClick()
+        XCTAssertTrue(UITest.element("detail.root", in: app).waitForExistence(timeout: 10), "the detail should open")
+        XCTAssertTrue(UITest.scrollTo("detail.action.1", in: app), "the http action should be in the detail")
+
+        UITest.element("detail.action.1", in: app).tapOrClick()
+
+        let status = UITest.element("detail.action.status", in: app)
+        XCTAssertFalse(status.waitForExistence(timeout: 3), "the tap alone sent the request")
+        XCTAssertTrue(UITest.element("detail.action.confirm", in: app).waitForExistence(timeout: 5),
+                      "the action should ask first")
+        XCTAssertFalse(status.exists)
+    }
+
     /// #7's acceptance test.
     @MainActor
     func testOpenAMessageThenMarkAllReadAndToggleTheFilter() {

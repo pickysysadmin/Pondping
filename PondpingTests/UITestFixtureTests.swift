@@ -46,6 +46,7 @@ struct UITestFixtureTests {
         // Every priority inbox (#41) has unread messages to show.
         #expect(Set(messages.filter { !$0.isRead }.map(\.priority)) == [1, 2, 3, 4, 5])
         #expect(messages.contains { !$0.actions.isEmpty })
+        #expect(messages.filter { $0.actions.contains { $0.kind == .http } }.map(\.ntfyID) == ["fx0m2"])
         #expect(messages.contains { $0.attachment != nil })
     }
 

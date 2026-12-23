@@ -36,7 +36,8 @@ believing it.) A unit test checks it on
 | Response | Limit | Over it |
 |---|---|---|
 | Poll (`poll=1&since=`) | 16 MiB | truncated to its last complete line |
-| Single message (`poll=1&id=`, the extension), `/v1/config`, publish | 1 MiB, the same as a stream line | `NtfyError.malformedResponse` |
+| Single message (`poll=1&id=`, the extension) | 256 KiB since #105 (`messageBodyLimit`, `66-bounded-work.md`) | `NtfyError.malformedResponse` |
+| `/v1/config`, publish | 1 MiB, the same as a stream line | `NtfyError.malformedResponse` |
 | Clear, delete, `/v1/account` (status only) | 64 KiB | the rest dropped unread |
 | Relay registration (only the error code is read) | 64 KiB | truncated; it fails to decode and the status decides |
 | `http` action (status only) | 64 KiB, and a 60 s resource timeout | the rest dropped unread |

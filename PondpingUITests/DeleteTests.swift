@@ -48,10 +48,18 @@ nonisolated final class DeleteTests: XCTestCase {
         let app = UITest.launch()
         let (row, subtitle) = openTopic(in: app)
 
-        row.swipeLeft()
+        // All the way across, which would delete if full swipes were allowed
+        // (#42, #108). `swipeLeft()` is too short to tell.
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).press(
+            forDuration: 0.05,
+            thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5)),
+            withVelocity: .default,
+            thenHoldForDuration: 0.2
+        )
         let delete = UITest.element("messages.row.swipeDelete", in: app)
         XCTAssertTrue(delete.waitForExistence(timeout: 5), "a trailing swipe should show Delete")
         XCTAssertTrue(row.exists, "the swipe alone deletes nothing")
+        XCTAssertFalse(UITest.element("undo.banner", in: app).exists, "the swipe alone deletes nothing")
         delete.tap()
         assertDeleted(row, subtitle: subtitle, in: app)
         let shot = XCTAttachment(screenshot: app.screenshot())

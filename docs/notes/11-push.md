@@ -20,7 +20,7 @@ NSE: store the message, rewrite the notification, set the badge
   and the relay takes `platform: macos`.
 - **Shared code is compiled in, not linked.** The extension's own folder,
   `PondpingNotificationService/`, holds only `NotificationService.swift` and its privacy
-  manifest. It compiles 23 of the app's files plus `EmojiAliases.json`, listed as
+  manifest. It compiles 36 of the app's files plus `EmojiAliases.json`, listed as
   `membership-exceptions` → `inclusions` on the `Pondping` folder in `project.xcproj`. A
   framework would be cleaner, but it adds a target, an embed step and `public` everywhere,
   and the extension needs only networking, persistence, attachments and `Push/`.
@@ -118,7 +118,9 @@ NSE: store the message, rewrite the notification, set the badge
 - **No per-server opt-out yet.** #6 asked whether a self-hosted server can opt out.
   `usesRelay` exists, but nothing in the UI changes it: there's no server detail screen.
   Left for when there is one.
-- **Permission** is asked at launch, in a task that doesn't hold up the first sync.
+- **Permission** is asked for when the welcome ends, on a first launch (#13,
+  `12-routing-onboarding.md`), and at launch after that, where the system no longer
+  prompts. Neither holds up the first sync.
   `registerForRemoteNotifications` is called whatever the answer, so allowing
   notifications later in Settings works without a relaunch.
 - The token reaches `AppEnvironment` through `PushTokenBroker`, because SwiftUI builds the

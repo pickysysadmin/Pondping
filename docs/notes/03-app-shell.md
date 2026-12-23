@@ -11,7 +11,7 @@ These decisions were made on 2026-11-26 while building the split-view shell.
 | `App/RootView.swift` | `.balanced` `NavigationSplitView` with a `NavigationStack` detail column, a nil launch selection, one sheet slot, and the session restore |
 | `App/ReadingSession.swift` | `ReadingSession` (scope and read filter), `ReadFilter`, and `ReadingSessionStore` |
 | `Features/Subscriptions/SidebarModel.swift` | Server sections, sort, hide-read, empty states. `SidebarSort` and `SidebarEmptyState` |
-| `Features/Subscriptions/SidebarPreferences.swift` | Sort and hide-read, persisted |
+| `Features/Subscriptions/SidebarPreferences.swift` | Sort and hide-read, persisted. Gone since #9: both are in `AppSettings` (`08-typography-settings.md`) |
 | `Features/Subscriptions/SubscriptionSidebarView.swift` | Pane 1, and `TopicIconView` |
 | `Features/Messages/MessageListView.swift` | **A stand-in for #7**: scope title, unread count, and the Unread/All filter |
 | `Features/Settings/SettingsStoring.swift` | The `SettingsStoring` seam and its `UserDefaults` conformance, from Pondscroll |
@@ -30,8 +30,8 @@ for `@AppStorage`. The values end up in the same `UserDefaults`, but `@AppStorag
 view can't be pointed anywhere else, so a UI test that flipped the sort would leave it
 flipped on the developer's own launches. `AppEnvironment` gives a UI-test run (and the
 unit-test host) the scratch suite `ca.pickysysadmin.Pondping.uitests`, which is wiped at
-launch unless `-PondpingUITestKeepSettings` is passed. #9 can fold `SidebarPreferences`
-into a single settings owner, as Pondscroll's `AppSettings` did.
+launch unless `-PondpingUITestKeepSettings` is passed. #9 folded `SidebarPreferences`
+into a single settings owner, `AppSettings`, as Pondscroll did.
 
 **One section per server.** Pondscroll heads its sidebar with its one FreshRSS host.
 Pondping can have several servers, so each server's host heads its own section. The top

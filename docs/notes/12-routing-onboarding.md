@@ -130,10 +130,10 @@ Written 2026-11-29. Builds on #8's deep link (`07-last-read.md`) and #12's push
   scheduled as the app leaves the front and at the start of each run (#89,
   `53-background-time.md`). The earliest start is
   30 minutes out; iOS decides the actual timing.
-- A run does `sync.refresh()` (every subscription's `?since=` catch-up, relay topics
-  included, as a safety net), then `pruner.pruneIfDue()`, then `push.keepFresh`. It
-  doesn't download attachments: the run is short, and the next launch or the extension
-  handles them.
+- A run does, in this order: every subscription's `?since=` catch-up, relay topics
+  included, as a safety net; the queued clears (#28) and deletes (#42);
+  `pruner.pruneIfDue()`; `push.keepFresh`; and last the attachment downloads, awaited
+  (#33, `20-background-attachments.md`). `AppWiringTests` pins the list (#108).
 - **macOS:** `NSBackgroundActivityScheduler` every 30 minutes, which skips the poll
   while the live streams are up.
 - **The relay's 60-day expiry.** `PushRegistrar.keepFresh` re-registers only when the

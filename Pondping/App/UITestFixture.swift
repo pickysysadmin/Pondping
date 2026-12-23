@@ -154,6 +154,8 @@ enum UITestFixture {
     static let expiredAttachmentID = messageID(topicIndex: 0, index: 15)
     static let externalAttachmentID = messageID(topicIndex: 1, index: 3)
     static let externalAttachmentHost = "files.elsewhere.example"
+    /// The one message with an `http` action, after its `view` action (#108).
+    static let httpActionID = messageID(topicIndex: 0, index: 2)
 
     static func seed(into store: SwiftDataStore, files: AttachmentFiles? = nil, now: Date = .now) async {
         do {
@@ -375,7 +377,12 @@ enum UITestFixture {
         case 2:
             fields.append(#""message":"\#(bodies[index % bodies.count])""#)
             fields.append(#""click":"https://pond.example/item/\#(index)""#)
-            fields.append(#""actions":[{"action":"view","label":"Open","url":"https://pond.example/item/\#(index)"}]"#)
+            let open = #"{"action":"view","label":"Open","url":"https://pond.example/item/\#(index)"}"#
+            // One `http` action, for the test that a tap alone sends nothing
+            // (#108). `.example` never resolves, so nothing goes out even if
+            // that breaks.
+            let restart = #",{"action":"http","label":"Restart","url":"https://pond.example/restart"}"#
+            fields.append(#""actions":[\#(open)\#(id == httpActionID ? restart : "")]"#)
         case 3:
             // No real host: nothing in a UI-test run may reach the network.
             if id == externalAttachmentID {
