@@ -55,3 +55,18 @@ fetch or the store fails. A push that matches no subscription still sounds: ther
 ## Tests
 
 `ReplayedPushTests`, named after the findings, plus `CriticalAlertsTests.repeatNever`.
+
+## Checked on an iPad
+
+2026-12-22, a development build on iPadOS with real pushes through the relay. A temporary UI test watched
+SpringBoard for a banner, and the extension's report (`17-extension-memory.md`) showed it ran each time.
+
+| Push | Extension | Banner |
+|---|---|---|
+| New, priority 4 | `rewritten` | Yes, time-sensitive |
+| The same poll ID again | `rewritten` | No |
+| Again, with the server refusing the fetch | `generic.fetchFailed` | No |
+| A made-up poll ID | Not read | Yes, the generic text |
+
+Not checked on a device: muting or opting out during a fetch, time running out, and critical alerts, which need
+the entitlement.

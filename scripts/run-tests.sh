@@ -87,10 +87,12 @@ GENTLE="${GENTLE:-0}"
 # in at the machine to grant automation permission.
 [[ "$DEVICES" == "both" ]] && DEVICES="iphone ipad"
 
-# The runtime the simulators come from, which is the deployment target. Device
-# names repeat across installed runtimes, so a name alone is ambiguous: each
-# device is resolved to this runtime's UDID instead.
-SIM_OS="${SIM_OS:-27.0}"
+# The runtime the simulators come from: the newest iOS installed, or SIM_OS=27.0
+# to pick one. It was fixed at the deployment target (27.0) until this Mac no longer
+# had that runtime, and every simulator run stopped. Device names repeat
+# across installed runtimes, so a name alone is ambiguous: each device is
+# resolved to this runtime's UDID instead.
+SIM_OS="${SIM_OS:-$(xcrun simctl list runtimes available | awk '$1 == "iOS" { print $2 }' | sort -V | tail -1)}"
 
 # The UDID of the simulator called $1 on iOS $SIM_OS, or nothing.
 sim_udid() {
