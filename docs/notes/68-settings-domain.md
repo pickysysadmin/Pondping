@@ -61,4 +61,6 @@ it there, no alert would ever be critical.
 
 `NotificationTapTests` fails with no banner on a simulator that has lost its notification permission,
 as the usual iPhone 17 one had. It passes on a new one (`xcrun simctl create`), so try that before
-looking for a bug.
+looking for a bug. **Erasing the simulator doesn't help: delete it and create a new one with the same
+name.** On 2026-12-22 the iPhone 17 still failed after `xcrun simctl erase`: iOS granted the permission
+without showing the prompt, and the status stayed "not determined". Its replacement passed, twice (#113).

@@ -2,7 +2,8 @@
 
 Written 2026-12-22, against `688a77e`. It lists the decisions in `docs/notes/` and in #20 that a later
 change could undo, and says which have a test that would fail. Eric picked all 19 gaps marked **Yes**
-below, and they now have tests, as does 6, which cost one line. The other 19 gaps are still open.
+below, and they now have tests, as does 6, which cost one line. #113 closed 4, 5 and 13 the same day.
+The other 16 gaps are still open.
 
 **The finding:** the logic was well covered. The gaps were of two kinds:
 
@@ -16,17 +17,19 @@ below, and they now have tests, as does 6, which cost one line. The other 19 gap
 
 | Where | Gaps | What it covers |
 |---|---|---|
-| `PondpingTests/AppWiringTests` | 1, 3, 8, 9, 10 | The app's own `AppEnvironment`, over an in-memory store and a scripted server |
+| `PondpingTests/AppWiringTests` | 1, 3, 4, 8, 9, 10 | The app's own `AppEnvironment`, over an in-memory store and a scripted server |
 | `PondpingTests/SettledValuesTests` | 2, 6, 20, 21, 37, 38 | The values, written out as numbers |
+| `PondpingTests/SubscriptionManagerTests` | 5 | A Keychain save that fails adds no server |
 | `PondpingUITests/MessageFlowTests`, `DeleteTests` | 16, 17 | An `http` action's tap sends nothing; a swipe all the way across deletes nothing |
-| `scripts/check-decisions.sh`, run before every unit run | 7, 8, 11, 12, 18, 19, 29, 30 | Entitlements, plists, and which code may call what |
+| `scripts/check-decisions.sh`, run before every unit run | 4, 7, 8, 11, 12, 13, 18, 19, 29, 30 | Entitlements, plists, which code may call what, and the order of the extension's steps |
 
 - **Each was seen to fail with its decision undone**, then the code was put back. The script was tried
   against 25 undone decisions in a scratch copy.
 - **Code that moved, with no change in what the app does:** the steps for coming to the front went from
   `RootView` to `AppEnvironment.returnToFront()`. Background refresh's steps have names. The rule for
   which critical-alert opt-ins to keep is `AppEnvironment.criticalAlertTopicsToKeep`.
-  `AppEnvironment.init` takes an optional `makeAPI`, for the scripted server.
+  `AppEnvironment.init` takes an optional `makeAPI`, for the scripted server. #113 moved the steps for
+  going to the background to `AppEnvironment.leaveFront()`.
 - **`updateBadge` does nothing in the unit-test host.** The tests share a bundle ID with the Pondping
   installed on the same Mac, so testing Mark as Read would have changed its badge and cleared its
   notifications.
@@ -71,8 +74,8 @@ found, line numbers included. **Yes** marks the ones that now have a test.
 | 1 (P) | Coming back to the front, streams open before queued server deletes go out, and the sender holds a server's deletes until its catch-up (#99, note 60) | `RootView.swift:179`, `AppEnvironment.swift:438` | A queued delete removes an update the reader never saw, from the server too. The rule is pinned in `SequenceOrderTests`, but with the test's own `isHeld` | **Yes.** Unit, after moving the `.active` steps into an `AppEnvironment` method |
 | 2 (U) | The background task identifiers and modes in `Pondping-Info.plist` match the code (#11, #13) | `Pondping-Info.plist:46`, `BackgroundRefresh.swift:28`, `RetentionPruner.swift:36` | Background refresh stops. ntfy.sh topics, which get no push, lose whatever ages out of the server's cache | **Yes.** Unit, iOS, reading `Bundle.main` as `QuickActionTests` does |
 | 3 (P) | Background refresh's steps: catch-up first, attachments awaited and last (#33, #89, #103) | `AppEnvironment.swift:454` | Attachments expire on the server before they're kept. The step runner is pinned, the app's list isn't | **Yes.** Unit, if the steps get names a test can read |
-| 4 (P) | Leaving the app commits a pending delete, and `.inactive` doesn't stop the streams (#42, #6) | `RootView.swift:196` | A deleted message's files wait for a relaunch, or each glance at Control Centre polls the server | Unit, with 1 |
-| 5 (P) | A failing Keychain save stops Add Server before the server row is written (#6) | `SubscriptionManager.swift:184` | A server that can't sign in, with no error | Unit, with a store that throws |
+| 4 (P) | Leaving the app commits a pending delete, and `.inactive` doesn't stop the streams (#42, #6) | `RootView.swift:196` | A deleted message's files wait for a relaunch, or each glance at Control Centre polls the server | **Yes** (#113). Unit for the steps, source check for `.inactive` |
+| 5 (P) | A failing Keychain save stops Add Server before the server row is written (#6) | `SubscriptionManager.swift:184` | A server that can't sign in, with no error | **Yes** (#113). Unit, with a store that throws |
 | 6 (P) | The live stream's 90 s idle timeout, twice ntfy's keepalive (#3) | `NtfyClient.swift:112` | Under 45 s, every quiet stream drops and reconnects for good | **Yes.** Unit, one line, added with 38 |
 
 ### Wrong or missing notifications
@@ -85,7 +88,7 @@ found, line numbers included. **Yes** marks the ones that now have a test.
 | 10 (U) | Critical alerts: opt-ins are dropped for a removed topic, only after a good sidebar load, and muting keeps them (#15, #40) | `AppEnvironment.swift:347` | An opt-in is lost, so an urgent alert stays quiet, or one outlives its topic | **Yes.** Unit. It's a promise in note 13 |
 | 11 (U) | Critical alerts: the system permission is asked for only from the reader's toggle, after a confirmation (#15) | `AppEnvironment.swift:888`, `SubscriptionSidebarView.swift:96` | A promise made to Apple breaks | **Yes.** Source check: one caller of each function |
 | 12 (U) | App and extension entitlements: both APNs keys, time-sensitive, the same App Group and Keychain group (#12) | the two `.entitlements` files | No push on one platform, or the extension can't sign in | **Yes.** Source check. The Keychain tests don't cover it: without the entitlement they pass |
-| 13 (U) | The extension signals the app after storing, registers the category before handing content back, and reads the critical gate after the wait (#12, #13, #106) | `NotificationService.swift:112` | A stale list, missing buttons, or a turned-off critical alert that still sounds | Source check. `PushHandler`'s own logic is pinned |
+| 13 (U) | The extension signals the app after storing, registers the category before handing content back, and reads the critical gate after the wait (#12, #13, #106) | `NotificationService.swift:112` | A stale list, missing buttons, or a turned-off critical alert that still sounds | **Yes** (#113). Source check. `PushHandler`'s own logic is pinned |
 | 14 (U) | Registering with APNs doesn't depend on the notification permission (#12) | `PushRegistrar.swift:172`, `AppEnvironment.swift:591` | Allowing notifications later needs a relaunch | Unit, only if the notification centre is put behind a protocol. Low value for the work |
 | 15 (P) | Notification delegate: the completion-handler form on the main actor (#25), `.list`, `.sound` and `.badge` in front, and the push check's own banner hidden (#13) | `NotificationRouter.swift` | A crash on a cold-launch tap, or a stray test notification | Source check for the form. The cold launch itself can't be tested |
 | 37 (P) | Re-registering after 7 days, well inside the relay's 60, and never sending more than the relay's 200 topics (#12, #13) | `PushRegistrar.swift:158`, `RelayTargets.swift:32` | Past 60 days the relay forgets a quiet device, or refuses the whole registration: no pushes. Both are tested only against their own constants | **Yes.** Unit, one line each |
@@ -198,16 +201,16 @@ but that a tap alone sends nothing rested on a `tap-rule` comment. `MessageFlowT
 | The stream opens before the catch-up (#6) | `SyncEngine` | Pinned: `SyncEngineTests` |
 | 401 stops a server, 403 only a topic (#6) | `SyncEngine` | Pinned: `SyncEngineTests` |
 | A refused marker is polled again without it (#58) | `SyncEngine` | Pinned: `SyncEngineTests` |
-| Streams stop on `.background`, not `.inactive` (#6) | `RootView` | Partly pinned (4): `stopLive` is |
+| Streams stop on `.background`, not `.inactive` (#6) | `RootView`, `AppEnvironment` | Pinned: `AppWiringTests`, `check-decisions.sh` |
 | Plain HTTP only on local networks (#6, #51) | app Info.plist | Pinned: `AppTransportSecurityTests` |
 | Add Server tests the connection first (#6) | `AddServerView` | Partly pinned: `checkAccess` failing is, the button isn't |
-| Keychain before the server row (#6) | `SubscriptionManager` | Partly pinned (5): cancelling is |
+| Keychain before the server row (#6) | `SubscriptionManager` | Pinned: `SubscriptionManagerTests` |
 | A refused topic isn't added; an unreachable server doesn't stop it (#6) | `SubscriptionManager` | Pinned: `SubscriptionManagerTests`, `NtfyLinkTests` |
 | Reads sync by default, and a server's clear isn't echoed (#28) | `ReadSync`, `OutboxSender` | Pinned: `ReadSyncTests` |
 | Sync Deletes is off by default (#42) | `AppSettings` | Pinned: `AppSettingsTests` |
 | Undo, not a confirmation, for delete (#42) | `MessageDeleter` | Pinned: `DeleteTests` (UI), `DeleteMessageTests` |
 | Undo window and retry delays (#28, #42) | two constants | Pinned: `SettledValuesTests` |
-| Leaving the app commits a delete (#42) | `RootView` | Partly pinned (4): `commit` is |
+| Leaving the app commits a delete (#42) | `AppEnvironment` | Pinned: `AppWiringTests` |
 | Retention and Delete All Read never delete on the server (#42) | `deleteAllRead`, `prune` | Pinned: `TombstoneLifecycleTests`, by its exact count |
 | No full swipe (#42) | `MessageListView` | Pinned: `DeleteTests` (UI) |
 
@@ -252,7 +255,7 @@ but that a tap alone sends nothing rested on a `tap-rule` comment. `MessageFlowT
 | The extension keeps every type, up to 5 MB (#33) | `PushAttachmentLoader` | Pinned: `PushAttachmentLoaderTests` |
 | Background refresh downloads, last (#33) | `AppEnvironment` | Pinned: `AppWiringTests` |
 | The queue is paged, and orphans swept (#82) | `AttachmentDownloader` | Pinned: `AttachmentDownloaderTests` |
-| No leftover temporary files (#101) | downloader, extension | Pinned: `AttachmentLeftoversTests`. The extension calling it at start is (13) |
+| No leftover temporary files (#101) | downloader, extension | Pinned: `AttachmentLeftoversTests`, and `check-decisions.sh` for the extension calling it at start |
 | Never is the default, and deletes nothing (#11) | `RetentionRules` | Pinned: `MessageCapTests`, `RetentionTests` |
 | Unread is kept by default (#11) | `RetentionRules` | Pinned: `RetentionTests` |
 | Pickers apply on close; Delete All Read asks first (#11) | `SettingsView` | Pinned: `RetentionTests` (UI) |
@@ -268,7 +271,7 @@ but that a tap alone sends nothing rested on a `tap-rule` comment. `MessageFlowT
 | Muted topics don't register or count in the badge (#12, #40) | `RelayTargets`, the store | Pinned: `RelayTargetsTests`, `PushHandlerTests` |
 | Priority to loudness (#12) | `PushNotificationContent` | Pinned: `PushNotificationContentTests` |
 | Settings mirrored to the extension (#12) | `ExtensionPreferences` | Pinned: `ExtensionPreferencesTests` |
-| The extension's calls around the handler (#12, #13) | `NotificationService` | Unpinned (13). Its timeouts are pinned by script, I13 |
+| The extension's calls around the handler (#12, #13) | `NotificationService` | Pinned: `check-decisions.sh`. Its timeouts are pinned by script, I13 |
 | APNs environment read from the profile (#24) | `RelayClient` | Pinned: `ExtensionMemoryTests` |
 | The Mac extension's subsystem (#27) | macOS plist | Pinned: `check-decisions.sh` |
 | Which button or tap means what (#13) | `NotificationRouter.event` | Pinned: `NotificationActionsTests` |
@@ -316,7 +319,7 @@ but that a tap alone sends nothing rested on a `tap-rule` comment. `MessageFlowT
 | 30 | Redirects stay on the origin | Pinned: `HostileServerTests` |
 | 32 | Quick Look loads nothing remote | Not testable: Apple's behaviour, on the `MANUAL` list |
 | 35, 36 | The threat-model check itself, and the planted-bug review | Not testable here: a process, not app behaviour |
-| 38 | Floods | Pinned: `NtfySubscriptionTests`, `CoalescedReloadTests`. The 1 s gap on the extension's signal isn't (13) |
+| 38 | Floods | Pinned: `NtfySubscriptionTests`, `CoalescedReloadTests`, and `check-decisions.sh` for the 1 s gap on the extension's signal |
 | 39 | Stored message and storage limits | Pinned: `StorageCapTests`, `SettledValuesTests` |
 | 40 | Cap ties and outbox order | Pinned: `MessageCapTests`, `ReadSyncTests` |
 | 41, 58 | Sessions keep nothing | Pinned: `PrivateSessionTests`, `MessageTextTests`, `check-network-rules.sh` |

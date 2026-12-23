@@ -813,6 +813,17 @@ final class AppEnvironment {
         await deleteSync.send()
     }
 
+    /// The app went to the background. Not for `.inactive`, which `RootView`
+    /// leaves alone (#6). Here so a test can check the steps (#113).
+    func leaveFront() {
+        // Closes the undo window (#42): a suspended app can be ended
+        // without notice, and its files would wait for a relaunch.
+        deleter.commit()
+        sync.stopLive()
+        pruner.scheduleBackgroundPrune()
+        if !isUITesting { backgroundRefresh.schedule() }
+    }
+
     /// Back in front, which can be after the extension wrote while the app
     /// was suspended and missed the signal.
     func didBecomeActive() async {

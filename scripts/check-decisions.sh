@@ -1,8 +1,8 @@
 #!/bin/zsh
 #
 # Fails when a settled decision that no unit test can reach has been undone
-# (#108, docs/notes/70-unpinned-decisions.md): what's in the entitlements and
-# plists, and which code may call what.
+# (#108, #113, docs/notes/70-unpinned-decisions.md): what's in the entitlements
+# and plists, which code may call what, and the order of the extension's steps.
 #
 # It's a grep, not a parser, on purpose, like check-network-rules.sh and
 # check-threat-model.sh: no dependencies, well under a second, and
@@ -25,6 +25,8 @@ fail() { print -u2 "$1"; failures=$((failures + 1)); }
 section() { awk -v from="$2" -v to="$3" '!on && $0 ~ from { on = 1; print; next } on { print; if ($0 ~ to) exit }' "$1"; }
 # Swift source matching $1 under the app and the extension, without comments.
 code() { grep -rnE --include='*.swift' "$1" "$APP" "$NSE" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//'; }
+# Stdin without its comment lines.
+uncommented() { grep -vE '^[[:space:]]*//'; }
 # How many lines come in on stdin.
 count() { grep -c '' ; }
 # One plist value, as JSON or raw text. Nothing if it isn't there. Dots in a
@@ -122,6 +124,39 @@ installs=$(( $(section "$DELEGATE" 'func applicationWillFinishLaunching' '^    }
   || fail "$DELEGATE: install NotificationRouter in willFinishLaunching, on the Mac and on iOS (#13)."
 section "$ENV" '^    init[(]' '^    }' | grep -qE 'router\.listen +\{' \
   || fail "$ENV: init attaches the notification handler; a background launch draws no view to do it (#13)."
+
+# --- A glance at Control Centre keeps the streams (#6, #113,
+# docs/notes/05-sync.md). Stopping them would poll every server on the way back.
+# What leaveFront() does is AppWiringTests'.
+ROOT=Pondping/App/RootView.swift
+phases="$(section "$ROOT" 'onChange[(]of: scenePhase[)]' '^        }' | uncommented)"
+[[ "$phases" == *'case .background: environment.leaveFront()'* && "$phases" == *'default: break'* && "$phases" != *inactive* ]] \
+  || fail "$ROOT: .background calls leaveFront(), and .inactive does nothing (#6)."
+[[ "$(code '\bleaveFront\(' | grep -v 'func ' | count)" == 1 && "$(code '\bstopLive\(' | grep -v 'func ' | count)" == 1 ]] \
+  || fail "Only .background may call leaveFront(), and only leaveFront() may stop the streams (#6)."
+
+# --- The order of the extension's steps (#12, #13, #101, #106, #113). The file
+# isn't in the unit-test target. Each pattern is the steps in order.
+SERVICE=PondpingNotificationService/NotificationService.swift
+rewrite="$(section "$SERVICE" 'private static func rewrite' '^    }' | uncommented)"
+[[ "$rewrite" == *'AttachmentTemporaryFiles().removeLeftovers('*'PondpingSchema.container('* ]] \
+  || fail "$SERVICE: clear what a killed run left before anything can return early (#101)."
+[[ "$rewrite" == *'handler.handle('*$'\n        await NotificationActions.register(rewritten.category)\n'*'rewritten.apply(to:'* \
+  && "$(print -r -- "$rewrite" | grep -cF 'rewritten.apply(to:')" == 1 ]] \
+  || fail "$SERVICE: register the category, and wait for it, before applying the content, or the buttons are missing (#13)."
+# Before the first cancellation check, so running out of time doesn't skip it.
+[[ "$rewrite" == *'rewritten.apply(to:'*$'\n        StoreChangeSignal.post()\n'*'Task.isCancelled'*'loader.load('*'defer { StoreChangeSignal.post() }'* ]] \
+  || fail "$SERVICE: post StoreChangeSignal after the message is stored, and again after its attachment, or the app's list is stale (#12)."
+# A promise to Apple: docs/notes/13-critical-alerts.md, rule 11.
+gate="$(section "$SERVICE" 'private static func criticalAlertGate' '^    }' | uncommented)"
+[[ "$gate" == *'await UNUserNotificationCenter.current().notificationSettings()'*'return CriticalAlerts.Gate('*'optedInSubscriptionIDs: preferences.criticalAlertTopics,'* ]] \
+  || fail "$SERVICE: read the opted-in topics after waiting for the system's setting, so an opt-out during it counts (#106)."
+[[ "$rewrite" == *'criticalAlerts: { await criticalAlertGate(preferences) }'* && "$(code '\bcriticalAlertGate\(' | grep -v 'func ' | count)" == 1 ]] \
+  || fail "$SERVICE: hand PushHandler the gate as a closure, so it's read after the fetch (#106)."
+
+# --- A flood of the extension's signals reloads once a second (#70, #113)
+[[ "$(code 'extensionReload = CoalescedReload\(minimumInterval: \.seconds\(1\)\)' | count)" == 1 ]] \
+  || fail "$ENV: extensionReload needs its 1 s gap; any app can post the signal (#70)."
 
 if (( failures > 0 )); then
   print -u2 "\n$failures settled decision(s) undone. See docs/notes/70-unpinned-decisions.md."

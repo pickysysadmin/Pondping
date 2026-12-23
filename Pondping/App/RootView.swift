@@ -182,13 +182,7 @@ struct RootView: View {
                 Task { await environment.returnToFront() }
                 // Reads queued while offline, or before a quit (#28).
                 Task { await environment.readSync.send() }
-            case .background:
-                // Closes the undo window (#42): a suspended app can be ended
-                // without notice, and its files would wait for a relaunch.
-                environment.deleter.commit()
-                environment.sync.stopLive()
-                environment.pruner.scheduleBackgroundPrune()
-                if !environment.isUITesting { environment.backgroundRefresh.schedule() }
+            case .background: environment.leaveFront()
             default: break
             }
         }

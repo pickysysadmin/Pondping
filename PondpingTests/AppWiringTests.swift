@@ -69,6 +69,32 @@ struct AppWiringTests {
         environment.sync.stopLive()
     }
 
+    // MARK: - Leaving the front
+
+    /// A suspended app can be ended without notice, so a delete left pending
+    /// would keep its files until a relaunch (#42). iOS suspends the sockets
+    /// anyway (#6). That `.inactive` does neither is checked in
+    /// `scripts/check-decisions.sh` (#113).
+    @Test("Leaving the app closes the undo window and stops the streams (#113)", .timeLimit(.minutes(1)))
+    func leavingFinishesDeletesAndStopsStreams() async throws {
+        try await environment.store.upsert(
+            [ntfyEvent("a", time: Self.sent)], subscriptionID: alerts.id, advancesSyncMarker: true
+        )
+        await environment.sync.startLive()
+        stub.send(.connected)
+        #expect(await eventually { environment.sync.state(for: server.id) == .live })
+        #expect(await environment.deleter.delete([id("a")], undoManager: nil))
+        #expect(environment.deleter.undoable != nil)
+
+        environment.leaveFront()
+
+        #expect(environment.deleter.undoable == nil)
+        #expect(!environment.sync.isLive)
+        #expect(environment.sync.state(for: server.id) == .idle)
+    }
+
+    // MARK: - Background refresh
+
     /// Catch-up first, because the rest acts on what it stored. The downloads
     /// last, because they can use up the time, and awaited, or iOS suspends
     /// the app under them (#33, #89, #103).

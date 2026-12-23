@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import Security
 import Testing
 @testable import Pondping
 
@@ -248,6 +249,22 @@ struct SubscriptionManagerTests {
         #expect(try credentials.load(for: check.url) == nil)
     }
 
+    /// The sign-in is saved first. The other way round, a failed save would
+    /// leave a server that can't sign in (#6).
+    @Test("A failed Keychain save adds no server (#113)")
+    func failedKeychainSaveAddsNothing() async throws {
+        let manager = SubscriptionManager(
+            subscriptions: store, messages: store, credentials: FailingSaveCredentialStore(),
+            makeAPI: stub.factory, sync: sync
+        )
+        let check = try await manager.testConnection(address: "private.example.com", auth: .token("tk_1"))
+
+        await #expect(throws: CredentialStoreError.keychain(errSecInteractionNotAllowed)) {
+            try await manager.addServer(check)
+        }
+        #expect(try await store.servers().isEmpty)
+    }
+
     @Test("F-84908525a8: cancelling during the access check adds no topic (#96)", .timeLimit(.minutes(1)))
     func f_84908525a8_cancelledSubscribeSavesNothing() async throws {
         let server = try await manager.addServer(try await manager.testConnection(address: "ntfy.example.com", auth: .none))
@@ -326,4 +343,13 @@ struct SubscriptionManagerTests {
         #expect(names.allSatisfy { $0.count == SubscriptionManager.randomTopicLength })
         #expect(Set(names).count == names.count)
     }
+}
+
+/// A Keychain that refuses every save, as a locked one does.
+nonisolated private struct FailingSaveCredentialStore: NtfyCredentialStoring {
+    func load(for server: NtfyServerURL) throws -> NtfyCredentials? { nil }
+    func save(_ credentials: NtfyCredentials, for server: NtfyServerURL) throws {
+        throw CredentialStoreError.keychain(errSecInteractionNotAllowed)
+    }
+    func clear(for server: NtfyServerURL) throws {}
 }
