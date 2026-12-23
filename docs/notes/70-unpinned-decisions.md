@@ -324,7 +324,7 @@ but that a tap alone sends nothing rested on a `tap-rule` comment. `MessageFlowT
 | 40 | Cap ties and outbox order | Pinned: `MessageCapTests`, `ReadSyncTests` |
 | 41, 58 | Sessions keep nothing | Pinned: `PrivateSessionTests`, `MessageTextTests`, `check-network-rules.sh` |
 | 46 | Image depth counts towards the limit | Pinned: `DecodeLimitsTests` |
-| 47, 64 | Slow servers go last, and refresh shares its time | Pinned: `ServerTimeTests`, `HostileServerTests`, `SettledValuesTests` |
+| 47, 64, 72 | A slow server delays no other, and refresh shares its time (#114) | Pinned: `ServerLanesTests`, `ServerTimeTests`, `HostileServerTests`, `SettledValuesTests` |
 | 49 | Deleted messages stay deleted | Pinned: `TombstoneLifecycleTests` |
 | 50 | A cutoff for each topic, in pages | Pinned: `MarkAllReadBoundsTests` |
 | 51, 63 | Moving relays, and a slow relay | Pinned: `PushRegistrarTests`, `SlowRelayTests` |

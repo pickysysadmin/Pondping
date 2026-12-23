@@ -751,7 +751,9 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         return true
     }
 
-    func messagesAwaitingAttachment(now: Date, offset: Int, limit: Int) throws -> PendingAttachmentPage {
+    func messagesAwaitingAttachment(
+        in subscriptionIDs: Set<UUID>?, now: Date, offset: Int, limit: Int
+    ) throws -> PendingAttachmentPage {
         // Expiry is checked after the fetch. An optional date compared inside
         // `#Predicate` is the kind of expression SwiftData has failed to
         // translate at run time (see `messages(matching:)`).
@@ -762,8 +764,13 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         // would go stale when a server's accepted `base_url` changes. A page
         // of these fields is what each of them costs instead. The id breaks
         // ties in time, so pages can't overlap or skip.
+        let isEverywhere = subscriptionIDs == nil
+        let ids = Array(subscriptionIDs ?? [])
         var descriptor = FetchDescriptor<Message>(
-            predicate: #Predicate { $0.attachmentURL != nil && $0.attachmentLocalPath == nil },
+            predicate: #Predicate {
+                $0.attachmentURL != nil && $0.attachmentLocalPath == nil
+                    && (isEverywhere || ids.contains($0.subscriptionID))
+            },
             sortBy: [SortDescriptor(\.time, order: .reverse), SortDescriptor(\.ntfyID)]
         )
         descriptor.fetchOffset = max(offset, 0)

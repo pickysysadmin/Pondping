@@ -146,6 +146,71 @@ nonisolated extension URLSession {
     }
 }
 
+/// How many pieces of memory-hungry work run at once, app-wide (#114).
+///
+/// **Never hold it while waiting for a server.** Then a few servers that stall
+/// would use it up, and everyone else would queue behind them, which is what
+/// lanes are for avoiding. Polls hold it to decode and store what has already
+/// arrived, so a wait here is only ever for this device.
+nonisolated final class WorkLimit: Sendable {
+
+    private struct State {
+        var free: Int
+        var waiting: [(id: UUID, continuation: CheckedContinuation<Void, any Error>)] = []
+    }
+
+    private let state: OSAllocatedUnfairLock<State>
+
+    init(_ limit: Int) {
+        state = OSAllocatedUnfairLock(uncheckedState: State(free: limit))
+    }
+
+    /// Runs `work` when there's room, first come first served. Throws
+    /// `CancellationError` if cancelled while waiting.
+    func run<T>(_ work: () async throws -> T) async throws -> T {
+        try await acquire()
+        defer { release() }
+        return try await work()
+    }
+
+    private func acquire() async throws {
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                // Checked under the lock `onCancel` takes, so a cancel either
+                // shows here or finds the waiter.
+                let result: Result<Void, any Error>? = state.withLockUnchecked { state in
+                    if Task.isCancelled { return .failure(CancellationError()) }
+                    if state.free > 0 {
+                        state.free -= 1
+                        return .success(())
+                    }
+                    state.waiting.append((id, continuation))
+                    return nil
+                }
+                if let result { continuation.resume(with: result) }
+            }
+        } onCancel: {
+            let waiter = state.withLockUnchecked { state in
+                state.waiting.firstIndex { $0.id == id }.map { state.waiting.remove(at: $0).continuation }
+            }
+            waiter?.resume(throwing: CancellationError())
+        }
+    }
+
+    private func release() {
+        // Handed straight to the next, so a newcomer can't slip in front.
+        let next = state.withLockUnchecked { state in
+            if state.waiting.isEmpty {
+                state.free += 1
+                return nil as CheckedContinuation<Void, any Error>?
+            }
+            return state.waiting.removeFirst().continuation
+        }
+        next?.resume()
+    }
+}
+
 /// The delegate behind `withBoundedChunks`. One consumer pulls with `next()`.
 nonisolated final class BoundedChunkReader: NSObject, URLSessionDataDelegate, Sendable {
 

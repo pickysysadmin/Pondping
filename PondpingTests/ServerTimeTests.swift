@@ -10,6 +10,8 @@ import Testing
 
 /// One server's time doesn't count against the others, and a removed server
 /// gets no more requests (#103). Named after the fourth audit's finding ids.
+/// Since #114 each server has a lane, so these check that the others aren't
+/// kept waiting, where they used to check the order servers were visited in.
 @MainActor
 @Suite("Server time")
 struct ServerTimeTests {
@@ -20,10 +22,10 @@ struct ServerTimeTests {
     let store: SwiftDataStore
     let stub = StubNtfyAPI()
     let fetcher = FakeAttachmentFetcher()
-    let storage = InMemorySettingsStore()
-    let serverTime: ServerTime
+    let serverTime = ServerTime()
+    let lanes = ServerLanes()
     let files: AttachmentFiles
-    /// Added first, so it's visited first until it's known to be slow.
+    /// Added first, so it was visited first while servers took turns.
     let slow: ServerSnapshot
     let fast: ServerSnapshot
     let flood: SubscriptionSnapshot
@@ -31,7 +33,6 @@ struct ServerTimeTests {
 
     init() async throws {
         store = try makeTestStore()
-        serverTime = ServerTime(storage: storage)
         files = AttachmentFiles(root: FileManager.default.temporaryDirectory
             .appending(path: "PondpingServerTime-\(UUID().uuidString)", directoryHint: .isDirectory))
         slow = try await store.addServer(try NtfyServerURL(Self.slowHost), authKind: .none, usesRelay: true)
@@ -43,29 +44,40 @@ struct ServerTimeTests {
     // MARK: Helpers
 
     private func makeEngine(
-        deadline: Duration = .seconds(30), short: SyncEngine.ShortTime = .init()
+        deadline: Duration = .seconds(30), short: Duration = SyncEngine.shortDeadline
     ) -> SyncEngine {
         SyncEngine(
             subscriptions: store, messages: store, credentials: EphemeralCredentialStore(), makeAPI: stub.factory,
-            serverDeadline: deadline, serverTime: serverTime, shortTime: short
+            serverDeadline: deadline, serverTime: serverTime, shortDeadline: short, lanes: lanes
         )
     }
 
-    private func makeSender(deadline: Duration = .seconds(30), budget: Duration = .seconds(60)) -> OutboxSender {
+    private func makeSender(deadline: Duration = .seconds(30)) -> OutboxSender {
         OutboxSender.readSync(
             subscriptions: store, messages: store, credentials: EphemeralCredentialStore(), makeAPI: stub.factory,
             isEnabled: { true }, retryDelays: [.seconds(3600)],
-            sendDeadline: deadline, serverBudget: budget, serverTime: serverTime
+            sendDeadline: deadline, lanes: lanes
         )
     }
 
-    private func makeDownloader(budget: Duration = .seconds(60), short: Duration = .seconds(10)) -> AttachmentDownloader {
+    private func makeDownloader() -> AttachmentDownloader {
         AttachmentDownloader(
             messages: store, subscriptions: store, credentials: EphemeralCredentialStore(),
             files: files, fetcher: fetcher,
             preferences: { AttachmentPreferences() }, now: { TestDate.reference },
-            serverTime: serverTime, serverBudget: budget, shortDeadline: short
+            lanes: lanes
         )
+    }
+
+    /// What `SubscriptionManager.removeServer` does.
+    private func remove(_ server: ServerSnapshot, from engine: SyncEngine? = nil) async throws {
+        try await store.deleteServer(id: server.id)
+        lanes.close(server.id)
+        await engine?.reconnect(serverID: server.id)
+    }
+
+    private func isStored(_ id: String, in topic: SubscriptionSnapshot) async throws -> Bool {
+        try await store.message(id: MessageID(subscriptionID: topic.id, ntfyID: id)) != nil
     }
 
     /// Never answers `server`'s polls until they're cancelled.
@@ -106,33 +118,15 @@ struct ServerTimeTests {
 
     private var requestedHosts: [String] { fetcher.requests.compactMap { $0.url.host() } }
 
-    // MARK: Marks
-
-    @Test("Marks are kept per kind of work, saved, taken in turn, and dropped with the server")
-    func marks() {
-        serverTime.markSlow(slow.id, .catchUp)
-        serverTime.markSlow(fast.id, .catchUp)
-        #expect(serverTime.slowServers(.catchUp) == [slow.id, fast.id])
-        serverTime.markSlow(slow.id, .catchUp)
-        #expect(serverTime.slowServers(.catchUp) == [fast.id, slow.id], "marked again, it goes to the back")
-        #expect(serverTime.slowServers(.attachments).isEmpty)
-
-        let relaunched = ServerTime(storage: storage)
-        #expect(relaunched.slowServers(.catchUp) == [fast.id, slow.id])
-        relaunched.forget(slow.id)
-        relaunched.clearSlow(fast.id, .catchUp)
-        #expect(ServerTime(storage: storage).slowServers(.catchUp).isEmpty)
-    }
-
     // MARK: Catch-up
 
     // THREAT-MODEL I6b
-    @Test("F-a865219ce5: a stalled server leaves time for background refresh's later steps, and goes last after a relaunch",
+    @Test("F-a865219ce5: a stalled server leaves time for background refresh's later steps, and others' messages still arrive",
           .timeLimit(.minutes(1)))
     func f_a865219ce5_backgroundRefreshReachesLaterSteps() async throws {
         stallPolls()
         stub.pollHandler = { $0.topics == ["news"] ? [ntfyEvent("n1", topic: "news")] : [] }
-        let engine = makeEngine(short: .init(server: .milliseconds(200), total: .seconds(5)))
+        let engine = makeEngine(short: .milliseconds(300))
         var ranLater = false
 
         await BackgroundRefresh(serverTime: serverTime, isTimeLimited: true, steps: [
@@ -141,23 +135,24 @@ struct ServerTimeTests {
         ]).run()
 
         #expect(ranLater)
-        #expect(stub.polls.map(\.server) == [Self.slowHost, Self.fastHost])
+        #expect(try await isStored("n1", in: news))
         #expect(engine.state(for: slow.id) == .idle, "the short deadline isn't the server's failure")
         #expect(!serverTime.isShort, "back to the full deadlines")
-        #expect(ServerTime(storage: storage).slowServers(.catchUp) == [slow.id])
     }
 
     // THREAT-MODEL I6b
-    @Test("F-a865219ce5: the servers share a total in the background, too", .timeLimit(.minutes(1)))
+    @Test("F-a865219ce5: the servers share the short deadline in the background, too", .timeLimit(.minutes(1)))
     func f_a865219ce5_backgroundTotal() async throws {
         stub.pollGate = { _ in try await Task.sleep(for: .seconds(3600)) }
-        let engine = makeEngine(short: .init(server: .milliseconds(200), total: .milliseconds(200)))
+        let engine = makeEngine(short: .milliseconds(500))
         serverTime.isShort = true
 
+        let started = ContinuousClock.now
         await engine.refreshUntilCancelled()
 
-        #expect(stub.polls.map(\.server) == [Self.slowHost])
-        #expect(serverTime.slowServers(.catchUp) == [slow.id], "the one that was never polled keeps its place")
+        #expect(Set(stub.polls.map(\.server)) == [Self.slowHost, Self.fastHost], "neither waited for the other")
+        #expect(ContinuousClock.now - started < .milliseconds(950), "one deadline for both, not one each")
+        #expect(SyncEngine.shortDeadline == .seconds(8))
     }
 
     @Test("A reader who joins a background refresh gets the full deadline for a server it cut short (#103)",
@@ -171,11 +166,11 @@ struct ServerTimeTests {
             if poll.server == Self.fastHost { try await Task.sleep(for: .milliseconds(150)) }
         }
         stub.pollHandler = { $0.topics == ["flood"] ? [ntfyEvent("s1", topic: "flood")] : [] }
-        let engine = makeEngine(short: .init(server: .milliseconds(300), total: .seconds(5)))
+        let engine = makeEngine(short: .milliseconds(300))
         serverTime.isShort = true
 
         let background = Task { await engine.refreshUntilCancelled() }
-        #expect(await eventually { stub.polls.last?.server == Self.fastHost })
+        #expect(await eventually { stub.polls.count == 2 })
         await engine.refresh()
         await background.value
 
@@ -183,66 +178,62 @@ struct ServerTimeTests {
     }
 
     // THREAT-MODEL I6b
-    @Test("X-a69564f27d: a server that gives up or answers just before its deadline goes last next time",
+    @Test("X-a69564f27d: a server that gives up or answers just before its deadline holds nobody up, however often",
           .timeLimit(.minutes(1)), arguments: [true, false])
     func x_a69564f27d_slowWithinDeadline(fails: Bool) async throws {
+        let isOver = LockedCounter()
         stub.pollGate = { poll in
             guard poll.server == Self.slowHost else { return }
+            defer { _ = isOver.next() }
             try await Task.sleep(for: .milliseconds(700))
             if fails { throw URLError(.timedOut) }
         }
         let engine = makeEngine(deadline: .seconds(1))
-        await engine.refresh()
-
-        let before = stub.polls.count
-        stub.pollGate = { _ in }
-        await engine.refresh()
-        #expect(stub.polls.dropFirst(before).map(\.server) == [Self.fastHost, Self.slowHost])
-
-        // Quick again, so it gets its place back.
-        #expect(serverTime.slowServers(.catchUp).isEmpty)
+        for round in 0..<2 {
+            stub.pollHandler = { $0.topics == ["news"] ? [ntfyEvent("n\(round)", topic: "news", time: 1_700_000_000 + round)] : [] }
+            let refresh = Task { await engine.refresh() }
+            #expect(try await eventually { try await isStored("n\(round)", in: news) })
+            #expect(isOver.count == round, "stored while the slow server was still busy")
+            await refresh.value
+        }
     }
 
     // THREAT-MODEL I6b
-    @Test("X-a69564f27d: when iOS ends a refresh, the server after a slower one isn't blamed for it",
+    @Test("X-a69564f27d: when iOS ends a refresh, a stalled server hasn't cost the others theirs, and isn't shown as failed",
           .timeLimit(.minutes(1)))
     func x_a69564f27d_innocentServerNotBlamed() async throws {
-        stub.pollGate = { poll in
-            // Slow, but under half the deadline.
-            try await Task.sleep(for: poll.server == Self.slowHost ? .milliseconds(600) : .seconds(3600))
-        }
-        let engine = makeEngine(deadline: .seconds(20))
+        stallPolls()
+        stub.pollHandler = { $0.topics == ["news"] ? [ntfyEvent("n1", topic: "news")] : [] }
+        let engine = makeEngine()
 
         let caller = Task { await engine.refreshUntilCancelled() }
-        #expect(await eventually(timeout: .seconds(10)) { stub.polls.count == 2 })
+        #expect(try await eventually { try await isStored("n1", in: news) })
         caller.cancel()
         await caller.value
 
-        #expect(serverTime.slowServers(.catchUp).isEmpty, "the fast server isn't blamed for being polled last")
+        #expect(engine.state(for: slow.id) == .idle)
+        #expect(engine.state(for: fast.id) == .idle)
     }
 
     // THREAT-MODEL I6f
     @Test("F-e10a5ff42f: a server removed during a refresh gets no poll and no stream", .timeLimit(.minutes(1)))
     func f_e10a5ff42f_removedDuringRefresh() async throws {
+        _ = try await store.addSubscription(topic: "second", serverID: slow.id)
         let engine = makeEngine()
         await engine.startLive()
         let streamsBefore = stub.streams.count
-        let (gate, open) = AsyncStream<Void>.makeStream()
-        stub.pollGate = { poll in
-            if poll.server == Self.slowHost { for await _ in gate {} }
-        }
+        // Only the removal ends these.
+        stub.pollGate = { _ in try await Task.sleep(for: .seconds(3600)) }
 
         let refresh = Task { await engine.refresh() }
-        #expect(await eventually { stub.polls.count == 1 })
-        // The one being polled, and the one after it.
-        for server in [slow, fast] {
-            try await store.deleteServer(id: server.id)
-            await engine.reconnect(serverID: server.id)
-        }
-        open.finish()
+        #expect(await eventually { stub.polls.count == 2 })
+        let removed = ContinuousClock.now
+        for server in [slow, fast] { try await remove(server, from: engine) }
         await refresh.value
 
-        #expect(stub.polls.map(\.server) == [Self.slowHost])
+        #expect(ContinuousClock.now - removed < .seconds(10), "ended by the removal, not by the 30 s deadline")
+
+        #expect(Set(stub.polls.map(\.topics)) == [["flood"], ["news"]], "the slow server's second topic isn't asked for")
         #expect(stub.streams.count == streamsBefore, "no stream was reopened")
         #expect(engine.serverStates.isEmpty)
         engine.stopLive()
@@ -257,44 +248,48 @@ struct ServerTimeTests {
         let second = try #require(try await store.subscriptions().first { $0.topic == "second" })
         let engine = makeEngine()
         stub.pollHandler = { [ntfyEvent("m-\($0.topics[0])", topic: $0.topics[0])] }
-        let store = store
-        let flood = flood
+        let (store, lanes, flood) = (store, lanes, flood)
         stub.pollGate = { poll in
             // The topic being polled and the one after it.
             guard poll.topics == ["flood"] else { return }
-            try await store.deleteSubscription(id: flood.id)
-            try await store.deleteSubscription(id: second.id)
+            for topic in [flood, second] {
+                try await store.deleteSubscription(id: topic.id)
+                await lanes.close(topic: topic.id, on: topic.serverID)
+            }
         }
 
         await engine.refresh()
 
-        #expect(stub.polls.map(\.topics) == [["flood"], ["third"], ["news"]])
+        #expect(stub.polls.filter { $0.server == Self.slowHost }.map(\.topics) == [["flood"], ["third"]])
+        #expect(try await isStored("m-news", in: news))
         #expect(engine.state(for: slow.id) == .idle, "a removed topic isn't the server's failure")
     }
 
     // MARK: Outboxes
 
     // THREAT-MODEL I6b
-    @Test("F-975d6dd6ed: a server that answers each clear just in time runs out of budget, and the others' clears go",
+    @Test("F-975d6dd6ed: a server that answers each clear just in time doesn't hold up the others', even ones queued later",
           .timeLimit(.minutes(1)))
     func f_975d6dd6ed_budgetPerServer() async throws {
         try await queueClears(slow: 60)
         stub.sendGate = { clear in
             if clear.server == Self.slowHost { try await Task.sleep(for: .milliseconds(100)) }
         }
-        let sender = makeSender(budget: .milliseconds(400))
+        let sender = makeSender()
+        let fastClears = { stub.clears.filter { $0.server == Self.fastHost }.count }
 
-        await sender.send()
-
-        #expect(stub.clears.filter { $0.server == Self.slowHost }.count <= 4)
-        #expect(stub.clears.last?.server == Self.fastHost)
-        #expect(sender.isRetryScheduled, "the rest go later")
-
-        let before = stub.clears.count
+        let first = Task { await sender.send() }
+        #expect(await eventually { fastClears() == 1 })
         try await store.upsert([ntfyEvent("f9", topic: "news", time: 1_700_000_900)], subscriptionID: news.id, advancesSyncMarker: true)
         try await store.setRead([MessageID(subscriptionID: news.id, ntfyID: "f9")], true)
-        await sender.send()
-        #expect(stub.clears.dropFirst(before).first?.server == Self.fastHost, "a slow server's rows go last")
+        let second = Task { await sender.send() }
+        #expect(await eventually { fastClears() == 2 })
+
+        #expect(stub.clears.count < 40, "the slow server was still busy")
+        try await remove(slow)
+        await first.value
+        await second.value
+        #expect(!sender.isRetryScheduled, "nothing is left to send to a removed server")
     }
 
     // THREAT-MODEL I6f
@@ -302,15 +297,16 @@ struct ServerTimeTests {
           .timeLimit(.minutes(1)))
     func f_2dfdbcf7a9_removedDuringDrain() async throws {
         try await queueClears(slow: 60)
-        let store = store
-        let slow = slow
+        let (store, lanes, slow) = (store, lanes, slow)
         stub.sendGate = { clear in
-            if clear.server == Self.slowHost { try await store.deleteServer(id: slow.id) }
+            guard clear.server == Self.slowHost else { return }
+            try await store.deleteServer(id: slow.id)
+            await lanes.close(slow.id)
         }
 
         await makeSender().send()
 
-        #expect(stub.clears.map(\.server) == [Self.slowHost, Self.fastHost])
+        #expect(stub.clears.map(\.server).sorted() == [Self.fastHost, Self.slowHost])
     }
 
     // THREAT-MODEL I6b
@@ -325,38 +321,37 @@ struct ServerTimeTests {
 
         // Takes `outboxLimit`, 3 s: the real limit is what's being tested.
         await BackgroundRefresh(serverTime: serverTime, isTimeLimited: true, steps: [
-            .leaving { await sender.send() },
+            .leaving(atMost: BackgroundRefresh.outboxLimit) { await sender.send() },
             .stopping { ranLater = true },
         ]).run()
 
-        #expect(ranLater, "the drain ended by itself, without its 30 s deadline")
-        #expect(stub.clears.map(\.server) == [Self.slowHost, Self.fastHost])
-        #expect(ServerTime(storage: storage).slowServers(.readSync) == [slow.id], "and it goes last in the next one")
+        #expect(ranLater, "without waiting for the clear's own 30 s deadline")
+        #expect(stub.clears.map(\.server).sorted() == [Self.fastHost, Self.slowHost])
+        try await remove(slow)
     }
 
     // MARK: Attachments
 
     // THREAT-MODEL I6b
-    @Test("F-ba47405925: a server that stalls until the idle timeout is out for the pass and goes last",
+    @Test("F-ba47405925: a server whose files stall until the idle timeout holds up nobody else's",
           .timeLimit(.minutes(1)))
     func f_ba47405925_idleTimeout() async throws {
         try await receiveFiles(3, in: flood)
         try await receiveFiles(1, in: news)
         fetcher.respond { url in
             guard url.host() == "slow.example.com" else { return Data("file".utf8) }
-            Thread.sleep(forTimeInterval: 0.7)
+            Thread.sleep(forTimeInterval: 0.5)
             // What the fetcher makes of the session's own timeout.
             throw AttachmentFetchError.transport("The request timed out.")
         }
 
-        await makeDownloader(budget: .seconds(1)).downloadPending()
+        await makeDownloader().downloadPending()
 
-        #expect(requestedHosts == ["slow.example.com", "fast.example.com"])
-        #expect(serverTime.slowServers(.attachments) == [slow.id])
+        #expect(try #require(requestedHosts.firstIndex(of: "fast.example.com")) <= 1)
     }
 
     // THREAT-MODEL I6b
-    @Test("F-ba47405925: a server whose files each arrive just in time gives the others a turn, and still gets its own",
+    @Test("F-ba47405925: a server whose files each arrive just in time holds up nobody else's, and still gets its own",
           .timeLimit(.minutes(1)))
     func f_ba47405925_budgetPerServer() async throws {
         try await receiveFiles(5, in: flood)
@@ -366,47 +361,50 @@ struct ServerTimeTests {
             return Data("file".utf8)
         }
 
-        await makeDownloader(budget: .milliseconds(250)).downloadPending()
+        await makeDownloader().downloadPending()
 
-        let fastTurn = try #require(requestedHosts.firstIndex(of: "fast.example.com"))
-        #expect(fastTurn <= 2)
+        #expect(try #require(requestedHosts.firstIndex(of: "fast.example.com")) <= 1)
         #expect(try await store.allAwaitingAttachment(now: TestDate.reference).isEmpty, "nothing is dropped")
     }
 
     // THREAT-MODEL I6b
-    @Test("X-067dbb9fdc / X-436c19c574: a download iOS cuts off puts its server last in the next sweep",
+    @Test("X-067dbb9fdc / X-436c19c574: a download iOS cuts off has cost no other server its files, and stays queued",
           .timeLimit(.minutes(1)))
     func x_067dbb9fdc_cancelledSweep() async throws {
         try await receiveFiles(1, in: flood)
         try await receiveFiles(1, in: news)
         fetcher.stall { $0.host() == "slow.example.com" }
-        let first = makeDownloader()
-        let sweep = Task { await first.downloadPending() }
-        #expect(await eventually { fetcher.requests.count == 1 })
+        let downloader = makeDownloader()
+        let sweep = Task { await downloader.downloadPending() }
+        #expect(try await eventually { try await store.allAwaitingAttachment(now: TestDate.reference).count == 1 })
         sweep.cancel()
         await sweep.value
+        #expect(downloader.activity.isEmpty, "not shown as failed")
 
-        // A new launch.
+        // The same launch: being cut off isn't a failure.
         fetcher.stall { _ in false }
-        await makeDownloader().downloadPending()
-
-        #expect(requestedHosts == ["slow.example.com", "fast.example.com", "slow.example.com"], "still queued, but last")
+        await downloader.downloadPending()
+        #expect(try await store.allAwaitingAttachment(now: TestDate.reference).isEmpty)
     }
 
     // THREAT-MODEL I6b
-    @Test("X-436c19c574: in the background a stalled file gives way to other servers' without counting as failed",
+    @Test("X-436c19c574: new files from other servers download while one server's file is stalled",
           .timeLimit(.minutes(1)))
     func x_436c19c574_shortDeadline() async throws {
         try await receiveFiles(1, in: flood)
-        try await receiveFiles(1, in: news)
-        let tries = LockedCounter()
-        fetcher.stall { $0.host() == "slow.example.com" && tries.next() == 0 }
-        serverTime.isShort = true
+        fetcher.stall { $0.host() == "slow.example.com" }
+        let downloader = makeDownloader()
+        downloader.requestSweep()
+        #expect(await eventually { requestedHosts == ["slow.example.com"] })
 
-        await makeDownloader(short: .milliseconds(200)).downloadPending()
+        try await receiveFiles(2, in: news)
+        downloader.requestSweep()
+        #expect(try await eventually { try await store.allAwaitingAttachment(now: TestDate.reference).count == 1 })
 
-        #expect(requestedHosts == ["slow.example.com", "fast.example.com", "slow.example.com"])
-        #expect(try await store.allAwaitingAttachment(now: TestDate.reference).isEmpty)
+        #expect(requestedHosts == ["slow.example.com", "fast.example.com", "fast.example.com"])
+        try await remove(slow)
+        await downloader.downloadPending()
+        #expect(downloader.activity.isEmpty)
     }
 
     // THREAT-MODEL I6f
@@ -415,11 +413,15 @@ struct ServerTimeTests {
     func x_181d17e236_removedDuringSweep(removed: String) async throws {
         try await receiveFiles(4, in: flood)
         try await receiveFiles(1, in: news)
-        let (store, slow, flood) = (store, slow, flood)
+        let (store, lanes, slow, flood) = (store, lanes, slow, flood)
         fetcher.whileDownloading {
             switch removed {
-            case "server": _ = try? await store.deleteServer(id: slow.id)
-            case "topic": _ = try? await store.deleteSubscription(id: flood.id)
+            case "server":
+                _ = try? await store.deleteServer(id: slow.id)
+                await lanes.close(slow.id)
+            case "topic":
+                _ = try? await store.deleteSubscription(id: flood.id)
+                await lanes.close(topic: flood.id, on: slow.id)
             default:
                 let ids = (0..<4).map { MessageID(subscriptionID: flood.id, ntfyID: "flood\($0)") }
                 _ = try? await store.deleteMessages(ids, sendsToServer: false)
@@ -428,7 +430,7 @@ struct ServerTimeTests {
 
         await makeDownloader().downloadPending()
 
-        #expect(requestedHosts == ["slow.example.com", "fast.example.com"])
+        #expect(requestedHosts.sorted() == ["fast.example.com", "slow.example.com"])
     }
 
     // MARK: Orphans

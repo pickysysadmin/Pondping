@@ -377,8 +377,9 @@ final class AppEnvironment {
         } else {
             attachmentFiles = AttachmentFiles.appGroup()
         }
-        // One for everything that visits servers in turn (#103).
-        let serverTime = ServerTime(storage: storage)
+        let serverTime = ServerTime()
+        // One for everything that loads a server and then talks to it (#114).
+        let lanes = ServerLanes()
         let attachments = AttachmentDownloader(
             messages: store,
             subscriptions: store,
@@ -387,7 +388,7 @@ final class AppEnvironment {
             fetcher: offline ? OfflineAttachmentFetcher() : AttachmentFetcher(),
             preferences: { settings.attachmentPreferences },
             retention: { settings.retentionRules },
-            serverTime: serverTime,
+            lanes: lanes,
             didChangeStore: arrivalsDidChange
         )
         self.attachments = attachments
@@ -418,7 +419,8 @@ final class AppEnvironment {
             didChangeStore: syncDidChange,
             didRemove: removeFiles,
             serverTime: serverTime,
-            missedMessages: missedMessages
+            missedMessages: missedMessages,
+            lanes: lanes
         )
         self.sync = sync
         let readSync = OutboxSender.readSync(
@@ -427,7 +429,7 @@ final class AppEnvironment {
             credentials: credentials,
             makeAPI: makeAPI,
             isEnabled: { settings.syncsReadState },
-            serverTime: serverTime
+            lanes: lanes
         )
         self.readSync = readSync
         let deleteSync = OutboxSender.deleteSync(
@@ -437,7 +439,7 @@ final class AppEnvironment {
             makeAPI: makeAPI,
             isEnabled: { settings.syncsDeletes },
             undoWindow: MessageDeleter.undoWindow,
-            serverTime: serverTime,
+            lanes: lanes,
             isHeld: { [weak sync] in sync?.isAwaitingCatchUp($0) ?? false }
         )
         self.deleteSync = deleteSync
@@ -484,6 +486,7 @@ final class AppEnvironment {
             store: store,
             credentials: credentials,
             storage: storage,
+            lanes: lanes,
             pushEnabled: pushEnabled,
             uiTestOutcome: uiTesting ? Self.uiTestPushCheckOutcome(arguments) : nil
         )
@@ -493,6 +496,7 @@ final class AppEnvironment {
             credentials: credentials,
             makeAPI: makeAPI,
             sync: sync,
+            lanes: lanes,
             didChangeStore: reload,
             didRemove: removeFiles
         )
@@ -722,6 +726,7 @@ final class AppEnvironment {
         store: SwiftDataStore,
         credentials: any NtfyCredentialStoring,
         storage: any SettingsStoring,
+        lanes: ServerLanes,
         pushEnabled: Bool,
         uiTestOutcome: PushHealthCheck.Outcome?
     ) -> PushHealthCheck {
@@ -752,7 +757,8 @@ final class AppEnvironment {
         return PushHealthCheck(
             steps: steps,
             storage: storage,
-            extensionPreferences: pushEnabled ? ExtensionPreferences.appGroup() : nil
+            extensionPreferences: pushEnabled ? ExtensionPreferences.appGroup() : nil,
+            lanes: lanes
         )
     }
 

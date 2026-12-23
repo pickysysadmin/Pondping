@@ -19,7 +19,7 @@ extension SwiftDataStore {
         var items: [PendingAttachment] = []
         var offset = 0
         while true {
-            let page = try messagesAwaitingAttachment(now: now, offset: offset, limit: 100)
+            let page = try messagesAwaitingAttachment(in: nil, now: now, offset: offset, limit: 100)
             items += page.items
             guard page.fetched == 100 else { return items }
             offset += page.fetched

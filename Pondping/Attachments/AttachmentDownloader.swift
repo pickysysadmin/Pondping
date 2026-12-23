@@ -12,13 +12,14 @@ import Observation
 /// server stops serving the file. The local copy stays until the message
 /// itself is deleted or pruned (#11).
 ///
-/// **Every write goes through one queue.** Sync calls `requestSweep()`
+/// **Every download comes from the store's queue.** Sync calls `requestSweep()`
 /// after it writes messages, and the queue is whatever
 /// `messagesAwaitingAttachment` returns, so a catch-up, the live stream, a
 /// policy change and a relaunch after a failed download all take the same
-/// path. Downloads run one at a time, newest message first, as Pondscroll's
-/// `FaviconLoader` does: there's no hurry, and one at a time keeps a phone's
-/// first sync of a busy topic from opening dozens of connections.
+/// path. Each server's files download one at a time, newest message first:
+/// there's no hurry, and one at a time keeps a phone's first sync of a busy
+/// topic from opening dozens of connections. Servers don't wait for each
+/// other (#114).
 ///
 /// Main-actor and `@Observable`, so the detail view can show a download in
 /// progress. The network and disk work runs off the main actor inside
@@ -40,9 +41,10 @@ final class AttachmentDownloader {
 
     private(set) var activity: [MessageID: Activity] = [:]
 
-    /// The room on disk as the last sweep measured it (#71), so the detail
-    /// can say why a file waits without walking the folder on every draw.
-    /// Room for anything until the first sweep measures it.
+    /// The room on disk, as last measured plus what was installed since
+    /// (#71), so the detail can say why a file waits without walking the
+    /// folder on every draw. Room for anything until it's first measured,
+    /// which is before anything downloads by itself.
     private(set) var storage = AttachmentStorage.unlimited
 
     /// Nil when the App Group container couldn't be found. Nothing downloads
@@ -71,29 +73,33 @@ final class AttachmentDownloader {
 
     /// The last deletion started. Each waits for the one before it.
     @ObservationIgnored private var removal: Task<Void, Never>?
-    private var sweepTask: Task<Void, Never>?
-    private var needsAnotherSweep = false
+    /// Each server's sweep. A task takes itself out as its last step.
+    @ObservationIgnored private var sweeps: [UUID: Task<Void, Never>] = [:]
+    /// Servers whose sweep goes round once more.
+    @ObservationIgnored private var needsAnotherSweep: Set<UUID> = []
+    /// Measures the disk and starts the sweeps. Local work only, so it's never
+    /// held up by a server.
+    @ObservationIgnored private var starter: CoalescedReload?
+    /// The most each automatic download under way may still write. Servers
+    /// download at the same time (#114), and without this each would count on
+    /// the same free space.
+    @ObservationIgnored private var reservations: [MessageID: Int64] = [:]
+    /// Servers with a file that fits once a reservation is given back.
+    @ObservationIgnored private var waitingForRoom: Set<UUID> = []
     /// Messages whose automatic download failed this launch. Without it, a
     /// file the server answers 500 for would be fetched again after every
     /// message on every topic. A tap on Try Again still fetches it.
     private var failedAutomatically: Set<MessageID> = []
-    /// Knows whose automatic downloads were slow. The sweep takes their
-    /// files after everyone else's, so a server that trickles its files holds
-    /// up other servers' downloads no more than once (#81).
-    private let serverTime: ServerTime
-    /// How long one server's downloads may take before the others get a turn
-    /// (#103). A parameter so tests can use a short one.
-    private let serverBudget: Duration
-    /// The same while iOS's background time is running, and the longest one
-    /// file may take then.
-    private let shortDeadline: Duration
-    @ObservationIgnored private let clock = ContinuousClock()
+    /// Every download runs in its server's lane (#114).
+    private let lanes: ServerLanes
     /// How long an automatic download of up to `maxBytes` may take. A
     /// parameter so tests can use a short one.
     private let automaticDeadline: @Sendable (Int64) -> Duration
     /// Bumped by every install, so the orphan sweep can tell a file that
     /// arrived while it was reading the store's paths.
     private var installCount = 0
+    /// What this process has installed since it started.
+    private var installedBytes: Int64 = 0
 
     init(
         messages: any MessageStore,
@@ -107,9 +113,7 @@ final class AttachmentDownloader {
         now: @escaping @MainActor () -> Date = { .now },
         measureStorage: (@MainActor () async -> AttachmentStorage)? = nil,
         automaticDeadline: @escaping @Sendable (Int64) -> Duration = AttachmentDownloader.automaticDeadline(maxBytes:),
-        serverTime: ServerTime = ServerTime(),
-        serverBudget: Duration = AttachmentDownloader.serverBudget,
-        shortDeadline: Duration = AttachmentDownloader.shortDeadline,
+        lanes: ServerLanes = ServerLanes(),
         didChangeStore: @escaping @MainActor () async -> Void = {}
     ) {
         self.messages = messages
@@ -123,10 +127,9 @@ final class AttachmentDownloader {
         self.now = now
         self.measureStorageOverride = measureStorage
         self.automaticDeadline = automaticDeadline
-        self.serverTime = serverTime
-        self.serverBudget = serverBudget
-        self.shortDeadline = shortDeadline
+        self.lanes = lanes
         self.didChangeStore = didChangeStore
+        self.starter = CoalescedReload { [weak self] in await self?.startSweeps() }
     }
 
     // MARK: - Queries
@@ -166,27 +169,34 @@ final class AttachmentDownloader {
 
     // MARK: - Downloading
 
-    /// Downloads every attachment the policy allows. A call while a sweep is
-    /// running asks that sweep to go round once more instead of starting a
-    /// second one, because sync calls this after every write and a live
-    /// stream can write several times a second.
+    /// Downloads every attachment the policy allows, and returns when every
+    /// server's sweep is done. A call while a sweep is running asks that sweep
+    /// to go round once more instead of starting a second one, because sync
+    /// calls this after every write and a live stream can write several times
+    /// a second.
     ///
-    /// Cancelling the caller cancels the sweep (#33). Background refresh
-    /// awaits this, and when iOS ends the task the download under way stops
-    /// with a `CancellationError`, which leaves the file queued. Without
+    /// Cancelling the caller cancels the sweeps (#33). Background refresh
+    /// awaits this, and when iOS ends the task the downloads under way stop
+    /// with a `CancellationError`, which leaves the files queued. Without
     /// that, the app is suspended mid-download, the request fails as a
     /// network error, and the file counts as failed until the next launch.
     func downloadPending() async {
-        let task = startOrExtendSweep()
-        await withTaskCancellationHandler {
-            await task.value
-        } onCancel: {
-            task.cancel()
+        await starter?()
+        // Until none is left: a sweep that ended because the disk was
+        // reserved starts again when the room is given back, and iOS would
+        // suspend the app in the middle of that download.
+        while !sweeps.isEmpty {
+            let running = Array(sweeps.values)
+            await withTaskCancellationHandler {
+                for sweep in running { await sweep.value }
+            } onCancel: {
+                for sweep in running { sweep.cancel() }
+            }
         }
     }
 
     /// `downloadPending()` for a caller that doesn't wait for the files:
-    /// starts a sweep, or asks the running one to go round once more, and
+    /// starts the sweeps, or asks the running ones to go round once more, and
     /// returns at once (#70, X-ed0ad5db3f).
     ///
     /// Sync and the extension's signal call this after every write. They
@@ -196,24 +206,43 @@ final class AttachmentDownloader {
     /// left one suspended task per message until jetsam. Background refresh
     /// still awaits `downloadPending()`, because it has to (#33).
     func requestSweep() {
-        _ = startOrExtendSweep()
+        starter?.request()
     }
 
-    /// The running sweep, marked to go round again, or a new one. The task
-    /// clears `sweepTask` itself, in the same step as its last check of
+    private func startSweeps() async {
+        guard files != nil,
+              let servers = try? await subscriptions.servers(),
+              let all = try? await subscriptions.subscriptions() else { return }
+        // Measured here, then counted up as files land, rather than walking
+        // the folder for every file (#71). One installed during the walk may
+        // be counted twice until the next. The extension writes beside this
+        // without telling it, so this can overshoot by what the extension kept
+        // meanwhile, at most 5 MB a push.
+        let before = installedBytes
+        let measured = await measureStorage()
+        storage = measured.adding(installedBytes - before)
+        for server in servers where all.contains(where: { $0.serverID == server.id }) {
+            startOrExtendSweep(server.id)
+        }
+    }
+
+    /// Starts a server's sweep, or marks the running one to go round again.
+    /// The task takes itself out in the same step as its last check of
     /// `needsAnotherSweep`, so a request can't land between the two and be
     /// lost.
-    private func startOrExtendSweep() -> Task<Void, Never> {
-        if let sweepTask {
-            needsAnotherSweep = true
-            return sweepTask
+    private func startOrExtendSweep(_ serverID: UUID) {
+        guard sweeps[serverID] == nil else {
+            needsAnotherSweep.insert(serverID)
+            return
         }
-        let task = Task {
-            await sweep()
-            sweepTask = nil
+        sweeps[serverID] = Task {
+            repeat {
+                needsAnotherSweep.remove(serverID)
+                await sweep(serverID)
+            } while needsAnotherSweep.contains(serverID) && !Task.isCancelled
+            needsAnotherSweep.remove(serverID)
+            sweeps[serverID] = nil
         }
-        sweepTask = task
-        return task
     }
 
     /// The reader changed the policy or the size limit. Earlier failures may
@@ -235,171 +264,44 @@ final class AttachmentDownloader {
               let message = (try? await messages.message(id: id)).flatMap(PendingAttachment.init),
               let subscription = try? await subscriptions.subscription(id: id.subscriptionID),
               let server = try? await subscriptions.server(id: subscription.serverID) else { return }
-        await attempt(message, server: server, storage: storage, isUserInitiated: true)
+        _ = await attempt(message, server: server, isUserInitiated: true)
     }
 
     /// The longest an automatic download may take (#81, F-ba47405925): a
     /// minute, plus `maxBytes` at 256 KB/s (about 2 Mbit/s), never past the
-    /// session's 30 minutes. The sweep downloads one file at a time, so with
-    /// only the session's limit, a server trickling its files held every
-    /// other server's for half an hour a file. A tap keeps the full half
-    /// hour: the reader is waiting for that file.
+    /// session's 30 minutes. A trickled file holds up its server's others,
+    /// and the room reserved for it. A tap keeps the full half hour: the
+    /// reader is waiting for that file.
     nonisolated static func automaticDeadline(maxBytes: Int64) -> Duration {
         let seconds = 60 + max(0, maxBytes) / (256 * 1024)
         // network-rule: maxBytes is the reader's size limit or the disk room (AttachmentPolicy), never a server's number, and the result is capped at 30 minutes.
         return .seconds(min(seconds, 30 * 60))
     }
 
-    nonisolated static let serverBudget: Duration = .seconds(60)
-    nonisolated static let shortDeadline: Duration = .seconds(10)
-
-    private enum Outcome {
-        /// Downloaded, and this many bytes kept on disk.
-        case kept(Int64)
-        /// An automatic download ran past `automaticDeadline`.
-        case timedOut
-        /// It ran past background refresh's short deadline instead. The file
-        /// stays queued, and its server gets another turn after the others.
-        case cutShort
-        /// The sweep was cancelled during it.
-        case cancelled
-        /// Anything else: skipped, failed, or not kept.
-        case none
-    }
-
     /// Rows the sweep reads from the store at a time (#82).
     nonisolated static let sweepPageSize = 500
 
-    private func sweep() async {
-        repeat {
-            needsAnotherSweep = false
-            guard files != nil,
-                  let servers = try? await subscriptions.servers(),
-                  // `continue` in a repeat-while goes to its condition, so
-                  // a request that arrived during these reads still counts.
-                  let all = try? await subscriptions.subscriptions() else { continue }
-            // Measured once a pass, then counted up as files land, rather
-            // than walking the folder for every file (#71). The extension
-            // writes beside this without telling it, so a pass can overshoot
-            // by what the extension kept meanwhile, at most 5 MB a push.
-            let room = await measureStorage()
-            storage = room
-            let serverByID = Dictionary(servers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            let serverBySubscription = Dictionary(
-                all.compactMap { subscription in serverByID[subscription.serverID].map { (subscription.id, $0) } },
-                uniquingKeysWith: { first, _ in first }
-            )
-            // Slow servers take their turn after everyone else (#81), and
-            // one at a time, so each gets a budget of its own (#103).
-            let slow = serverTime.slowServers(.attachments)
-            var pass = Pass(serverBySubscription: serverBySubscription, slow: Set(slow), room: room)
-            var turns: [UUID?] = [nil] + slow
-            while !turns.isEmpty {
-                let turn = turns.removeFirst()
-                let before = turn.map(pass.tally.time) ?? .zero
-                turns += await takeTurn(turn, &pass)
-                if Task.isCancelled { return }
-                // After a slow server's turn, look for new files before the
-                // next one's: they'd otherwise wait for all of them.
-                if let turn, needsAnotherSweep, ServerTime.isSlow(pass.tally.time(turn) - before, of: serverBudget) {
-                    break
-                }
-            }
-            for id in pass.delivered where !pass.timedOut.contains(id)
-                && !ServerTime.isSlow(pass.tally.time(id), of: serverBudget) {
-                serverTime.clearSlow(id, .attachments)
-            }
-        } while needsAnotherSweep
-    }
-
-    /// What one pass over the queue keeps track of.
-    private struct Pass {
-        let serverBySubscription: [UUID: ServerSnapshot]
-        /// Left out of the first turn. Each has a turn of its own.
-        let slow: Set<UUID>
-        var room: AttachmentStorage
-        /// Out for the rest of the pass, so a server's other files don't each
-        /// cost the others a deadline.
-        var timedOut: Set<UUID> = []
-        /// Servers that a file arrived from.
-        var delivered: Set<UUID> = []
-        var tally = ServerTally()
-    }
-
-    /// Goes through the queue once, newest first, for the slow server `only`,
-    /// or with nil for every server that isn't slow. Returns the servers that
-    /// need another turn.
-    ///
-    /// A server's turn ends once it has used `serverBudget`, however its
-    /// downloads went (#103, F-ba47405925). Only outlasting a file's deadline
-    /// used to count, so a server that stalled or finished just inside it
-    /// took minutes a file from the others, whose files can expire meanwhile.
-    /// It gets another turn rather than being dropped for the pass, because
-    /// an honest server with large files uses its budget too.
-    private func takeTurn(_ only: UUID?, _ pass: inout Pass) async -> [UUID] {
-        var used = ServerTally()
-        var waiting: [UUID] = []
+    /// Goes through one server's queue once, newest first.
+    private func sweep(_ serverID: UUID) async {
+        guard let server = try? await subscriptions.server(id: serverID),
+              let all = try? await subscriptions.subscriptions() else { return }
+        let topics = Set(all.filter { $0.serverID == serverID }.map(\.id))
         // In pages (#82, F-b2f2aafcc4): external links stay in the queue for
         // good, so reading it whole held every one of them in memory on every
         // pass.
         var offset = 0
         while true {
-            if Task.isCancelled { return waiting }
+            if Task.isCancelled { return }
             guard let page = try? await messages.messagesAwaitingAttachment(
-                now: now(), offset: offset, limit: Self.sweepPageSize
-            ) else { return waiting }
+                in: topics, now: now(), offset: offset, limit: Self.sweepPageSize
+            ) else { return }
             var recorded = 0
             for pending in page.items {
-                if Task.isCancelled { return waiting }
-                guard let server = pass.serverBySubscription[pending.id.subscriptionID],
-                      only.map({ $0 == server.id }) ?? !pass.slow.contains(server.id),
-                      !waiting.contains(server.id),
-                      !pass.timedOut.contains(server.id),
-                      !failedAutomatically.contains(pending.id),
-                      activity[pending.id] != .downloading else { continue }
-                // Short only while others may be waiting. A slow server's
-                // turn comes last, so it can have what's left of the time.
-                let isShort = serverTime.isShort && only == nil
-                let budget = isShort ? min(serverBudget, shortDeadline) : serverBudget
-                let started = clock.now
-                let outcome = await attempt(
-                    pending, server: server, storage: pass.room, isUserInitiated: false,
-                    shortDeadline: isShort ? shortDeadline : nil
-                )
-                let took = clock.now - started
-                used.add(took, for: server.id)
-                pass.tally.add(took, for: server.id)
-                var isSlow = ServerTime.isSlow(pass.tally.time(server.id), of: budget)
-                switch outcome {
-                case .kept(let kept):
-                    recorded += 1
-                    pass.room = pass.room.adding(kept)
-                    storage = pass.room
-                    pass.delivered.insert(server.id)
-                case .timedOut:
-                    pass.timedOut.insert(server.id)
-                    isSlow = true
-                case .cutShort:
-                    waiting.append(server.id)
-                    isSlow = true
-                case .cancelled:
-                    // iOS's time ran out (#103, X-067dbb9fdc). Its limit is
-                    // shorter than a file's deadline, so without this the same
-                    // stalled file went first in every background refresh.
-                    isSlow = isSlow || pass.tally.usedMost(server.id)
-                case .none:
-                    // A failure that took this long is a stall: the session's
-                    // idle timeout is shorter than most files' deadline.
-                    if ServerTime.isSlow(took, of: budget) { pass.timedOut.insert(server.id) }
-                }
-                if isSlow { serverTime.markSlow(server.id, .attachments) }
-                if used.time(server.id) >= budget, !pass.timedOut.contains(server.id), !waiting.contains(server.id) {
-                    waiting.append(server.id)
-                }
-                // Nobody else's files to look for.
-                if let only, waiting.contains(only) || pass.timedOut.contains(only) { return waiting }
+                if Task.isCancelled || lanes.isClosed(serverID) { return }
+                guard !failedAutomatically.contains(pending.id), activity[pending.id] != .downloading else { continue }
+                if await attempt(pending, server: server, isUserInitiated: false) { recorded += 1 }
             }
-            guard page.fetched == Self.sweepPageSize else { return waiting }
+            guard page.fetched == Self.sweepPageSize else { return }
             // A recorded file takes its row out of the queue, so the rows
             // after it move up. Other changes in the meantime (a delete, the
             // extension's download) can make a page skip a row; the next pass
@@ -408,43 +310,77 @@ final class AttachmentDownloader {
         }
     }
 
-    /// Downloads one file if the policy allows, and says how it went.
-    @discardableResult
+    /// What the policy says about a file nobody tapped, with the room other
+    /// downloads have reserved taken off.
+    ///
+    /// Nil when only those reservations are in the way: it's not a reason to
+    /// show the reader, and lowering the file's cap to what they leave would
+    /// fail one with no declared size for good. `releaseRoom` starts the
+    /// server's sweep again.
+    private func automaticDecision(
+        serverID: UUID, _ decide: (AttachmentStorage) -> AttachmentDecision
+    ) -> AttachmentDecision? {
+        let decision = decide(storage)
+        guard !reservations.isEmpty, case .download = decision else { return decision }
+        // `adding` stops at the largest number instead of overflowing.
+        let afterOthers = reservations.values.reduce(storage) { $0.adding($1) }
+        if decide(afterOthers) == decision { return decision }
+        waitingForRoom.insert(serverID)
+        return nil
+    }
+
+    /// Gives back a download's reservation. Unless nothing was tried (no
+    /// Wi-Fi, a cancelled sweep), servers waiting for the room look again:
+    /// two that keep failing to start would otherwise wake each other forever.
+    private func releaseRoom(_ id: MessageID, wakesOthers: Bool) {
+        guard reservations.removeValue(forKey: id) != nil, wakesOthers else { return }
+        let waiting = waitingForRoom
+        waitingForRoom = []
+        for serverID in waiting where !lanes.isClosed(serverID) { startOrExtendSweep(serverID) }
+    }
+
+    /// Downloads one file if the policy allows. True if it's now recorded.
     private func attempt(
         _ message: PendingAttachment,
         server: ServerSnapshot,
-        storage: AttachmentStorage,
-        isUserInitiated: Bool,
-        shortDeadline: Duration? = nil
-    ) async -> Outcome {
+        isUserInitiated: Bool
+    ) async -> Bool {
         guard let files,
               let url = URL(string: message.attachment.url),
-              ["https", "http"].contains(url.scheme?.lowercased() ?? "") else { return .none }
+              ["https", "http"].contains(url.scheme?.lowercased() ?? "") else { return false }
         let attachment = message.attachment
         let origin = AttachmentOrigin.of(url, serverAddresses: server.serverAddresses)
-        let decision = AttachmentPolicy.decide(
-            attachment,
-            hasLocalCopy: files.existingFile(for: attachment.localPath) != nil,
-            origin: origin,
-            preferences: preferences(),
-            storage: storage,
-            now: now(),
-            isUserInitiated: isUserInitiated,
-            isAgedOut: isAgedOut(time: message.time, isRead: message.isRead)
-        )
-        guard case .download(let allowsExpensiveNetwork, let maxBytes) = decision else { return .none }
+        let decide = { (storage: AttachmentStorage) in
+            AttachmentPolicy.decide(
+                attachment,
+                hasLocalCopy: files.existingFile(for: attachment.localPath) != nil,
+                origin: origin,
+                preferences: self.preferences(),
+                storage: storage,
+                now: self.now(),
+                isUserInitiated: isUserInitiated,
+                isAgedOut: self.isAgedOut(time: message.time, isRead: message.isRead)
+            )
+        }
+        let decision = isUserInitiated ? decide(storage) : automaticDecision(serverID: server.id, decide)
+        guard case .download(let allowsExpensiveNetwork, let maxBytes)? = decision else { return false }
+        let id = message.id
+        var wakesOthers = true
+        // In the same step as the decision, so no other server can decide on
+        // this room in between.
+        if !isUserInitiated { reservations[id] = maxBytes }
+        defer { if !isUserInitiated { releaseRoom(id, wakesOthers: wakesOthers) } }
 
-        // The sweep read its page of rows, and its list of servers, before
-        // the downloads ahead of this one. The reader may have removed the
-        // message, topic or server since (#103, X-181d17e236), or the
-        // extension fetched the file. After the policy, so the external links
-        // it skips don't each cost a read.
+        // The sweep read its page of rows before the downloads ahead of this
+        // one. The reader may have deleted the message since (#103,
+        // X-181d17e236), or the extension fetched the file. After the policy,
+        // so the external links it skips don't each cost a read. A removed
+        // topic or server closes the lane instead.
         if !isUserInitiated {
-            guard let current = try? await messages.message(id: message.id),
+            guard let current = try? await messages.message(id: id),
                   current.attachment?.url == attachment.url,
                   current.attachment?.localPath == nil,
-                  (try? await subscriptions.isFollowed(message.id.subscriptionID)) == true,
-                  activity[message.id] != .downloading else { return .none }
+                  activity[id] != .downloading else { return false }
         }
 
         // The reader's credentials go to their own server and nowhere else.
@@ -453,9 +389,7 @@ final class AttachmentDownloader {
             stored = (try? credentials.load(for: address)) ?? nil
         }
 
-        let id = message.id
-        let fullDeadline = automaticDeadline(maxBytes)
-        let deadline = min(fullDeadline, shortDeadline ?? fullDeadline)
+        let deadline = automaticDeadline(maxBytes)
         activity[id] = .downloading
         // Every way out deletes it (#101): a failed install, a cancelled
         // sweep, and a fetch that finishes just as its deadline passes, whose
@@ -477,10 +411,12 @@ final class AttachmentDownloader {
                     to: temporary
                 )
             }
-            if isUserInitiated {
-                try await fetch()
-            } else {
-                try await withDeadline(deadline, operation: fetch)
+            try await lanes.run(server.id, topic: id.subscriptionID) {
+                if isUserInitiated {
+                    try await fetch()
+                } else {
+                    try await withDeadline(deadline, operation: fetch)
+                }
             }
             let path = AttachmentFiles.relativePath(for: id, name: attachment.name, type: attachment.type)
             // A removal still running may name this path: the file this one
@@ -488,7 +424,11 @@ final class AttachmentDownloader {
             await finishRemovals()
             let installed = try files.install(temporary, at: path)
             installCount += 1
+            // Counted before anything else can run, so the next decision
+            // sees it even though the reservation is about to go.
             let kept = AttachmentFiles.allocatedSize(ofFile: installed)
+            installedBytes += kept
+            storage = storage.adding(kept)
             let recorded = try await messages.setAttachmentLocalPath(path, id: id, attachmentURL: attachment.url)
             if !recorded {
                 // Deleted, or given a different attachment, while this ran.
@@ -497,27 +437,24 @@ final class AttachmentDownloader {
             activity[id] = nil
             failedAutomatically.remove(id)
             await didChangeStore()
-            return recorded ? .kept(kept) : .none
+            return recorded
         } catch AttachmentFetchError.waitingForWiFi {
             activity[id] = .waitingForWiFi
+            wakesOthers = false
         } catch is CancellationError {
+            // iOS ended the refresh, or the reader removed the topic.
             activity[id] = nil
-            if Task.isCancelled { return .cancelled }
+            if Task.isCancelled { wakesOthers = false }
         } catch let error as URLError where error.code == .timedOut && !isUserInitiated {
             // Only `withDeadline` throws a bare `URLError`: the fetcher
             // translates its own.
-            if deadline < fullDeadline {
-                activity[id] = nil
-                return .cutShort
-            }
             failedAutomatically.insert(id)
             activity[id] = .failed(Self.tooSlowDescription)
-            return .timedOut
         } catch {
             if !isUserInitiated { failedAutomatically.insert(id) }
             activity[id] = .failed(Self.describe(error, isUserInitiated: isUserInitiated))
         }
-        return .none
+        return false
     }
 
     /// An automatic download that ran past its deadline (#81). A tap has

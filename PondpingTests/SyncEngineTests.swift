@@ -140,12 +140,6 @@ struct SyncEngineTests {
         #expect(try await ids(news) == ["n1"])
         #expect(engine.state(for: server.id) == .failed(.unreachable))
         #expect(engine.state(for: fast.id) == .idle)
-
-        let before = stub.polls.count
-        await engine.refresh()
-
-        #expect(stub.polls.dropFirst(before).map(\.server).first == "https://fast.example.com",
-                "the server that ran out of time goes last")
     }
 
     // MARK: Running out of background time (#89)
@@ -158,11 +152,10 @@ struct SyncEngineTests {
         }
     }
 
-    @Test("Cancelling a background refresh stops it before the next server, which goes first next time (#89)",
+    @Test("Cancelling a background refresh stops every server's, and keeps what had arrived (#89)",
           .timeLimit(.minutes(1)))
     func cancelledBackgroundRefreshStops() async throws {
-        let other = try await store.addServer(try NtfyServerURL("https://other.example.com"), authKind: .none, usesRelay: true)
-        _ = try await store.addSubscription(topic: "news", serverID: other.id)
+        let third = try await store.addSubscription(topic: "third", serverID: server.id)
         stallBackups()
         var reloads = 0
         let engine = SyncEngine(
@@ -176,14 +169,14 @@ struct SyncEngineTests {
         await caller.value
 
         #expect(!engine.isRefreshing, "nothing is left running")
-        #expect(stub.polls.map(\.topics) == [["alerts"], ["backups"]], "the other server isn't polled")
+        #expect(stub.polls.map(\.topics) == [["alerts"], ["backups"]], "the next topic isn't polled")
         #expect(try await ids(alerts) == ["a1"], "what had arrived is kept")
         #expect(engine.state(for: server.id) == .idle, "running out of time isn't the server's failure")
         #expect(reloads == 0)
 
         stub.pollGate = { _ in }
         await engine.refresh()
-        #expect(stub.polls.dropFirst(2).first?.topics == ["news"])
+        #expect(stub.polls.last?.topics == [third.topic])
     }
 
     @Test("A poll that answers after the cancel isn't stored (#89)", .timeLimit(.minutes(1)))
@@ -543,11 +536,6 @@ struct SyncEngineTests {
         await catchUp.value
         #expect(engine.state(for: server.id) == .failed(.unreachable))
         #expect(reloads == 2)
-
-        let before = stub.polls.count
-        await engine.refresh()
-        #expect(stub.polls.dropFirst(before).first?.server == "https://other.example.com",
-                "the server that ran out of time goes last")
     }
 
     @Test("A slow catch-up after a subscribe still reopens the stream with the new topic (#91)", .timeLimit(.minutes(1)))

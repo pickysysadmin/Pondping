@@ -537,11 +537,10 @@ struct AttachmentDownloaderTests {
         await downloader.downloadPending()
 
         #expect(try await snapshot(fastID).attachment?.localPath != nil)
-        #expect(fetcher.requests.filter { $0.url.host() == "ntfy.example.com" }.count == 1,
-                "the server that ran out of time sits out the rest of the pass")
+        #expect(try #require(fetcher.requests.firstIndex { $0.url.host() == "fast.example.com" }) <= 1)
         let stalled = try await store.messages(matching: MessageQuery(scope: .subscription(subscription.id)))
             .filter { downloader.state(for: $0, server: server) == .failed(AttachmentDownloader.tooSlowDescription) }
-        #expect(stalled.count == 1)
+        #expect(stalled.count == 3, "each had its own deadline")
     }
 
     @Test("F-ba47405925: an automatic download's deadline grows with its size, up to the session's half hour")
@@ -605,7 +604,7 @@ struct AttachmentDownloaderTests {
         var seen: [MessageID] = []
         var offset = 0
         while true {
-            let page = try await store.messagesAwaitingAttachment(now: clock.now, offset: offset, limit: 100)
+            let page = try await store.messagesAwaitingAttachment(in: nil, now: clock.now, offset: offset, limit: 100)
             #expect(page.fetched <= 100)
             seen += page.items.map(\.id)
             guard page.fetched == 100 else { break }

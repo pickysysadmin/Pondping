@@ -1,5 +1,9 @@
 # One server's time, and servers that were removed (#103)
 
+**Mostly replaced by #114** (`72-server-lanes.md`), later the same day: servers no longer take turns, so the
+marks, the order, the budgets, the sweep's turns and `isFollowed` are gone. Section 3 stands, and so do the
+short limits for the outboxes and the relay. The rest is kept for why it was there.
+
 Written 2026-12-22, from the fourth security audit. All 12 findings held against the code. Two
 pairs were one defect seen twice, and most of the rest came down to two problems.
 

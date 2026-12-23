@@ -47,41 +47,37 @@ A second session just for requests would have worked, but the extension passes i
 session, tests pass the stub's, and a deadline on the read covers every session without
 anyone having to remember to configure it.
 
-**2. Each multi-server step has a deadline, and a server that runs out goes to the
-back.** `withDeadline` (`Networking/Deadline.swift`) races an operation against a sleep
+**2. Each multi-server step has a deadline, and a server that ran out went to the
+back, until #114.** `withDeadline` (`Networking/Deadline.swift`) races an operation against a sleep
 in a task group, cancels the loser and throws `URLError(.timedOut)` if the sleep wins.
 The first layer caps one request. This layer caps a step made of several, such as a
 server with twenty topics:
 
 - **Catch-up:** `SyncEngine.serverDeadline`, 120 s a server. A server that runs out
   keeps what its finished topics brought, shows as unreachable unless its stream is
-  live, and goes last in the next refresh (`slowServers`), so it costs the others at
-  most one deadline. Servers still run one after another, not all at once, because each
-  poll can hold up to 16 MB in memory (#48). Running ten at once risked the jetsam kill
-  #48 was about.
-  Since #114 a poll is stored as it arrives and no longer holds 16 MB (`71-streamed-polls.md`). Eric
-  approved replacing this rule with a lane for each server on 2026-12-22; until those are built, servers
-  still take turns.
+  live. Servers used to run one after another, slow ones last, because each poll could
+  hold up to 16 MB in memory (#48). Since #114 a poll is stored as it arrives
+  (`71-streamed-polls.md`) and servers run side by side (`72-server-lanes.md`). Eric approved
+  replacing the rule on 2026-12-22.
   The catch-up after a subscribe skipped this until #91 (`54-subscribe-without-waiting.md`).
 - **Attachments:** automatic downloads get `AttachmentDownloader.automaticDeadline`:
-  a minute plus `maxBytes` at 256 KB/s, never past 30 minutes. A server whose download
-  runs out sits out the rest of the pass, and its files go after every other server's
-  in later passes for the rest of the launch. The file shows "The server sent it too
+  a minute plus `maxBytes` at 256 KB/s, never past 30 minutes. Each server's files
+  download beside other servers' (#114). The file shows "The server sent it too
   slowly to download by itself." and isn't tried again automatically this launch, like
   any failed automatic download. A tap keeps the session's full half hour, because the
   reader is waiting for that file.
 - **Push check:** `PushHealthCheck.defaultStepDeadline`, 30 s each for the relay
   registration and the publish, so the app-wide slot is always freed.
 - **Outbox:** `OutboxSender.defaultSendDeadline`, 30 s a clear or delete. A timeout is a
-  `URLError`, which already meant `retryLater`, so the server joins `deferredServers`
-  (#72) and the other servers' rows still go.
+  `URLError`, which already meant `retryLater`, so that server's
+  drain stops until its retry (#72). The others have their own (#114).
 
 `withDeadline` only works for an operation that ends when cancelled. Every `URLSession`
 read here does (`boundedData` cancels its task, and `AsyncBytes` ends), and the stub's
 gates in the tests sleep, which throws on cancel.
 
-**Extended by #103** (`64-server-time.md`): slow now means time used, not only a missed deadline, and
-the order is kept across launches.
+**Replaced in part by #114** (`72-server-lanes.md`): the deadlines stay, and the order that #103 extended
+(`64-server-time.md`) is gone.
 
 ## What the tests found
 

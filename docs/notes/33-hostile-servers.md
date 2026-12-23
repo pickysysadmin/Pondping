@@ -17,7 +17,7 @@ URL, an attachment host, HTTP headers) goes through:
 | Kind | Use | Note |
 |---|---|---|
 | A body kept in memory | `URLSession.boundedData(for:limit:overflow:deadline:checkResponse:)` (`Networking/BoundedRead.swift`) | `27-response-size-limits.md` |
-| How long a server may take | `boundedData`'s required wall-clock `deadline`, and `withDeadline` (`Networking/Deadline.swift`) for each server in work that visits servers in turn or holds one slot for all of them; idle timeouts never fire on a trickle | `47-slow-servers.md` |
+| How long a server may take | `boundedData`'s required wall-clock `deadline`, and `withDeadline` (`Networking/Deadline.swift`) for each step of work; a request to a stored server runs in its lane, `ServerLanes.run` (`72-server-lanes.md`); idle timeouts never fire on a trickle | `47-slow-servers.md` |
 | A number that becomes an integer or a `Duration` | `FixedWidthInteger(clampingFloor:)` and `BinaryFloatingPoint.finiteClamped(to:)` (`Networking/NetworkNumbers.swift`), `Date.wholeUnixSeconds`, or a check of its own right next to the conversion | `26-network-numbers.md` |
 | Any redirect: every request to a server or the relay (#69), and anything with credentials or that the reader confirmed | `SameOriginRedirect` (`Networking/SameOriginRedirect.swift`); `boundedData` applies it by default | `30-redirects.md` |
 | Anything that decides where credentials go, what downloads without a tap, or the push hash | the added address's origin; a reported `base_url` only through `NtfyServer.acceptedBaseURL` | `29-reported-base-url.md` |

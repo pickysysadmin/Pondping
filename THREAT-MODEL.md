@@ -158,24 +158,29 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     other servers' rows are still sent; a message's server-chosen `time` orders the queue but can't
     hold back another server's rows (#72). Enforced: `Pondping/Sync/OutboxSender.swift` `drain`;
     `Pondping/Persistence/SwiftDataStore.swift` `pendingClears`, `pendingDeletes`.
-  - I6b One server's slow answers delay only its own work. Every bounded read has a wall-clock deadline
-    (`boundedData`'s `deadline`). Catch-up, the outbox drain, the push check and automatic attachment
-    downloads give each server, send or step a deadline (`withDeadline`), and a server that runs out goes
-    after the others (#81). So does one that used half its deadline or budget, or 10 s, however its work ended,
-    and the order is kept across launches. An outbox drain and an attachment sweep also give each server a time
-    budget (60 s), after which the others go first. During iOS's background refresh the limits are short: 5 s a
-    server and 10 s in all for catch-up, 3 s for each outbox, 10 s for a file while other servers' may be
-    waiting (#103). Storing an answer goes in calls of at most `storeChunk` (500) events and stops between them when
-    cancelled, so the deadline covers it, and a server's stream reloads the panes at most every
-    `arrivalInterval` (250 ms) (#105). The relay counts as a server here: the panes' reload and the return to the
-    front don't wait for it, background refresh waits at most `relayLimit` (10 s), a wait for a registration
-    ends when its caller is cancelled, and an old relay's `DELETE` doesn't hold up the relay in use (#102). Enforced:
-    `Pondping/Networking/BoundedRead.swift` `boundedData`;
-    `Pondping/Networking/Deadline.swift` `withDeadline`; `Pondping/Sync/SyncEngine.swift`
-    `catchUpWithinDeadline`, `apply`, `storeChunk`; `Pondping/Sync/OutboxSender.swift` `send`; `Pondping/Push/PushHealthCheck.swift`
-    `perform`; `Pondping/Attachments/AttachmentDownloader.swift` `sweep`; `Pondping/App/AppEnvironment.swift`
-    `didBecomeActive`, `arrivalReload`; `Pondping/Sync/BackgroundRefresh.swift` `relayLimit`, `outboxLimit`; `Pondping/Push/PushRegistrar.swift`
-    `waitUntilIdle`, `startUnregisters`; `Pondping/Sync/ServerTime.swift` `isSlow`, `slowServers`.
+  - I6b One server's slow answers delay only its own work. Each server has a lane: its catch-up, each outbox's
+    rows and its automatic downloads run beside other servers', so none waits for another's answer (#114). What
+    lanes share isn't held while waiting for a server: decoding and storing polls (`pollWork`, two at a time).
+    Disk room is the exception, below. Every bounded read has a wall-clock deadline (`boundedData`,
+    `withBoundedChunks`), and so do a server's catch-up, a clear or delete, a push check's steps and an automatic
+    download (`withDeadline`) (#81). Storing an answer goes in calls of at most `storeChunk` (500) events and stops
+    between them when cancelled, and a server's stream reloads the panes at most every `arrivalInterval` (250 ms)
+    (#105). The relay counts as a server here: the panes' reload and the return to the front don't wait for it, a
+    wait for a registration ends when its caller is cancelled, and an old relay's `DELETE` doesn't hold up the
+    relay in use (#102).
+    Accepted delay: iOS's background refresh takes its steps in turn within about 30 s, so a server that stalls can
+    use up a step's limit (8 s for catch-up, 3 s for each outbox, 10 s for the relay) before the next step starts.
+    A pull-to-refresh ends with its slowest server (120 s at most), but the others' messages show as they arrive.
+    Push checks run one at a time (30 s a step). A download holds the disk room reserved for it (G3) until its
+    deadline (30 minutes at most), which others notice only when room is short. Enforced:
+    `Pondping/Sync/ServerLanes.swift` `run`; `Pondping/Networking/BoundedRead.swift` `boundedData`,
+    `withBoundedChunks`, `WorkLimit`; `Pondping/Networking/NtfyClient.swift` `pollWork`;
+    `Pondping/Networking/Deadline.swift` `withDeadline`; `Pondping/Sync/SyncEngine.swift` `performRefresh`,
+    `catchUpWithinDeadline`, `shortDeadline`, `apply`, `storeChunk`; `Pondping/Sync/OutboxSender.swift` `send`,
+    `drain`; `Pondping/Push/PushHealthCheck.swift` `perform`; `Pondping/Attachments/AttachmentDownloader.swift`
+    `startOrExtendSweep`; `Pondping/App/AppEnvironment.swift` `didBecomeActive`, `arrivalReload`;
+    `Pondping/Sync/BackgroundRefresh.swift` `relayLimit`, `outboxLimit`; `Pondping/Push/PushRegistrar.swift`
+    `waitUntilIdle`, `startUnregisters`.
   - I6c A message that isn't stored, has no stored row in its sequence, and is more than
     `lateArrivalAllowance` (60 s) older than its subscription's sync marker is not stored again, whichever path
     returns it: a poll, the stream resuming from its own cursor, or the NSE's fetch by id. Nearer the marker or
@@ -206,12 +211,13 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     `Pondping/Sync/SyncEngine.swift` `catchUp`, `topicsBehind`, `maxPollsPerCatchUp`, `runStream`;
     `Pondping/Sync/MissedMessages.swift` `note`, `dismiss`, `retain`;
     `Pondping/Persistence/SwiftDataStore.swift` `resumeSync`.
-  - I6f A server or topic the reader removed gets no new requests from work already under way: a refresh, an
-    outbox drain and an attachment sweep each check that the topic and its server are still stored before each
-    poll, send or automatic download, and a refresh reopens streams only from a fresh read (#103). A request
-    already sent runs to its own deadline. Enforced: `Pondping/Persistence/Stores.swift` `isFollowed`;
-    `Pondping/Sync/SyncEngine.swift` `performRefresh`, `catchUp`; `Pondping/Sync/OutboxSender.swift` `drain`;
-    `Pondping/Attachments/AttachmentDownloader.swift` `attempt`.
+  - I6f A server or topic the reader removed gets no more requests from work already under way (#103). Removing it
+    closes its lane, which cancels what runs there and refuses anything new: catch-up, both outboxes, automatic and
+    tapped downloads, the push check's publish, and an import's or a subscribe's checks (#114). A refresh reopens
+    streams only from a fresh read. Enforced: `Pondping/Sync/ServerLanes.swift` `run`, `close`;
+    `Pondping/Features/Subscriptions/SubscriptionManager.swift` `removeServer`, `unsubscribe`, `importTopics`;
+    `Pondping/Sync/SyncEngine.swift` `performRefresh`, `catchUp`; `Pondping/Sync/OutboxSender.swift` `send`;
+    `Pondping/Push/PushHealthCheck.swift` `perform`; `Pondping/Attachments/AttachmentDownloader.swift` `attempt`.
   - I6g Decoding a response is bounded by counts as well as bytes, and a poll's runs off the main actor and stops
     when cancelled (#105): at most `maxPollLines` (20,000) lines of a poll, none over 1 MiB, decoded and stored in
     batches of at most 500 messages, ending at the one that passes 512 KB, while the download is paused once
@@ -282,8 +288,9 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   - I16a An automatic download, in the app and the extension, is skipped unless its declared size (or one byte
     when none is declared) fits under `AttachmentStorage.totalLimit` for `Attachments/` and above
     `AttachmentStorage.freeSpaceFloor` on the volume, and its cap is lowered to the room left; only a tap
-    overrides it (#71). Enforced: `Pondping/Attachments/AttachmentPolicy.swift` `AttachmentPolicy.decide`,
-    `AttachmentStorage`; `Pondping/Attachments/AttachmentDownloader.swift` `sweep`;
+    overrides it (#71). In the app, the cap of an automatic download under way counts as used, so servers
+    downloading side by side don't count on the same room (#114). Enforced: `Pondping/Attachments/AttachmentPolicy.swift` `AttachmentPolicy.decide`,
+    `AttachmentStorage`; `Pondping/Attachments/AttachmentDownloader.swift` `automaticDecision`, `startSweeps`;
     `Pondping/Push/PushAttachmentLoader.swift` `load`.
   - I16b An attachment image is decoded only when its header gives a width × height × bytes per channel
     (1, 2 or 4, from the header's depth; 4 when there is none) of at most `AttachmentImageLimits.maxPixels`

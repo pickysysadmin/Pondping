@@ -5,10 +5,10 @@ when it was.
 
 - **In Settings, not the sidebar.** It's for whoever runs the server. The sidebar shows what a reader
   needs to act on: unreachable or reconnecting.
-- **Slow is over 10 s**, `ServerTime.isSlow` with the full deadline, so the words and the visiting
-  order agree on what slow is.
-- **Measured apart from `ServerTime`'s marks** (`SyncEngine.slowCatchUps`). A mark can come from a
-  background refresh or an attachment and stay for weeks (`64-server-time.md`).
+- **Slow is over 10 s**, `ServerTime.isSlow` with the full deadline, the limit that also set the visiting
+  order until #114.
+- **Measured in `SyncEngine.slowCatchUps`**, apart from the marks `ServerTime` kept until #114. A mark could
+  come from a background refresh or an attachment and stay for weeks (`64-server-time.md`).
 - **What counts:** a refresh the reader asked for, and the catch-up when a stream connects, if it
   covers every topic. The latest one replaces the time, or removes it if it was quick.
 - **What doesn't:** a background refresh, including one the reader joins while that server is being

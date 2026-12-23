@@ -30,7 +30,7 @@ Now:
   servers' rows out, then, only if any server is slow, a second time taking only theirs.
   That keeps #81's order without holding the slow servers' rows in memory between the
   two reads.
-  (Since #103 each slow server has a turn of its own, `64-server-time.md`.)
+  (Since #114 each server has a sweep of its own, which reads only its topics' rows, `72-server-lanes.md`.)
 
 **Why rows the policy never downloads aren't left out of the fetch.** The issue asked for
 that, and it isn't possible in a `#Predicate`. I14's rule is `AttachmentOrigin.of`:

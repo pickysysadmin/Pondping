@@ -68,19 +68,6 @@ nonisolated protocol SubscriptionStore: Sendable {
     func reorderSubscriptions(_ ids: [UUID]) async throws
 }
 
-extension SubscriptionStore {
-    /// Whether the reader still has this topic and its server.
-    ///
-    /// Asked before each request by work that read its list of topics
-    /// earlier (#103). A slow server can stretch a refresh, a drain or a
-    /// sweep over minutes, and one removed meanwhile kept getting requests
-    /// from the old list.
-    func isFollowed(_ subscriptionID: UUID) async throws -> Bool {
-        guard let subscription = try await subscription(id: subscriptionID) else { return false }
-        return try await server(id: subscription.serverID) != nil
-    }
-}
-
 // MARK: - Messages
 
 nonisolated protocol MessageStore: Sendable {
@@ -263,8 +250,11 @@ nonisolated protocol MessageStore: Sendable {
     /// hasn't expired on the server, newest first: the queue for
     /// `AttachmentDownloader`. Read `limit` rows from `offset` (#82): the
     /// queue keeps every external link for good, so it has no useful bound
-    /// to read it whole by.
-    func messagesAwaitingAttachment(now: Date, offset: Int, limit: Int) async throws -> PendingAttachmentPage
+    /// to read it whole by. Only `subscriptionIDs`' messages, or every topic's
+    /// with nil: each server has a sweep of its own (#114).
+    func messagesAwaitingAttachment(
+        in subscriptionIDs: Set<UUID>?, now: Date, offset: Int, limit: Int
+    ) async throws -> PendingAttachmentPage
 
     /// Every stored `attachmentLocalPath`, so files nothing points to can be
     /// found and deleted.

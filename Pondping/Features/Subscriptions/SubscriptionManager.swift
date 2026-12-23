@@ -107,6 +107,9 @@ final class SubscriptionManager {
     private let credentials: any NtfyCredentialStoring
     private let makeAPI: NtfyAPIFactory
     private let sync: SyncEngine
+    /// Closed here when the reader removes a server or topic (#114). The same
+    /// one the sync engine, the outboxes and the downloads run in.
+    private let lanes: ServerLanes
     private let didChangeStore: @MainActor () async -> Void
     /// Handed what a removal deleted, so its attachment files go too (#10).
     private let didRemove: @MainActor (RemovalResult) -> Void
@@ -120,6 +123,7 @@ final class SubscriptionManager {
         credentials: any NtfyCredentialStoring,
         makeAPI: @escaping NtfyAPIFactory,
         sync: SyncEngine,
+        lanes: ServerLanes = ServerLanes(),
         didChangeStore: @escaping @MainActor () async -> Void = {},
         didRemove: @escaping @MainActor (RemovalResult) -> Void = { _ in },
         importCheckDeadline: Duration = NtfyClient.requestDeadline
@@ -129,6 +133,7 @@ final class SubscriptionManager {
         self.credentials = credentials
         self.makeAPI = makeAPI
         self.sync = sync
+        self.lanes = lanes
         self.didChangeStore = didChangeStore
         self.didRemove = didRemove
         self.importCheckDeadline = importCheckDeadline
@@ -203,7 +208,10 @@ final class SubscriptionManager {
     /// Deletes the server, its topics and messages, and its Keychain item.
     func removeServer(id: UUID) async throws {
         guard let server = try await subscriptions.server(id: id) else { return }
-        didRemove(try await subscriptions.deleteServer(id: id))
+        let removed = try await subscriptions.deleteServer(id: id)
+        // First, before anything else can run: its sign-in is about to go.
+        lanes.close(id)
+        didRemove(removed)
         if let url = try? NtfyServerURL(server.baseURL) {
             try? credentials.clear(for: url)
         }
@@ -233,7 +241,7 @@ final class SubscriptionManager {
         }
 
         let stored = server.authKind == .none ? nil : (try? credentials.load(for: url)) ?? nil
-        try await checkAccess(to: topic, on: url, credentials: stored)
+        try await lanes.run(serverID) { _ = try await self.checkAccess(to: topic, on: url, credentials: stored) }
 
         let isNew = try await !subscriptions.subscriptions().contains { $0.serverID == serverID && $0.topic == topic }
         // `checkAccess` lets a failed request through, and a cancelled one
@@ -291,7 +299,9 @@ final class SubscriptionManager {
 
     func unsubscribe(id: UUID) async throws {
         guard let subscription = try await subscriptions.subscription(id: id) else { return }
-        didRemove(try await subscriptions.deleteSubscription(id: id))
+        let removed = try await subscriptions.deleteSubscription(id: id)
+        lanes.close(topic: id, on: subscription.serverID)
+        didRemove(removed)
         await sync.reconnect(serverID: subscription.serverID)
         await didChangeStore()
     }
@@ -338,7 +348,8 @@ final class SubscriptionManager {
                 throw PersistenceError.serverNotFound(serverID)
             }
             guard server.authKind != .none, let stored = try credentials.load(for: url) else { return .none }
-            guard let account = try await makeAPI(url, stored).account() else { return .none }
+            let api = makeAPI(url, stored)
+            guard let account = try await lanes.run(serverID, { try await api.account() }) else { return .none }
             let (topics, elsewhere) = account.topics(on: url)
             let here = Set(try await subscriptions.subscriptions().filter { $0.serverID == serverID }.map(\.topic))
             let fresh = topics.filter { !here.contains($0.topic) }
@@ -385,15 +396,19 @@ final class SubscriptionManager {
             }
             do {
                 if isChecking {
-                    isChecking = try await checkAccess(to: entry.topic, on: url, credentials: stored, until: deadline)
+                    isChecking = try await lanes.run(serverID) {
+                        try await self.checkAccess(to: entry.topic, on: url, credentials: stored, until: deadline)
+                    }
                 }
-                if Task.isCancelled { break }
+                if Task.isCancelled || lanes.isClosed(serverID) { break }
                 let subscription = try await subscriptions.addSubscription(topic: entry.topic, serverID: serverID)
                 if let name = NtfyAccount.boundedName(entry.displayName) {
                     try await subscriptions.rename(subscriptionID: subscription.id, to: name)
                 }
                 added.append(subscription)
             } catch {
+                // The server was removed, so there's nothing to import into.
+                if Task.isCancelled || lanes.isClosed(serverID) { break }
                 failures.append(ImportFailure(topic: entry.topic, problem: SyncProblem(error)))
             }
         }

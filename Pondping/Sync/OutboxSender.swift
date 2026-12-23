@@ -29,19 +29,14 @@ import Foundation
 /// - 404/405: a server older than ntfy 2.16, which has neither route. The
 ///   same, for the whole server.
 /// - Any other refusal that retrying can't fix: the row is done.
-/// - 429, 5xx, no network, or no answer within `sendDeadline`: everything for that server stays, and a retry
-///   is scheduled with a growing delay once the drain is done. The rest of
-///   that server's rows are skipped for this drain, so a rate limit isn't
-///   hammered by the next row. Other servers' rows still go: one server's
-///   refusal (or a hostile server choosing it, with a future `time` to keep
-///   its rows first) used to end the drain for every server (#72). A
-///   server that answered a byte at a time used to hold the drain for days,
-///   since it never refused anything (#81).
+/// - 429, 5xx, no network, or no answer within `sendDeadline`: everything for
+///   that server stays, and a retry is scheduled with a growing delay. The
+///   rest of its rows are skipped for this drain, so a rate limit isn't
+///   hammered by the next row.
 ///
-/// **One server's time is bounded too** (#103, F-975d6dd6ed). A server that
-/// took each request just inside `sendDeadline` never failed one, and held
-/// the others' rows for that long a row. After `serverBudget` its rows wait
-/// for the retry, and a slow server's rows go after everyone else's next time.
+/// **Each server drains on its own** (#114), so one that refuses (#72), never
+/// answers (#81) or takes each request just in time (#103) holds up only its
+/// own rows. They used to share one drain, with a budget each.
 ///
 /// **Switched off**, the outbox is emptied without sending, so turning it
 /// back on doesn't send a backlog.
@@ -69,25 +64,22 @@ final class OutboxSender {
     private let retryDelays: [Duration]
     private let sleep: @Sendable (Duration) async throws -> Void
     private let sendDeadline: Duration
-    private let serverBudget: Duration
-    private let serverTime: ServerTime
-    private let work: ServerTime.Work
-    private let clock = ContinuousClock()
+    private let lanes: ServerLanes
     /// Whether a server's rows wait for now, asked before each batch and
     /// before each send. Whoever holds one back calls `send()` when it's let
     /// go.
     private let isHeld: @MainActor (UUID) -> Bool
 
-    /// One drain at a time, and the calls that arrive during one share the
-    /// next. Reads land in bursts (a scroll, a mark-all).
-    private var coalesced: CoalescedReload?
+    /// One drain at a time for each server, and the calls that arrive during
+    /// one share the next. Reads land in bursts (a scroll, a mark-all).
+    private var drains: [UUID: CoalescedReload] = [:]
     /// Subscriptions whose credentials can't write, for this launch.
     private var refusedSubscriptions: Set<UUID> = []
     /// Servers without the route, for this launch.
     private var unsupportedServers: Set<UUID> = []
-    private var retryTask: Task<Void, Never>?
-    /// Retryable failures in a row, which picks the next delay.
-    private var failures = 0
+    private var retryTasks: [UUID: Task<Void, Never>] = [:]
+    /// Each server's retryable failures in a row, which pick its next delay.
+    private var failures: [UUID: Int] = [:]
 
     /// Rows read per store fetch.
     static let batchSize = 50
@@ -101,10 +93,6 @@ final class OutboxSender {
     /// bytes each way, so half a minute is a server that isn't answering.
     static let defaultSendDeadline: Duration = .seconds(30)
 
-    /// The most of one drain a server gets before its rows wait for the
-    /// retry (#103).
-    static let defaultServerBudget: Duration = .seconds(60)
-
     init(
         subscriptions: any SubscriptionStore,
         credentials: any NtfyCredentialStoring,
@@ -114,14 +102,10 @@ final class OutboxSender {
         retryDelays: [Duration] = OutboxSender.defaultRetryDelays,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         sendDeadline: Duration = OutboxSender.defaultSendDeadline,
-        serverBudget: Duration = OutboxSender.defaultServerBudget,
-        serverTime: ServerTime = ServerTime(),
-        work: ServerTime.Work,
+        lanes: ServerLanes = ServerLanes(),
         isHeld: @escaping @MainActor (UUID) -> Bool = { _ in false }
     ) {
-        self.serverBudget = serverBudget
-        self.serverTime = serverTime
-        self.work = work
+        self.lanes = lanes
         self.subscriptions = subscriptions
         self.credentials = credentials
         self.makeAPI = makeAPI
@@ -131,18 +115,31 @@ final class OutboxSender {
         self.sleep = sleep
         self.sendDeadline = sendDeadline
         self.isHeld = isHeld
-        self.coalesced = CoalescedReload { [weak self] in await self?.drain() }
     }
 
     /// Sends what's queued. Cheap when the outbox is empty (one fetch), so
     /// callers call it after any change that might have queued something.
-    /// Returns once a drain that started after the call has finished.
+    /// Returns once every server's drain that started after the call has
+    /// finished, the slowest one's included.
     func send() async {
-        await coalesced?()
+        guard isEnabled() else {
+            try? await outbox.abandonAll()
+            return
+        }
+        guard let first = try? await outbox.pending(1, []), !first.isEmpty,
+              let servers = try? await subscriptions.servers() else { return }
+        drains = drains.filter { id, _ in servers.contains { $0.id == id } }
+        await withTaskGroup { group in
+            for server in servers {
+                let drain = drains[server.id] ?? CoalescedReload { [weak self] in await self?.drain(server.id) }
+                drains[server.id] = drain
+                group.addTask { await drain() }
+            }
+        }
     }
 
     /// Whether a retry is waiting, for tests.
-    var isRetryScheduled: Bool { retryTask != nil }
+    var isRetryScheduled: Bool { !retryTasks.isEmpty }
 
     // MARK: - Draining
 
@@ -154,96 +151,59 @@ final class OutboxSender {
         case retryLater
     }
 
-    private func drain() async {
-        guard isEnabled() else {
-            try? await outbox.abandonAll()
-            return
-        }
-        // Servers that asked to be tried later (429, 5xx, no network), or
-        // that used up their time (#103). Their rows wait for the retry, and
-        // the fetch leaves them out, so the rows queued behind them still go
-        // (#72).
-        var deferredServers: Set<UUID> = []
-        var hasFailure = false
-        var tally = ServerTally()
-        // Slow servers' rows are left out until the rest are done.
-        var isTakingSlow = false
-        while true {
-            // Per batch, so a topic subscribed to during a long drain is
-            // found rather than taken for one that's gone.
-            guard let servers = try? await subscriptions.servers(),
-                  let all = try? await subscriptions.subscriptions()
-            else { return }
-            let slow = isTakingSlow ? [] : serverTime.slowServers(work)
-            let skipping = Set(all.filter {
-                deferredServers.contains($0.serverID) || slow.contains($0.serverID) || isHeld($0.serverID)
-            }.map(\.id))
-            guard let batch = try? await outbox.pending(Self.batchSize, skipping) else { return }
-            guard !batch.isEmpty else {
-                if slow.isEmpty { break }
-                isTakingSlow = true
-                continue
+    /// Sends one server's rows.
+    private func drain(_ serverID: UUID) async {
+        while !isHeld(serverID) {
+            guard isEnabled() else {
+                try? await outbox.abandonAll()
+                return
             }
-            let serversByID = Dictionary(servers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            let subscriptionsByID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            var apis: [UUID: any NtfyAPI] = [:]
+            // Per batch, so a changed sign-in, or a topic subscribed to
+            // during a long drain, is seen.
+            guard let server = try? await subscriptions.server(id: serverID),
+                  let all = try? await subscriptions.subscriptions(),
+                  let batch = try? await outbox.pending(
+                      Self.batchSize, Set(all.filter { $0.serverID != serverID }.map(\.id))
+                  ),
+                  !batch.isEmpty else { break }
+            let own = Dictionary(
+                all.filter { $0.serverID == serverID }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
+            )
+            let api = api(for: server)
             var finished: [OutboxItem] = []
-            let deferredBefore = deferredServers.count
+            var mustRetry = false
 
             for item in batch {
-                // The batch was read before the sends ahead of this one, and
-                // the reader may have removed the topic or server since
-                // (#103, F-2dfdbcf7a9). A failed read leaves the row.
-                let isFollowed = try? await subscriptions.isFollowed(item.subscriptionID)
-                guard isFollowed == true else {
-                    if isFollowed == false { finished.append(item) }
-                    continue
-                }
                 guard isEnabled() else {
                     try? await outbox.abandonAll()
                     return
                 }
-                guard let subscription = subscriptionsByID[item.subscriptionID],
-                      let server = serversByID[subscription.serverID],
-                      !refusedSubscriptions.contains(subscription.id),
-                      !unsupportedServers.contains(server.id),
-                      let api = apis[server.id] ?? api(for: server)
-                else {
+                if isHeld(serverID) { break }
+                guard let subscription = own[item.subscriptionID] else {
+                    // Its topic is gone, unless it was added since `all` was
+                    // read. A failed read leaves the row.
+                    if case .some(.none) = try? await subscriptions.subscription(id: item.subscriptionID) {
+                        finished.append(item)
+                    }
+                    continue
+                }
+                guard let api, !refusedSubscriptions.contains(subscription.id), !unsupportedServers.contains(serverID) else {
                     finished.append(item)
                     continue
                 }
-                apis[server.id] = api
-                guard !deferredServers.contains(server.id), !isHeld(server.id) else { continue }
-
-                let isShort = serverTime.isShort
-                let budget = isShort ? min(serverBudget, BackgroundRefresh.outboxLimit) : serverBudget
-                let started = clock.now
-                let outcome = await send(
-                    item, topic: subscription.topic, with: api,
-                    deadline: isShort ? min(sendDeadline, BackgroundRefresh.outboxLimit) : sendDeadline
-                )
-                tally.add(clock.now - started, for: server.id)
-                let used = tally.time(server.id)
-                if ServerTime.isSlow(used, of: budget) {
-                    serverTime.markSlow(server.id, work)
-                } else if outcome == .sent {
-                    serverTime.clearSlow(server.id, work)
-                }
-                if used >= budget { deferredServers.insert(server.id) }
-
-                switch outcome {
+                switch await send(item, topic: subscription, with: api) {
                 case .sent, .dropped:
                     finished.append(item)
                 case .refused:
                     refusedSubscriptions.insert(subscription.id)
                     finished.append(item)
                 case .unsupported:
-                    unsupportedServers.insert(server.id)
+                    unsupportedServers.insert(serverID)
                     finished.append(item)
                 case .retryLater:
-                    hasFailure = true
-                    deferredServers.insert(server.id)
+                    mustRetry = true
                 }
+                if mustRetry { break }
             }
 
             // A failed removal would hand back the same batch forever, so
@@ -253,23 +213,23 @@ final class OutboxSender {
             } catch {
                 break
             }
-            // Every batch either finishes rows or defers a server whose rows
-            // the next fetch leaves out. Anything else would fetch the same
-            // batch again, so stop rather than spin.
-            guard !finished.isEmpty || deferredServers.count > deferredBefore else { break }
+            if lanes.isClosed(serverID) { return }
+            if mustRetry {
+                scheduleRetry(serverID)
+                return
+            }
+            guard !finished.isEmpty else { break }
         }
-
-        // Running out of time isn't a refusal, so it doesn't add to the
-        // backoff: a long mark-all carries on after the shortest wait.
-        if !hasFailure { failures = 0 }
-        if !deferredServers.isEmpty { scheduleRetry() }
+        failures[serverID] = nil
     }
 
-    private func send(_ item: OutboxItem, topic: String, with api: any NtfyAPI, deadline: Duration) async -> Outcome {
+    private func send(_ item: OutboxItem, topic: SubscriptionSnapshot, with api: any NtfyAPI) async -> Outcome {
         do {
-            let send = outbox.send
+            let (send, deadline) = (outbox.send, sendDeadline)
             let sequenceID = item.sequenceID
-            try await withDeadline(deadline) { try await send(api, topic, sequenceID) }
+            try await lanes.run(topic.serverID, topic: topic.id) {
+                try await withDeadline(deadline) { try await send(api, topic.topic, sequenceID) }
+            }
             return .sent
         } catch let error as NtfyError {
             switch error {
@@ -281,20 +241,22 @@ final class OutboxSender {
                 return error.isRetryable ? .retryLater : .dropped
             }
         } catch {
-            // `URLError` (offline, timed out, past `deadline`) and
-            // cancellation.
+            // Removed by the reader while this was sent (#103): nothing to
+            // try again.
+            if lanes.isClosed(topic.serverID, topic: topic.id) { return .dropped }
+            // `URLError` (offline, timed out, past the deadline).
             return .retryLater
         }
     }
 
-    private func scheduleRetry() {
-        guard retryTask == nil, !retryDelays.isEmpty else { return }
-        let delay = retryDelays[min(failures, retryDelays.count - 1)]
-        failures += 1
+    private func scheduleRetry(_ serverID: UUID) {
+        guard retryTasks[serverID] == nil, !retryDelays.isEmpty else { return }
+        let delay = retryDelays[min(failures[serverID] ?? 0, retryDelays.count - 1)]
+        failures[serverID, default: 0] += 1
         let sleep = self.sleep
-        retryTask = Task { [weak self] in
+        retryTasks[serverID] = Task { [weak self] in
             try? await sleep(delay)
-            self?.retryTask = nil
+            self?.retryTasks[serverID] = nil
             await self?.send()
         }
     }
@@ -320,8 +282,7 @@ extension OutboxSender {
         retryDelays: [Duration] = OutboxSender.defaultRetryDelays,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         sendDeadline: Duration = OutboxSender.defaultSendDeadline,
-        serverBudget: Duration = OutboxSender.defaultServerBudget,
-        serverTime: ServerTime = ServerTime()
+        lanes: ServerLanes = ServerLanes()
     ) -> OutboxSender {
         OutboxSender(
             subscriptions: subscriptions,
@@ -337,9 +298,7 @@ extension OutboxSender {
             retryDelays: retryDelays,
             sleep: sleep,
             sendDeadline: sendDeadline,
-            serverBudget: serverBudget,
-            serverTime: serverTime,
-            work: .readSync
+            lanes: lanes
         )
     }
 
@@ -360,8 +319,7 @@ extension OutboxSender {
         retryDelays: [Duration] = OutboxSender.defaultRetryDelays,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         sendDeadline: Duration = OutboxSender.defaultSendDeadline,
-        serverBudget: Duration = OutboxSender.defaultServerBudget,
-        serverTime: ServerTime = ServerTime(),
+        lanes: ServerLanes = ServerLanes(),
         isHeld: @escaping @MainActor (UUID) -> Bool = { _ in false }
     ) -> OutboxSender {
         let window = TimeInterval(undoWindow.components.seconds)
@@ -384,9 +342,7 @@ extension OutboxSender {
             retryDelays: retryDelays,
             sleep: sleep,
             sendDeadline: sendDeadline,
-            serverBudget: serverBudget,
-            serverTime: serverTime,
-            work: .deleteSync,
+            lanes: lanes,
             isHeld: isHeld
         )
     }

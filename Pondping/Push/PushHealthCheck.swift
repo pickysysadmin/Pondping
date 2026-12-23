@@ -89,6 +89,9 @@ final class PushHealthCheck {
     private let steps: Steps
     private let storage: any SettingsStoring
     private let extensionPreferences: ExtensionPreferences?
+    /// The publish runs in the server's lane (#114): the check waits for the
+    /// relay after loading the server, and the reader can remove it meanwhile.
+    private let lanes: ServerLanes
     private let timeout: Duration
     private let stepDeadline: Duration
     private let now: () -> Date
@@ -102,6 +105,7 @@ final class PushHealthCheck {
         steps: Steps,
         storage: any SettingsStoring,
         extensionPreferences: ExtensionPreferences?,
+        lanes: ServerLanes = ServerLanes(),
         timeout: Duration = PushHealthCheck.defaultTimeout,
         stepDeadline: Duration = PushHealthCheck.defaultStepDeadline,
         now: @escaping () -> Date = Date.init,
@@ -110,6 +114,7 @@ final class PushHealthCheck {
         self.steps = steps
         self.storage = storage
         self.extensionPreferences = extensionPreferences
+        self.lanes = lanes
         self.timeout = timeout
         self.stepDeadline = stepDeadline
         self.now = now
@@ -172,8 +177,10 @@ final class PushHealthCheck {
             return finish(.relayFailed, detail: steps.relayProblem())
         }
         do {
-            let publish = steps.publish
-            try await withDeadline(stepDeadline) { try await publish(server, topic) }
+            let (publish, deadline) = (steps.publish, stepDeadline)
+            try await lanes.run(server.id) {
+                try await withDeadline(deadline) { try await publish(server, topic) }
+            }
         } catch NtfyError.unauthorized {
             return finish(.publishRefused)
         } catch {

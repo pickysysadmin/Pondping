@@ -2,7 +2,7 @@
 
 Written 2026-12-22. #114 gives each server a lane of its own. This is its first step, which stands
 alone: a poll no longer sits in memory whole, so several servers can be polled at once. The lanes
-themselves aren't built. Servers still take turns (`47-slow-servers.md`).
+came after it (`72-server-lanes.md`).
 
 ## What changed
 
@@ -43,8 +43,8 @@ Single runs, so read them as rough: the one-server case gave 20 MB in another. N
 
 - **Allow about 15 MB for each poll running at once**, and limit how many do.
 - **A paused download still times out.** The request's 30 s idle timeout keeps running while the task is
-  suspended (measured with a 2 s timeout and a 6 s pause). So don't let a lane wait for a slot in the
-  middle of a poll: take the slot first.
+  suspended (measured with a 2 s timeout and a 6 s pause). So a wait for a slot in the middle of a
+  poll has to be short. Lanes hold one only to decode and store, never while waiting for a server.
 - **After a pause, up to about 3 MB more arrived**, from a server on the same Mac. It counts towards the
   16 MB.
 - **`Data(chunks.joined())` copies a byte at a time in Debug.** It made five polls take 13 s instead of 0.8.

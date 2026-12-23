@@ -162,6 +162,11 @@ nonisolated struct NtfyClient: Sendable {
     static let pollBatchMessages = 500
     static let pollBatchBytes = 512 << 10
 
+    /// Two polls decode and store at a time, however many servers are
+    /// answering (#114). The store takes one call at a time anyway, so more
+    /// would only hold more batches in memory.
+    static let pollWork = WorkLimit(2)
+
     /// The most of a poll by id read into memory (#105, X-932ea824b7). The
     /// extension has about 24 MB, and decoded JSON takes several times its
     /// size on the wire. Four times the most Pondping stores of a message
@@ -501,22 +506,26 @@ nonisolated struct NtfyClient: Sendable {
         next: @Sendable () async throws -> Data?,
         isTruncated: @Sendable () -> Bool = { false },
         maxLines: Int = maxPollLines,
+        limit: WorkLimit = pollWork,
         receive: @Sendable ([NtfyMessage]) async throws -> Void
     ) async throws -> NtfyPollEnd {
         var decoder = PollDecoder(maxLines: maxLines)
         var hasDelivered = false
         while !decoder.hasMore, let chunk = try await next() {
-            var offset = 0
-            while try decoder.fillBatch(from: chunk, at: &offset) {
-                try await receive(decoder.takeBatch())
-                hasDelivered = true
+            // Taken for each chunk that has arrived, not for the poll.
+            try await limit.run {
+                var offset = 0
+                while try decoder.fillBatch(from: chunk, at: &offset) {
+                    try await receive(decoder.takeBatch())
+                    hasDelivered = true
+                }
             }
         }
         try Task.checkCancellation()
         let wasCut = decoder.hasMore || isTruncated()
         if !wasCut { decoder.endLine() }
         let last = decoder.takeBatch()
-        if !last.isEmpty || !hasDelivered { try await receive(last) }
+        if !last.isEmpty || !hasDelivered { try await limit.run { try await receive(last) } }
         return NtfyPollEnd(isTruncated: wasCut)
     }
 

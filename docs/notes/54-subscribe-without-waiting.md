@@ -22,7 +22,7 @@ every topic.
   so a slow relay would have held the sheet too. Since #102 the reload doesn't wait for the
   relay.
 - **The catch-up goes through `catchUpWithinDeadline`**, as in a refresh. A server that runs
-  out shows as unreachable unless its stream is live, goes last in the next refresh, and
+  out shows as unreachable unless its stream is live, and
   its stream still reconnects with the new topics.
 - **One server a call, said in the signature.** It used to take the first topic's server and
   silently drop topics on any other.
