@@ -88,6 +88,34 @@ struct BoundedWorkTests {
     }
 
     // THREAT-MODEL I6g
+    @Test("A poll is decoded a batch at a time, limited by count and by bytes (#114)")
+    func pollBatches() async throws {
+        let small = Self.body((0..<1_201).map { Self.line("m\($0)") })
+        let byCount = try await NtfyClient.decodePoll(small, isTruncated: false)
+        #expect(byCount.batches.map(\.count) == [500, 500, 201])
+        #expect(byCount.messages.map(\.id) == (0..<1_201).map { "m\($0)" })
+
+        // Nearly the longest line there is, so counting alone would let a
+        // batch reach the whole 16 MB.
+        let extra = #","message":"\#(String(repeating: "x", count: 900_000))""#
+        let large = Self.body((0..<4).map { Self.line("m\($0)", extra: extra) })
+        #expect(try await NtfyClient.decodePoll(large, isTruncated: false).batches.map(\.count) == [1, 1, 1, 1])
+
+        #expect(NtfyClient.pollBatchMessages <= SyncEngine.storeChunk)
+        #expect(NtfyClient.pollBatchBytes == 512 << 10)
+    }
+
+    @Test("A line cut across chunks decodes the same, whatever the chunk size (#114)")
+    func pollChunkBoundaries() async throws {
+        let body = Self.body([Self.line("a"), "", "{}", Self.line("é", extra: #","message":"grüße""#), Self.line("c")])
+        for size in [1, 7, 64, body.count] {
+            let poll = try await NtfyClient.decodePoll(body, isTruncated: false, chunkSize: size)
+            #expect(poll.messages.map(\.id) == ["a", "é", "c"], "\(size)")
+            #expect(poll.messages[1].message == "grüße")
+        }
+    }
+
+    // THREAT-MODEL I6g
     @Test("X-932ea824b7: tags and actions are read only as far as they're stored")
     func X_932ea824b7_elements() throws {
         func decode(_ extra: String) throws -> NtfyMessage {

@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import os
 @testable import Pondping
 
 /// A scripted ntfy server for `SyncEngine` and `SubscriptionManager` tests
@@ -46,6 +47,10 @@ nonisolated final class StubNtfyAPI: @unchecked Sendable {
 
     /// Answers a poll. Defaults to no messages.
     var pollHandler: @Sendable (Poll) throws -> [NtfyMessage] = { _ in [] }
+    /// How many messages a poll hands over at a time (#114). All, by default.
+    var pollBatchSize: Int?
+    /// Throws to drop the connection after the last batch (#114).
+    var pollFailure: @Sendable (Poll) throws -> Void = { _ in }
     /// Whether an answer was cut short (#100). Defaults to never.
     var truncates: @Sendable (Poll) -> Bool = { _ in false }
     /// Whether the server says it left out the oldest messages (#109).
@@ -86,10 +91,17 @@ nonisolated final class StubNtfyAPI: @unchecked Sendable {
         target?.continuation.yield(event)
     }
 
-    fileprivate func recordPoll(_ poll: Poll) async throws -> NtfyPoll {
+    fileprivate func recordPoll(_ poll: Poll, _ receive: NtfyPollReceiver) async throws -> NtfyPollEnd {
         lock.withLock { _polls.append(poll) }
         try await pollGate(poll)
-        return NtfyPoll(messages: try pollHandler(poll), isTruncated: truncates(poll), droppedOldest: dropsOldest(poll))
+        let messages = try pollHandler(poll)
+        let size = pollBatchSize ?? max(messages.count, 1)
+        for start in stride(from: 0, to: max(messages.count, 1), by: size) {
+            let batch = Array(messages.dropFirst(start).prefix(size))
+            try await receive(NtfyPollBatch(messages: batch, droppedOldest: dropsOldest(poll)))
+        }
+        try pollFailure(poll)
+        return NtfyPollEnd(isTruncated: truncates(poll))
     }
 
     fileprivate func recordClear(_ clear: Clear) async throws {
@@ -115,8 +127,8 @@ nonisolated final class StubNtfyAPI: @unchecked Sendable {
         let server: String
         let credentials: NtfyCredentials?
 
-        func poll(topics: [String], since: NtfySince) async throws -> NtfyPoll {
-            try await stub.recordPoll(Poll(server: server, topics: topics, since: since))
+        func poll(topics: [String], since: NtfySince, receive: @escaping NtfyPollReceiver) async throws -> NtfyPollEnd {
+            try await stub.recordPoll(Poll(server: server, topics: topics, since: since), receive)
         }
 
         func config() async throws -> NtfyServerConfig? {
@@ -142,6 +154,59 @@ nonisolated final class StubNtfyAPI: @unchecked Sendable {
         func delete(topic: String, sequenceID: String) async throws {
             try await stub.recordDelete(Delete(server: server, topic: topic, sequenceID: sequenceID))
         }
+    }
+}
+
+/// A whole poll, for tests that don't care how it arrived. The app never
+/// holds one (#114).
+nonisolated struct CollectedPoll: Sendable {
+    var batches: [[NtfyMessage]] = []
+    var droppedOldest = false
+    var isTruncated = false
+    var messages: [NtfyMessage] { batches.flatMap(\.self) }
+}
+
+/// Gathers batches. An actor, because a receiver is `@Sendable`.
+actor PollCollector {
+    private(set) var poll = CollectedPoll()
+
+    func add(_ batch: NtfyPollBatch) {
+        poll.batches.append(batch.messages)
+        poll.droppedOldest = batch.droppedOldest
+    }
+
+    func finish(_ end: NtfyPollEnd) -> CollectedPoll {
+        poll.isTruncated = end.isTruncated
+        return poll
+    }
+}
+
+nonisolated extension NtfyClient {
+    @discardableResult
+    func poll(topics: [String], since: NtfySince = .all) async throws -> CollectedPoll {
+        let collector = PollCollector()
+        let end = try await poll(topics: topics, since: since) { await collector.add($0) }
+        return await collector.finish(end)
+    }
+
+    /// `decodePoll` over a body cut into `chunkSize` pieces.
+    static func decodePoll(
+        _ body: Data, isTruncated: Bool, maxLines: Int = maxPollLines, chunkSize: Int = 16 << 10
+    ) async throws -> CollectedPoll {
+        let collector = PollCollector()
+        let start = OSAllocatedUnfairLock(initialState: 0)
+        let end = try await decodePoll(
+            next: {
+                start.withLock { start in
+                    guard start < body.count else { return nil }
+                    defer { start += chunkSize }
+                    return body.subdata(in: start..<min(start + chunkSize, body.count))
+                }
+            },
+            isTruncated: { isTruncated },
+            maxLines: maxLines
+        ) { await collector.add(NtfyPollBatch(messages: $0)) }
+        return await collector.finish(end)
     }
 }
 

@@ -563,9 +563,13 @@ struct NtfyClientTests {
         }
     }
 
-    @Test("A truncated poll body is cut back to its last newline")
-    func completeLines() {
-        #expect(NtfyClient.completeLines(Data("a\nb\nc".utf8)) == Data("a\nb".utf8))
-        #expect(NtfyClient.completeLines(Data("abc".utf8)).isEmpty)
+    @Test("A cut poll drops its unfinished last line, and a whole one keeps it")
+    func completeLines() async throws {
+        let first = #"{"id":"a","time":1700000000,"event":"message","topic":"alerts"}"#
+        let second = #"{"id":"b","time":1700000000,"event":"message","topic":"alerts"}"#
+        let body = Data("\(first)\n\(second)".utf8)
+        #expect(try await NtfyClient.decodePoll(body, isTruncated: true).messages.map(\.id) == ["a"])
+        #expect(try await NtfyClient.decodePoll(body, isTruncated: false).messages.map(\.id) == ["a", "b"])
+        #expect(try await NtfyClient.decodePoll(Data(second.utf8), isTruncated: true).messages.isEmpty)
     }
 }

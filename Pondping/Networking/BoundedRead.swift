@@ -39,6 +39,9 @@ nonisolated extension URLSession {
     /// `AsyncBytes` hands it over a byte at a time. That cost about 12 µs a
     /// byte in a Debug build, over three minutes for a 16 MB poll.
     ///
+    /// A poll doesn't come through here any more (#114): `withBoundedChunks`
+    /// has the same limits without keeping the body.
+    ///
     /// A declared `Content-Length` over the limit is refused before reading
     /// when `overflow` is `.fail`. It's only a hint, so the bytes are counted
     /// as they arrive too. Stopping early cancels the task, so the rest of
@@ -100,6 +103,248 @@ nonisolated extension URLSession {
         } onCancel: {
             task.cancel()
         }
+    }
+
+    /// `boundedData` for a body worked on as it arrives (#114): `body` gets
+    /// the response and pulls the chunks, and the download pauses while it
+    /// has `BoundedChunkReader.pauseAt` bytes waiting. A poll used to sit in
+    /// memory whole, up to 16 MB and several times that once decoded, so only
+    /// one server could be polled at a time.
+    ///
+    /// The limits are `boundedData`'s with `.truncate`: at `limit` bytes, or
+    /// at `deadline` once the headers are in, the chunks end and `isTruncated`
+    /// is set. What arrived before that is still handed over. A deadline
+    /// before the headers throws `URLError(.timedOut)`. The deadline is the
+    /// wall clock's, so it counts the time `body` takes too.
+    ///
+    /// The task is cancelled when `body` returns or throws, so a caller that
+    /// has seen enough just returns.
+    func withBoundedChunks<T: Sendable>(
+        for request: URLRequest,
+        limit: Int,
+        deadline: Duration,
+        followsRedirect: @escaping @Sendable (URLRequest) -> Bool,
+        checkResponse: @escaping @Sendable (URLResponse) throws -> Void,
+        body: @Sendable (URLResponse, BoundedChunkReader) async throws -> T
+    ) async throws -> T {
+        // network-rule: the reader stops at `limit`, and holds no more than it's asked for.
+        let task = dataTask(with: request)
+        let reader = BoundedChunkReader(
+            task: task, limit: limit, followsRedirect: followsRedirect, checkResponse: checkResponse
+        )
+        task.delegate = reader
+        let timer = Task {
+            try await Task.sleep(for: deadline)
+            reader.expire()
+        }
+        defer {
+            timer.cancel()
+            task.cancel()
+        }
+        task.resume()
+        return try await body(try await reader.response(), reader)
+    }
+}
+
+/// The delegate behind `withBoundedChunks`. One consumer pulls with `next()`.
+nonisolated final class BoundedChunkReader: NSObject, URLSessionDataDelegate, Sendable {
+
+    /// Bytes waiting for the consumer at which the download is paused, until
+    /// the consumer takes them. URLSession still hands over what was on its
+    /// way: about 3 MB at most, measured from a server on the same Mac (#114).
+    ///
+    /// A paused task's idle timeout keeps running (measured on macOS 27.3,
+    /// whatever the docs for `suspend()` say), so a consumer that takes longer
+    /// than the request's timeout over one batch fails the read.
+    static let pauseAt = 256 << 10
+
+    private enum End {
+        case complete, truncated
+        case failed(any Error)
+    }
+
+    private struct State {
+        var response: URLResponse?
+        var waiting: [Data] = []
+        var waitingBytes = 0
+        var received = 0
+        var isPaused = false
+        /// Set once. The chunks waiting are still handed over first.
+        var end: End?
+        var responseContinuation: CheckedContinuation<URLResponse, any Error>?
+        var chunkContinuation: CheckedContinuation<Data?, any Error>?
+    }
+
+    private let task: URLSessionDataTask
+    private let limit: Int
+    private let followsRedirect: @Sendable (URLRequest) -> Bool
+    private let checkResponse: @Sendable (URLResponse) throws -> Void
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    fileprivate init(
+        task: URLSessionDataTask,
+        limit: Int,
+        followsRedirect: @escaping @Sendable (URLRequest) -> Bool,
+        checkResponse: @escaping @Sendable (URLResponse) throws -> Void
+    ) {
+        self.task = task
+        self.limit = limit
+        self.followsRedirect = followsRedirect
+        self.checkResponse = checkResponse
+    }
+
+    // MARK: The consumer's side
+
+    /// Whether the body was cut at the limit or the deadline. Final once
+    /// `next()` has returned nil.
+    var isTruncated: Bool {
+        state.withLock { if case .truncated = $0.end { true } else { false } }
+    }
+
+    fileprivate func response() async throws -> URLResponse {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let result: Result<URLResponse, any Error>? = state.withLock { state in
+                    if let response = state.response { return .success(response) }
+                    if case .failed(let error) = state.end { return .failure(error) }
+                    state.responseContinuation = continuation
+                    return nil
+                }
+                if let result { continuation.resume(with: result) }
+            }
+        } onCancel: {
+            finish(.failed(CancellationError()))
+        }
+    }
+
+    /// The next piece of the body, or nil at its end. Throws what ended the
+    /// download early, once the pieces before that have been taken.
+    func next() async throws -> Data? {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let result: Result<Data?, any Error>? = state.withLock { state in
+                    if !state.waiting.isEmpty {
+                        // All of them at once: taking the first of many small
+                        // ones moves the rest each time.
+                        // Appended whole: `joined()` copies a byte at a time in
+                        // a Debug build.
+                        var chunk = state.waiting[0]
+                        for piece in state.waiting.dropFirst() { chunk.append(piece) }
+                        state.waiting.removeAll()
+                        state.waitingBytes = 0
+                        if state.isPaused {
+                            state.isPaused = false
+                            task.resume()
+                        }
+                        return .success(chunk)
+                    }
+                    switch state.end {
+                    case .complete, .truncated: return .success(nil)
+                    case .failed(let error): return .failure(error)
+                    case nil:
+                        state.chunkContinuation = continuation
+                        return nil
+                    }
+                }
+                if let result { continuation.resume(with: result) }
+            }
+        } onCancel: {
+            finish(.failed(CancellationError()))
+        }
+    }
+
+    /// The deadline passed. Without a response there's no status to act on.
+    fileprivate func expire() {
+        let hasResponse = state.withLock { $0.response != nil }
+        finish(hasResponse ? .truncated : .failed(URLError(.timedOut)))
+    }
+
+    /// Ends the body, once: what follows (the cancellation of a cut-off read,
+    /// for one) changes nothing.
+    private func finish(_ end: End) {
+        let (response, chunk) = state.withLock { state in
+            guard state.end == nil else {
+                return (nil as CheckedContinuation<URLResponse, any Error>?, nil as CheckedContinuation<Data?, any Error>?)
+            }
+            state.end = end
+            defer {
+                state.responseContinuation = nil
+                state.chunkContinuation = nil
+            }
+            return (state.responseContinuation, state.chunkContinuation)
+        }
+        if case .complete = end {} else { task.cancel() }
+        switch end {
+        case .failed(let error):
+            response?.resume(throwing: error)
+            chunk?.resume(throwing: error)
+        case .complete, .truncated:
+            response?.resume(throwing: URLError(.badServerResponse))
+            chunk?.resume(returning: nil)
+        }
+    }
+
+    // MARK: The session's side
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(followsRedirect(request) ? request : nil)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void
+    ) {
+        do {
+            try checkResponse(response)
+        } catch {
+            finish(.failed(error))
+            completionHandler(.cancel)
+            return
+        }
+        let continuation = state.withLock { state in
+            state.response = response
+            defer { state.responseContinuation = nil }
+            return state.responseContinuation
+        }
+        continuation?.resume(returning: response)
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        // Resumed outside the lock, with what fitted.
+        let (continuation, kept, isOver) = state.withLock { state in
+            guard state.end == nil else { return (nil as CheckedContinuation<Data?, any Error>?, Data(), false) }
+            let room = limit - state.received
+            let kept = data.count > room ? data.prefix(room) : data
+            state.received += kept.count
+            let isOver = data.count > room
+            guard !kept.isEmpty else { return (nil, kept, isOver) }
+            if let continuation = state.chunkContinuation {
+                state.chunkContinuation = nil
+                return (continuation, kept, isOver)
+            }
+            state.waiting.append(kept)
+            state.waitingBytes += kept.count
+            if state.waitingBytes >= Self.pauseAt, !state.isPaused {
+                state.isPaused = true
+                dataTask.suspend()
+            }
+            return (nil, kept, isOver)
+        }
+        continuation?.resume(returning: kept)
+        if isOver { finish(.truncated) }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        finish(error.map(End.failed) ?? .complete)
     }
 }
 

@@ -14,7 +14,8 @@ marker skipped is lost for good.
 The stream's catch-up ran once and its result was ignored. If it failed, or was cut at 16 MiB
 or 60 s, the next live message moved the marker past what was missed.
 
-- **`NtfyClient.poll` returns an `NtfyPoll`**, which says whether the answer was cut.
+- **`NtfyClient.poll` returns an `NtfyPollEnd`**, which says whether the answer was cut (the messages
+  come in batches before it, #114).
 - **A cut poll is carried on** from its last event, up to `maxPollsPerCatchUp` (4) times. Each
   answer is stored before the next is asked for, so only one is in memory. It stops early if the
   answer gets no further.
@@ -62,7 +63,7 @@ settings: an alert followed by 2,900 messages of 4 KB was missing from both `sin
 returns the same newest 10 MB. Only a push, which fetches by id, brings them. So the marker isn't
 held back either: the topic would fetch the same 10 MB each time, against the visitor's daily bandwidth.
 
-- **`NtfyPoll.droppedOldest`** is the header, apart from `isTruncated`, which can be carried on from.
+- **`NtfyPollBatch.droppedOldest`** is the header, apart from `isTruncated`, which can be carried on from.
 - **The notice** is a row at the top of the topic's list, with Dismiss. The list can open further
   down, so the topic's sidebar row has the warning triangle and says "older messages missed".
 - **It's saved** (`MissedMessages`), because the server says it once and may say it to a background

@@ -91,6 +91,7 @@ outline is eric/Pondping#1.
 | `68-settings-domain.md` | Settings read only from the domain they were saved in (#107): how launch arguments and `defaults write -g` override `UserDefaults`, why removing the argument domain doesn't help, and why settings can't be passed as launch arguments any more; button labels hashed with their lengths, so no label can imitate another topic's buttons |
 | `69-slow-server.md` | "Slow to respond" in a server's Settings row (#111): over 10 s, measured from the latest foreground catch-up and not from `ServerTime`'s marks; what counts and what doesn't; why it isn't saved or in the sidebar |
 | `70-unpinned-decisions.md` | Which settled decisions a test protects (#108): every decision with its test or the gap, the ranked gaps, the 23 closed (#108, #113) by `AppWiringTests`, `SettledValuesTests`, `SubscriptionManagerTests`, two UI tests and `scripts/check-decisions.sh` (entitlements, plists, who may call what, the order of the extension's steps; run before every unit run), and the 16 still open |
+| `71-streamed-polls.md` | Polls stored as they arrive (#114, step 1): batches of 500 messages or 512 KB, the download pausing while sync stores, a poll that fails part way keeping what it brought; peak memory before and after; what the lanes need to know (a paused download still times out) |
 | `server-setup.md` | For ntfy server admins: `upstream-base-url`, why `base-url` must match the address users type, the trade-off with the official iOS app, privacy, load, and checking it works |
 
 ## Conventions

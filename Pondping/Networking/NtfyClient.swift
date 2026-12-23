@@ -46,21 +46,32 @@ nonisolated extension Date {
     }
 }
 
-/// What one poll brought back (#100).
-nonisolated struct NtfyPoll: Sendable {
+/// Part of a poll's answer, handed over while the rest is still arriving
+/// (#114).
+nonisolated struct NtfyPollBatch: Sendable {
     /// Oldest first, `open` and `keepalive` left out.
     let messages: [NtfyMessage]
-    /// The response was cut at `NtfyClient.pollBodyLimit`, `maxPollLines` or
-    /// `requestDeadline`, so the server has more after these. A caller that
-    /// treats a cut poll as the whole backlog, and then stores something newer
-    /// from the stream, loses what's in between for good (F-92e9f27c9e).
-    var isTruncated = false
     /// ntfy said it left out the **oldest** messages (`X-Messages-Truncated`,
     /// #109). Since 2.28 it caps one answer at 10 MB a topic and keeps the
-    /// newest. Apart from `isTruncated`, which a caller carries on from: these
-    /// can't be fetched by asking again.
+    /// newest. The same for every batch of an answer, since it's a header.
+    /// Apart from `NtfyPollEnd.isTruncated`, which a caller carries on from:
+    /// these can't be fetched by asking again.
     var droppedOldest = false
 }
+
+/// How a poll ended (#100).
+nonisolated struct NtfyPollEnd: Sendable, Equatable {
+    /// The response was cut at `NtfyClient.pollBodyLimit`, `maxPollLines` or
+    /// `requestDeadline`, so the server has more after the last batch. A
+    /// caller that treats a cut poll as the whole backlog, and then stores
+    /// something newer from the stream, loses what's in between for good
+    /// (F-92e9f27c9e).
+    var isTruncated = false
+}
+
+/// Takes a poll's batches in order. The next one isn't decoded, and the
+/// download pauses, until it returns. What it throws ends the poll.
+typealias NtfyPollReceiver = @Sendable (NtfyPollBatch) async throws -> Void
 
 /// Talks to one ntfy server: polls, single-message fetches, server info, and
 /// one streaming connection (#3). `NtfySubscription` adds reconnects on top.
@@ -128,11 +139,11 @@ nonisolated struct NtfyClient: Sendable {
     /// last message sync took, so a burst costs a reconnect, not a message.
     static let maxBufferedStreamLines = 64
 
-    /// The most of a poll read into memory (#48). ntfy caches 12 hours by
+    /// The most of a poll downloaded (#48). It's never in memory whole (#114). ntfy caches 12 hours by
     /// default, and a busy topic's backlog at 4 KB a message plus its JSON is
     /// well under this. A poll past it isn't refused: its complete lines are
     /// kept and the partial last one dropped. The server sends oldest first,
-    /// so what's kept is the start of the backlog, and `NtfyPoll.isTruncated`
+    /// so what's kept is the start of the backlog, and `NtfyPollEnd.isTruncated`
     /// tells sync to carry on from its last event (#100) instead of failing
     /// the topic for good.
     static let pollBodyLimit = 16 << 20
@@ -142,6 +153,14 @@ nonisolated struct NtfyClient: Sendable {
     /// a topic keeps (#52), and a poll cut here is carried on from its last
     /// event like one cut at `pollBodyLimit`, so a long backlog loses nothing.
     static let maxPollLines = 20_000
+
+    /// The most of a poll decoded at once (#114): this many messages, or the
+    /// batch that passes this many bytes on the wire, whichever is first.
+    /// Decoded JSON takes several times its size, and an endless supply of
+    /// 1 MiB lines would otherwise make a batch of 500 MiB. The count is
+    /// `SyncEngine.storeChunk`, what one store call takes.
+    static let pollBatchMessages = 500
+    static let pollBatchBytes = 512 << 10
 
     /// The most of a poll by id read into memory (#105, X-932ea824b7). The
     /// extension has about 24 MB, and decoded JSON takes several times its
@@ -179,13 +198,24 @@ nonisolated struct NtfyClient: Sendable {
     /// The cached messages for one or more topics since a marker
     /// (`GET <base>/<topics>/json?poll=1&since=…`). Used for catch-up on launch
     /// and on background refresh (#6, #13).
-    func poll(topics: [String], since: NtfySince = .all) async throws -> NtfyPoll {
+    ///
+    /// They're handed to `receive` as they arrive, so a full-size answer never
+    /// sits in memory (#114). It's called at least once, with no messages if
+    /// there are none, unless this throws. A connection that drops part way
+    /// throws after the batches before that were received: they're the start
+    /// of the backlog, so a caller that stores them loses nothing.
+    func poll(topics: [String], since: NtfySince = .all, receive: @escaping NtfyPollReceiver) async throws -> NtfyPollEnd {
         let url = try server.url(topics: topics, suffix: "json")
         let request = makeRequest(url, query: [("poll", "1"), ("since", since.queryValue)], timeout: Self.pollTimeout)
-        let (data, response, isTruncated) = try await read(request, limit: Self.pollBodyLimit, overflow: .truncate)
-        var poll = try await Self.decodePoll(data, isTruncated: isTruncated)
-        poll.droppedOldest = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Messages-Truncated") == "1"
-        return poll
+        return try await session.withBoundedChunks(
+            for: request, limit: Self.pollBodyLimit, deadline: requestDeadline,
+            followsRedirect: followsRedirect, checkResponse: Self.check
+        ) { response, chunks in
+            let droppedOldest = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Messages-Truncated") == "1"
+            return try await Self.decodePoll(next: chunks.next, isTruncated: { chunks.isTruncated }) { messages in
+                try await receive(NtfyPollBatch(messages: messages, droppedOldest: droppedOldest))
+            }
+        }
     }
 
     /// One message by ID (`GET <base>/<topic>/json?poll=1&id=…`), or nil if
@@ -416,14 +446,6 @@ nonisolated struct NtfyClient: Sendable {
         return { SameOriginRedirect.allows($0.url, from: origin, upgradingToHTTPS: upgrades) }
     }
 
-    /// A truncated body up to its last newline. The line cut off by the
-    /// limit is dropped rather than decoded, so it can't be mistaken for a
-    /// message; the next poll fetches it whole.
-    static func completeLines(_ data: Data) -> Data {
-        guard let newline = data.lastIndex(of: 0x0A) else { return Data() }
-        return data[data.startIndex..<newline]
-    }
-
     func makeRequest(_ url: URL, query: [(String, String)], timeout: TimeInterval) -> URLRequest {
         var components = URLComponents(url: url, resolvingAgainstBaseURL: false)!
         if !query.isEmpty {
@@ -461,23 +483,118 @@ nonisolated struct NtfyClient: Sendable {
     // Everything here that takes a whole body is `@concurrent` (#105): a plain
     // `async` function runs on its caller's actor, and sync is on the main one.
 
-    /// Decodes a poll's newline-delimited JSON, **skipping** lines that don't
-    /// decode, and stops after `maxLines` or when cancelled, so `withDeadline`
-    /// covers the decode too (F-3feba2da4d).
+    /// Decodes a poll's newline-delimited JSON as `next` delivers it,
+    /// **skipping** lines that don't decode, and stops after `maxLines` or when
+    /// cancelled, so `withDeadline` covers the decode too (F-3feba2da4d).
     ///
     /// Skipping is deliberate. A caller resumes from the last ID it saw, so a
     /// line that fails the whole response would fail every retry too, and
     /// one bad message would stop the topic syncing for good. `NtfyMessage`
     /// already tolerates unknown fields and events, so a line that still fails
     /// is genuinely broken.
+    ///
+    /// - Parameter isTruncated: asked once `next` has returned nil. True drops
+    ///   the unfinished last line, so it can't be mistaken for a message; the
+    ///   next poll fetches it whole.
     @concurrent
-    static func decodePoll(_ body: Data, isTruncated: Bool, maxLines: Int = maxPollLines) async throws -> NtfyPoll {
-        var messages: [NtfyMessage] = []
-        let hasMore = try visitLines(of: isTruncated ? completeLines(body) : body, atMost: maxLines) { line in
-            if let message = decodeLine(line), !message.event.isControl { messages.append(message) }
-            return true
+    static func decodePoll(
+        next: @Sendable () async throws -> Data?,
+        isTruncated: @Sendable () -> Bool = { false },
+        maxLines: Int = maxPollLines,
+        receive: @Sendable ([NtfyMessage]) async throws -> Void
+    ) async throws -> NtfyPollEnd {
+        var decoder = PollDecoder(maxLines: maxLines)
+        var hasDelivered = false
+        while !decoder.hasMore, let chunk = try await next() {
+            var offset = 0
+            while try decoder.fillBatch(from: chunk, at: &offset) {
+                try await receive(decoder.takeBatch())
+                hasDelivered = true
+            }
         }
-        return NtfyPoll(messages: messages, isTruncated: isTruncated || hasMore)
+        try Task.checkCancellation()
+        let wasCut = decoder.hasMore || isTruncated()
+        if !wasCut { decoder.endLine() }
+        let last = decoder.takeBatch()
+        if !last.isEmpty || !hasDelivered { try await receive(last) }
+        return NtfyPollEnd(isTruncated: wasCut)
+    }
+
+    /// Splits a poll into lines across its chunks and decodes them, a batch at
+    /// a time (#114). Holds one unfinished line, of at most `maxLineBytes`.
+    private struct PollDecoder {
+        let maxLines: Int
+        /// The line limit was reached and the body goes on.
+        private(set) var hasMore = false
+
+        private var batch: [NtfyMessage] = []
+        private var batchBytes = 0
+        private var line = Data()
+        /// The line is longer than a stream would take, so what's left of it
+        /// is passed over. It still counts.
+        private var isLineTooLong = false
+        /// Blank and bad lines included.
+        private var lineCount = 0
+
+        init(maxLines: Int) { self.maxLines = maxLines }
+
+        /// Decodes `chunk` from `offset` on. Returns true when a batch is
+        /// full, and false when it needs the next chunk.
+        mutating func fillBatch(from chunk: Data, at offset: inout Int) throws -> Bool {
+            try chunk.withUnsafeBytes { bytes in
+                while offset < bytes.count {
+                    guard lineCount < maxLines else {
+                        hasMore = true
+                        return false
+                    }
+                    try Task.checkCancellation()
+                    let rest = UnsafeRawBufferPointer(rebasing: bytes[offset...])
+                    // `memchr`, not `firstIndex(of:)`: a Debug build takes
+                    // seconds over 16 MB of the latter.
+                    let newline = memchr(rest.baseAddress!, 0x0A, rest.count).map {
+                        rest.baseAddress!.distance(to: UnsafeRawPointer($0))
+                    }
+                    append(UnsafeRawBufferPointer(rebasing: rest[..<(newline ?? rest.count)]))
+                    guard let newline else {
+                        offset = bytes.count
+                        return false
+                    }
+                    offset += newline + 1
+                    endLine()
+                    if batch.count >= pollBatchMessages || batchBytes >= pollBatchBytes { return true }
+                }
+                return false
+            }
+        }
+
+        private mutating func append(_ bytes: UnsafeRawBufferPointer) {
+            guard !isLineTooLong else { return }
+            guard line.count + bytes.count <= maxLineBytes else {
+                isLineTooLong = true
+                line = Data()
+                return
+            }
+            guard let start = bytes.baseAddress else { return }
+            line.append(start.assumingMemoryBound(to: UInt8.self), count: bytes.count)
+        }
+
+        mutating func endLine() {
+            if let message = decodeLine(line), !message.event.isControl {
+                batch.append(message)
+                batchBytes += line.count
+            }
+            line.removeAll(keepingCapacity: true)
+            isLineTooLong = false
+            lineCount += 1
+        }
+
+        mutating func takeBatch() -> [NtfyMessage] {
+            defer {
+                batch = []
+                batchBytes = 0
+            }
+            return batch
+        }
     }
 
     /// The first message that `matches`. Nothing after it is decoded.

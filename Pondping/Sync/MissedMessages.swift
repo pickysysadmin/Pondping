@@ -7,7 +7,7 @@ import Foundation
 import Observation
 
 /// The topics whose server said it left out the oldest messages of a catch-up
-/// (`NtfyPoll.droppedOldest`, #109), until the reader dismisses the notice.
+/// (`NtfyPollBatch.droppedOldest`, #109), until the reader dismisses the notice.
 ///
 /// Those messages can't be fetched: `since=` has no upper end, so every poll
 /// gets the same newest 10 MB. Someone who may only publish could use that to

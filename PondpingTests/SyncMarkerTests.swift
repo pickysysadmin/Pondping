@@ -106,6 +106,30 @@ struct SyncMarkerTests {
         #expect(try await ids() == Set((1...count).map { "m\($0)" } + ["live"]))
     }
 
+    // THREAT-MODEL I6e
+    @Test("A poll that drops part way keeps what it brought, and the next carries on from there (#114)")
+    func partialPollIsKept() async throws {
+        let backlog = (1...5).map { ntfyEvent("m\($0)", time: Self.at($0 * 100)) }
+        serve(Array(backlog.prefix(4)), pageSize: 10)
+        stub.pollBatchSize = 2
+        stub.pollFailure = { _ in throw URLError(.networkConnectionLost) }
+        let engine = makeEngine()
+        await engine.startLive()
+        stub.send(.connected)
+        #expect(try await eventually { try await marker() == "m4" })
+
+        // Still behind: the drop is no complete answer.
+        stub.send(.message(ntfyEvent("live", time: Self.at(10_000))))
+        #expect(try await eventually { try await ids().contains("live") })
+        #expect(try await marker() == "m4")
+
+        stub.pollFailure = { _ in }
+        serve(backlog, pageSize: 10)
+        await engine.refresh()
+        #expect(stub.polls.last?.since == .id("m4"))
+        #expect(try await ids() == ["m1", "m2", "m3", "m4", "m5", "live"])
+    }
+
     @Test("F-92e9f27c9e: a reconnect polls a topic that is still behind, once")
     func F_92e9f27c9e_reconnectRetries() async throws {
         stub.pollHandler = { _ in throw URLError(.timedOut) }

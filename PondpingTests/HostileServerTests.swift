@@ -186,6 +186,59 @@ struct HostileServerTests {
         #expect(poll.isTruncated, "sync has to know there's more (#100, F-92e9f27c9e)")
     }
 
+    // THREAT-MODEL I6g
+    @Test("A poll hands over its messages while the rest is still to come (#114)", .timeLimit(.minutes(1)))
+    func pollDeliversBeforeItEnds() async throws {
+        let lines = (0..<NtfyClient.pollBatchMessages + 1).map {
+            Self.line(#"{"id":"m\#($0)","time":1700000000,"event":"message","topic":"alerts"}"#)
+        }
+        StubURLProtocol.install { _ in
+            StubExchange(headers: ["Content-Type": "application/x-ndjson"], chunks: lines, holdsOpen: true)
+        }
+        struct Enough: Error {}
+
+        // The answer never ends, so a poll that waits for all of it gets here
+        // at the deadline, with one message more.
+        var limited = makeClient()
+        limited.requestDeadline = .seconds(5)
+        let client = limited
+        await #expect(throws: Enough.self) {
+            _ = try await client.poll(topics: ["alerts"], since: .all) { batch in
+                #expect(batch.messages.count == NtfyClient.pollBatchMessages)
+                throw Enough()
+            }
+        }
+    }
+
+    // THREAT-MODEL I6g
+    @Test("The download pauses while the consumer is busy, and loses nothing (#114)", .timeLimit(.minutes(1)))
+    func chunksPause() async throws {
+        let size = BoundedChunkReader.pauseAt * 8
+        let chunks = Self.flood(size)
+        // Held open: the stub ignores the pause, and a finished task has no
+        // state left to look at.
+        StubURLProtocol.install { _ in
+            StubExchange(headers: ["Content-Type": "text/plain"], chunks: chunks, holdsOpen: true)
+        }
+        let session = StubURLProtocol.makeSession()
+
+        let (wasPaused, total) = try await session.withBoundedChunks(
+            for: URLRequest(url: URL(string: "https://ntfy.example.com/alerts")!),
+            limit: size, deadline: .seconds(30), followsRedirect: { _ in false }, checkResponse: { _ in }
+        ) { _, reader in
+            var wasPaused = false
+            for _ in 0..<200 where !wasPaused {
+                wasPaused = await session.allTasks.first?.state == .suspended
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            var total = 0
+            while total < size, let chunk = try await reader.next() { total += chunk.count }
+            return (wasPaused, total)
+        }
+        #expect(wasPaused)
+        #expect(total == size)
+    }
+
     // THREAT-MODEL I6b
     @Test("X-910520f363: a publish whose answer never finishes times out", .timeLimit(.minutes(1)))
     func x_910520f363_publishTimesOut() async throws {

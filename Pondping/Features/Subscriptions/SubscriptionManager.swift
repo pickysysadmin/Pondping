@@ -261,7 +261,7 @@ final class SubscriptionManager {
     @discardableResult
     private func checkAccess(to topic: String, on url: NtfyServerURL, credentials: NtfyCredentials?) async throws(SyncProblem) -> Bool {
         do {
-            _ = try await makeAPI(url, credentials).poll(topics: [topic], since: .latest)
+            try await makeAPI(url, credentials).checkAccess(topic: topic)
             return true
         } catch {
             let problem = SyncProblem(error)

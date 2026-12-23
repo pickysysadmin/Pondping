@@ -202,7 +202,7 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     (#109). The live stream's replay has the same cap and no such header, so a reconnect after a drop polls every
     topic (#112). The immediate reconnect after the stream's buffer overflows (#70) doesn't, so messages ntfy
     leaves out of that replay are still missed without a word.
-    Enforced: `Pondping/Networking/NtfyClient.swift` `poll`, `NtfyPoll`;
+    Enforced: `Pondping/Networking/NtfyClient.swift` `poll`, `NtfyPollEnd`;
     `Pondping/Sync/SyncEngine.swift` `catchUp`, `topicsBehind`, `maxPollsPerCatchUp`, `runStream`;
     `Pondping/Sync/MissedMessages.swift` `note`, `dismiss`, `retain`;
     `Pondping/Persistence/SwiftDataStore.swift` `resumeSync`.
@@ -213,10 +213,13 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     `Pondping/Sync/SyncEngine.swift` `performRefresh`, `catchUp`; `Pondping/Sync/OutboxSender.swift` `drain`;
     `Pondping/Attachments/AttachmentDownloader.swift` `attempt`.
   - I6g Decoding a response is bounded by counts as well as bytes, and a poll's runs off the main actor and stops
-    when cancelled (#105): at most `maxPollLines` (20,000) lines of a poll, none over 1 MiB; at most 256 KB and
+    when cancelled (#105): at most `maxPollLines` (20,000) lines of a poll, none over 1 MiB, decoded and stored in
+    batches of at most 500 messages, ending at the one that passes 512 KB, while the download is paused once
+    256 KB waits (what was already on its way still arrives) (#114); at most 256 KB and
     64 lines of a poll by id, up to the first match; and at most 20 tags and 8 actions of a message, bad ones
     counted, with an action of over 100 headers or extras dropped. Enforced:
-    `Pondping/Networking/NtfyClient.swift` `decodePoll`, `firstMessage`, `visitLines`, `messageBodyLimit`;
+    `Pondping/Networking/NtfyClient.swift` `decodePoll`, `pollBatchMessages`, `pollBatchBytes`, `firstMessage`, `visitLines`, `messageBodyLimit`;
+    `Pondping/Networking/BoundedRead.swift` `withBoundedChunks`, `pauseAt`;
     `Pondping/Networking/NtfyMessage.swift` `TagList`, `ActionList`, `maxFields`.
 - sinks: SwiftData upserts, deletes and read marks; `PUT` clear, `DELETE` and `POST` publish to the server.
 
@@ -442,7 +445,8 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   `RetentionRules.defaultMessagesPerTopic`; `Pondping/Persistence/Snapshots.swift` `Message.apply`,
   `StoredMessageLimits`.
 - G4 Every value from the network is treated as hostile (#54): a body kept in memory is read through
-  `URLSession.boundedData` and only the stream and attachment downloads read unbuffered, each with its own cap;
+  `URLSession.boundedData`, a poll through `URLSession.withBoundedChunks` with the same limits (#114),
+  and only the stream and attachment downloads read unbuffered, each with its own cap;
   a network number becomes an integer or a `Duration` only through a checked conversion that clamps or drops
   NaN, infinity and out-of-range values; a request carrying credentials or confirmed by the reader follows
   redirects only on its own origin; and a server-reported address decides nothing unless it matches the added

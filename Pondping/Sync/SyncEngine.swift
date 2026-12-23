@@ -240,8 +240,9 @@ final class SyncEngine {
         defer { isRefreshing = false }
         guard let (servers, _) = await loadSubscriptions() else { return }
 
-        // One server after another, not all at once: each poll can hold up to
-        // 16 MB in memory (#48). Each gets a deadline instead, and a server
+        // One server after another. That was for memory, when each poll could
+        // hold 16 MB (#48); since polls are stored as they arrive it needn't
+        // be, and #114's lanes replace it. Each gets a deadline, and a server
         // that was slow last time goes last (#81, F-a865219ce5). Before, one
         // server trickling its poll held this loop, and every refresh joined
         // to it (pull-to-refresh, background refresh, the Mac's scheduler),
@@ -413,29 +414,49 @@ final class SyncEngine {
         let gap = topicsBehind[subscription.id]
         var since = try await messages.lastMessageID(for: subscription.id).map(NtfySince.id) ?? .all
         for _ in 0..<Self.maxPollsPerCatchUp {
-            let poll = try await pollOrWholeCache(subscription, since: since, api)
-            // A poll that answers after the cancel isn't stored (#89).
-            // `apply` checks again between chunks.
-            try Task.checkCancellation()
-            // Before the messages are stored: that moves the marker, and the
-            // next poll won't say it again. The marker isn't held back, since
-            // the topic would only fetch the same 10 MB every time (#109).
-            if Self.missedMessages(in: poll, of: subscription) { missedMessages.note(subscription.id) }
-            try await apply(poll.messages, to: subscription.id, advancesSyncMarker: true)
-            guard poll.isTruncated else {
+            let progress = PollProgress()
+            // Stored as it arrives (#114), oldest first, so the marker never
+            // passes anything still to come. A poll that fails half way keeps
+            // what it brought, and the next one carries on from there.
+            let end = try await pollOrWholeCache(subscription, since: since, api) { batch in
+                try await self.store(batch, of: subscription, progress)
+            }
+            guard end.isTruncated else {
                 if topicsBehind[subscription.id] == gap { topicsBehind[subscription.id] = nil }
                 return
             }
             // Nothing to carry on from (one endless line), or no further than
             // last time. Asking again would get the same answer.
-            guard let last = poll.messages.last(where: Message.hasStorableIDs), since != .id(last.id) else { return }
+            guard let last = progress.last, since != .id(last.id) else { return }
             try await messages.resumeSync(after: last, subscriptionID: subscription.id)
             since = .id(last.id)
         }
     }
 
-    /// Whether the messages the server left out of `poll` are ones the reader
-    /// was following (#109).
+    /// How far one poll has got.
+    private final class PollProgress {
+        var isFirstBatch = true
+        /// The newest event a later poll can start from.
+        var last: NtfyMessage?
+    }
+
+    /// Stores one batch of a catch-up poll.
+    private func store(_ batch: NtfyPollBatch, of subscription: SubscriptionSnapshot, _ progress: PollProgress) async throws {
+        // One that arrives after the cancel isn't stored (#89). `apply` checks
+        // again between chunks.
+        try Task.checkCancellation()
+        // Before the messages are stored: that moves the marker, and the
+        // next poll won't say it again. The marker isn't held back, since
+        // the topic would only fetch the same 10 MB every time (#109). The
+        // first batch has the oldest message kept, which decides it.
+        if progress.isFirstBatch, Self.missedMessages(in: batch, of: subscription) { missedMessages.note(subscription.id) }
+        progress.isFirstBatch = false
+        try await apply(batch.messages, to: subscription.id, advancesSyncMarker: true)
+        if let last = batch.messages.last(where: Message.hasStorableIDs) { progress.last = last }
+    }
+
+    /// Whether the messages the server left out of a poll are ones the reader
+    /// was following (#109), by its first batch.
     ///
     /// What's left out is older than the first message kept. If that one is
     /// from before the subscription, so is everything left out, and a new
@@ -447,13 +468,13 @@ final class SyncEngine {
     ///
     /// With nothing readable to compare, it says so: a needless notice costs
     /// less than a missed alert.
-    private static func missedMessages(in poll: NtfyPoll, of subscription: SubscriptionSnapshot) -> Bool {
-        guard poll.droppedOldest else { return false }
-        guard let oldestKept = poll.messages.first?.time else { return true }
+    private static func missedMessages(in batch: NtfyPollBatch, of subscription: SubscriptionSnapshot) -> Bool {
+        guard batch.droppedOldest else { return false }
+        guard let oldestKept = batch.messages.first?.time else { return true }
         return oldestKept >= subscription.newestMessageTime ?? subscription.createdAt
     }
 
-    /// 64 MiB at `NtfyClient.pollBodyLimit`, one poll in memory at a time.
+    /// 64 MiB at `NtfyClient.pollBodyLimit`, never in memory whole (#114).
     static let maxPollsPerCatchUp = 4
 
     /// Notes that a topic may be missing messages from before now.
@@ -481,15 +502,16 @@ final class SyncEngine {
     private func pollOrWholeCache(
         _ subscription: SubscriptionSnapshot,
         since: NtfySince,
-        _ api: any NtfyAPI
-    ) async throws -> NtfyPoll {
+        _ api: any NtfyAPI,
+        receive: @escaping NtfyPollReceiver
+    ) async throws -> NtfyPollEnd {
         do {
-            return try await api.poll(topics: [subscription.topic], since: since)
+            return try await api.poll(topics: [subscription.topic], since: since, receive: receive)
         } catch NtfyError.httpFailure(status: 400) where since != .all {
             guard try await subscriptions.isFollowed(subscription.id) else {
                 throw PersistenceError.subscriptionNotFound(subscription.id)
             }
-            return try await api.poll(topics: [subscription.topic], since: .all)
+            return try await api.poll(topics: [subscription.topic], since: .all, receive: receive)
         }
     }
 
@@ -701,7 +723,7 @@ final class SyncEngine {
             // Cancelled when the server or a topic is removed (#103).
             if Task.isCancelled { return }
             do {
-                _ = try await api.poll(topics: [subscription.topic], since: .latest)
+                try await api.checkAccess(topic: subscription.topic)
             } catch where SyncProblem(error) == .forbidden {
                 topicProblems[subscription.id] = .forbidden
                 refusedAny = true

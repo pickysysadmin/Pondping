@@ -54,7 +54,8 @@ background refresh runs on iOS, `ServerTime.isShort` is set:
 - **A server cut off by a short limit isn't shown as unreachable**, and its file isn't marked failed.
 - **A reader who opens the app during one** gets the full deadline for whatever was cut short.
 - **The trade-off:** a backlog that needs more than 5 s to download no longer arrives in the
-  background, because a poll that's cut off is thrown away. It arrives when the app is opened.
+  background, because a poll that's cut off is thrown away. It arrives when the app is opened. (Since #114 the
+  batches stored before the cut are kept, `71-streamed-polls.md`.)
 - **Not on the Mac**, whose scheduler has no such limit.
 
 ## 2. Work already under way didn't notice a removal

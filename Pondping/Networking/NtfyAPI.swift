@@ -12,7 +12,9 @@ import Foundation
 /// `ntfy.sh`, which a real client would happily stream from. `NtfyClient`
 /// is the one real conformance.
 nonisolated protocol NtfyAPI: Sendable {
-    func poll(topics: [String], since: NtfySince) async throws -> NtfyPoll
+    /// Hands `receive` the answer a batch at a time (#114). See
+    /// `NtfyClient.poll`.
+    func poll(topics: [String], since: NtfySince, receive: @escaping NtfyPollReceiver) async throws -> NtfyPollEnd
     func config() async throws -> NtfyServerConfig?
     func verifyCredentials() async throws
     /// The signed-in account's saved topics (#79). See `NtfyClient.account`.
@@ -23,6 +25,14 @@ nonisolated protocol NtfyAPI: Sendable {
     func clear(topic: String, sequenceID: String) async throws
     /// Deletes a sequence on the server (#42). See `NtfyClient.delete`.
     func delete(topic: String, sequenceID: String) async throws
+}
+
+nonisolated extension NtfyAPI {
+    /// Asks for a topic's newest message and keeps nothing. Throws if the
+    /// server refuses, which is all the caller wants to know.
+    func checkAccess(topic: String) async throws {
+        _ = try await poll(topics: [topic], since: .latest) { _ in }
+    }
 }
 
 /// Builds the API for one server with its credentials.
@@ -48,7 +58,10 @@ nonisolated struct OfflineNtfyAPI: NtfyAPI {
 
     static let factory: NtfyAPIFactory = { server, _ in OfflineNtfyAPI(server: server) }
 
-    func poll(topics: [String], since: NtfySince) async throws -> NtfyPoll { NtfyPoll(messages: []) }
+    func poll(topics: [String], since: NtfySince, receive: @escaping NtfyPollReceiver) async throws -> NtfyPollEnd {
+        try await receive(NtfyPollBatch(messages: []))
+        return NtfyPollEnd()
+    }
 
     func config() async throws -> NtfyServerConfig? {
         NtfyServerConfig(baseURL: server.string)
