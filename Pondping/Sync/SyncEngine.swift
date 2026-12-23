@@ -14,7 +14,7 @@ import Observation
 /// - **Catch-up.** One poll per subscription, `since=<last id>` (or `all` for
 ///   a topic that has never synced), upserted with `advancesSyncMarker: true`,
 ///   and repeated while the answer is cut short (#100).
-///   It runs when a server's live stream first connects, and on
+///   It runs when a server's live stream connects, again after a drop (#112), and on
 ///   pull-to-refresh (`refresh()`).
 /// - **Live.** While the app is active, one `NtfySubscription` per server on a
 ///   multi-topic URL (`/a,b,c/json`), as #6 asks. One connection per server
@@ -592,22 +592,31 @@ final class SyncEngine {
         _ events: AsyncStream<NtfySubscription.Event>
     ) async {
         let byTopic = Dictionary(topics.map { ($0.topic, $0.id) }, uniquingKeysWith: { first, _ in first })
-        var hasCaughtUp = false
+        // At first, and after every dropped connection.
+        var mayHaveGap = true
+        var isFirstConnection = true
 
         for await event in events {
             if Task.isCancelled { return }
             switch event {
             case .connected:
                 serverStates[server.id] = .live
-                // Every topic once per stream. A reconnect resumes from the
-                // last id it saw (`NtfySubscription`), so it only polls the
-                // topics that are still behind (#100). Not a refused one,
-                // which waits for a refresh.
-                if !hasCaughtUp { topics.forEach { markBehind($0.id) } }
-                let behind = hasCaughtUp
-                    ? topics.filter { topicsBehind[$0.id] != nil && topicProblems[$0.id] == nil }
-                    : topics
-                hasCaughtUp = true
+                // Every topic, after a drop too (#112). `NtfySubscription`
+                // resumes from the last id it saw, but ntfy caps that replay
+                // at the newest 10 MB and, unlike a poll, doesn't say what it
+                // left out. The poll starts at the marker, which live messages
+                // don't move until it's done.
+                //
+                // A reconnect with no drop before it (the stream's buffer
+                // overflowed, #70) only polls topics still behind (#100): a
+                // busy stream does that over and over. Not a refused topic on
+                // any reconnect, which waits for a refresh.
+                if mayHaveGap { topics.forEach { markBehind($0.id) } }
+                let behind = topics.filter {
+                    topicsBehind[$0.id] != nil && (isFirstConnection || topicProblems[$0.id] == nil)
+                }
+                isFirstConnection = false
+                mayHaveGap = false
                 if !behind.isEmpty {
                     _ = await catchUp(server, behind)
                     // Cancelled, a newer stream has its own catch-up to do.
@@ -634,6 +643,7 @@ final class SyncEngine {
                     markBehind(subscriptionID)
                 }
             case .disconnected(let error, _):
+                mayHaveGap = true
                 serverStates[server.id] = .reconnecting(SyncProblem(error))
             case .failed(let error):
                 let problem = SyncProblem(error)

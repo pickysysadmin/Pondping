@@ -194,13 +194,14 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     `isAwaitingCatchUp`; `Pondping/Sync/OutboxSender.swift` `drain`.
   - I6e A subscription's sync marker never moves past a message that wasn't fetched, except one ntfy left out
     of its answer. A poll Pondping cuts short (16 MiB, 60 s or 20,000 lines) says so and is carried on from its last event,
-    delete and clear events included, for at most `maxPollsPerCatchUp` (4) polls a catch-up. Until a topic has caught up since its stream connected, its live
+    delete and clear events included, for at most `maxPollsPerCatchUp` (4) polls a catch-up. Until a topic has caught up since its stream connected, or reconnected after a drop, its live
     messages are stored without moving the marker (#100). Not covered, because ntfy leaves them out of the
     answer: a scheduled message whose time is before the marker's, and the oldest messages of a replay over
     ntfy's own cap (10 MB a topic by default). When a poll's answer says so (`X-Messages-Truncated`), the topic
     carries a notice until the reader dismisses it, unless everything left out is from before the subscription
-    (#109). The live stream's replay after a reconnect has the same cap and no such header, so messages left out
-    there are still missed without a word (#112).
+    (#109). The live stream's replay has the same cap and no such header, so a reconnect after a drop polls every
+    topic (#112). The immediate reconnect after the stream's buffer overflows (#70) doesn't, so messages ntfy
+    leaves out of that replay are still missed without a word.
     Enforced: `Pondping/Networking/NtfyClient.swift` `poll`, `NtfyPoll`;
     `Pondping/Sync/SyncEngine.swift` `catchUp`, `topicsBehind`, `maxPollsPerCatchUp`, `runStream`;
     `Pondping/Sync/MissedMessages.swift` `note`, `dismiss`, `retain`;

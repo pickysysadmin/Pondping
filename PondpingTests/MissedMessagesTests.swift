@@ -8,7 +8,7 @@ import Testing
 @testable import Pondping
 
 /// ntfy leaves the oldest messages out of an answer over 10 MB, and the
-/// reader is told (#109).
+/// reader is told (#109), after a dropped stream too (#112).
 @MainActor
 @Suite("Missed messages", .serialized)
 struct MissedMessagesTests {
@@ -54,6 +54,59 @@ struct MissedMessagesTests {
         #expect(try await store.lastMessageID(for: alerts.id) == "new")
         // Nothing more to fetch, so it isn't carried on like a cut poll.
         #expect(StubURLProtocol.requests.count == 1)
+    }
+
+    // THREAT-MODEL I6e
+    @Test("#112: a reconnect after a drop polls from the marker, so what the stream's replay left out is noticed")
+    func reconnectAfterDropPolls() async throws {
+        let engine = makeEngine()
+        await engine.startLive()
+        stub.send(.connected)
+        #expect(await eventually { stub.polls.count == 1 })
+        stub.send(.message(ntfyEvent("before", time: fromNow(10))))
+        #expect(try await eventually { try await store.lastMessageID(for: alerts.id) == "before" })
+
+        let time = fromNow(500)
+        stub.pollHandler = { _ in [ntfyEvent("kept", time: time)] }
+        stub.dropsOldest = { _ in true }
+        stub.send(.disconnected(URLError(.networkConnectionLost), retryIn: .seconds(1)))
+        stub.send(.connected)
+        #expect(await eventually { missed.topics == [alerts.id] })
+        #expect(stub.polls.map(\.since) == [.all, .id("before")])
+        engine.stopLive()
+    }
+
+    // THREAT-MODEL I6e
+    @Test("#112: if the poll after a drop fails, the stream's replay doesn't move the marker past the gap")
+    func failedPollAfterDropHoldsTheMarker() async throws {
+        let engine = makeEngine()
+        await engine.startLive()
+        stub.send(.connected)
+        stub.send(.message(ntfyEvent("before", time: fromNow(10))))
+        #expect(try await eventually { try await store.lastMessageID(for: alerts.id) == "before" })
+
+        stub.pollHandler = { _ in throw URLError(.timedOut) }
+        stub.send(.disconnected(URLError(.networkConnectionLost), retryIn: .seconds(1)))
+        stub.send(.connected)
+        stub.send(.message(ntfyEvent("replayed", time: fromNow(500))))
+        #expect(try await eventually {
+            try await store.message(id: MessageID(subscriptionID: alerts.id, ntfyID: "replayed")) != nil
+        })
+        #expect(try await store.lastMessageID(for: alerts.id) == "before")
+        engine.stopLive()
+    }
+
+    @Test("#112: a reconnect with no drop, after the stream's buffer overflowed, doesn't poll")
+    func overflowDoesNotPoll() async throws {
+        let engine = makeEngine()
+        await engine.startLive()
+        stub.send(.connected)
+        #expect(await eventually { stub.polls.count == 1 })
+        stub.send(.connected)
+        stub.send(.message(ntfyEvent("live", time: fromNow(10))))
+        #expect(try await eventually { try await store.lastMessageID(for: alerts.id) == "live" })
+        #expect(stub.polls.count == 1)
+        engine.stopLive()
     }
 
     @Test("#109: a first catch-up counts only what was published after subscribing", arguments: [

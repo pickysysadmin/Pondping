@@ -464,7 +464,7 @@ struct SyncEngineTests {
 
         stub.send(.connected)
         #expect(await eventually { engine.state(for: server.id) == .live })
-        #expect(stub.polls.count == 2, "a reconnect resumes by itself and doesn't poll again")
+        #expect(await eventually { stub.polls.count == 4 }, "each topic catches up again after a drop (#112)")
     }
 
     @Test("A 403 on the stream finds the refused topic and reopens without it")

@@ -31,8 +31,9 @@ so it fails the server.
 each subscription's catch-up poll runs after the stream's `open` event. A message
 published between the two then lands in one or both, and upsert removes the duplicate.
 The other order leaves a window where a message is in neither. A reconnect after a drop
-doesn't poll again, because `NtfySubscription` already resumes from the last id it saw.
-Since #100 it does poll the topics whose catch-up hasn't succeeded yet.
+polls every topic again (#112, Eric's call on 2026-12-22). It used not to, because
+`NtfySubscription` resumes from the last id it saw, but ntfy caps that replay at 10 MB and
+doesn't say so on a stream (`61-sync-marker.md`).
 
 **When sync runs.**
 - `startLive()` runs at launch (from the root view's `.task`) and on `scenePhase ==

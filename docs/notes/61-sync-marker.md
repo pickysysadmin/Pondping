@@ -19,7 +19,7 @@ or 60 s, the next live message moved the marker past what was missed.
   answer is stored before the next is asked for, so only one is in memory. It stops early if the
   answer gets no further.
 - **`SyncEngine.topicsBehind`** holds the topics that haven't caught up since their stream
-  connected. Their live messages are stored and shown, but don't move the marker.
+  connected, or connected again after a drop (#112). Their live messages are stored and shown, but don't move the marker.
 - **What closes a gap:** a complete poll that started after the gap opened. A pull-to-refresh, a
   background refresh and a reconnect all retry. There's no timer. A refused topic (403 or 400)
   waits for a refresh, not a reconnect.
@@ -77,14 +77,22 @@ held back either: the topic would fetch the same 10 MB each time, against the vi
 **The carry-on above still covers** a poll cut at 60 s, and servers older than 2.28 or with a cap
 above our 16 MiB. A current server at its defaults normally stops short of our 16 MiB limit.
 
-### Not fixed: the live stream doesn't say it (#112)
+### The live stream doesn't say it (#112)
 
 A stream that reconnects with `since=<id>` gets the same capped replay **without the header**, checked
-on 2.38.3 the same day (single and multi-topic). Pondping can't tell, so a flood during a dropped
-connection, such as a Mac asleep, can still hide an alert. Polling every topic after each reconnect
-would show it, but `05-sync.md` decided against that poll, so it needs Eric's decision.
+on 2.38.3 the same day (single and multi-topic). So a flood during a dropped connection, such as a
+Mac asleep, hid an alert and showed no notice.
+
+- **Every reconnect after a drop now polls each topic** from its marker, as the first connection does.
+  Until that poll is done, replayed and live messages don't move the marker. This reverses a decision
+  in `05-sync.md`; Eric approved it on 2026-12-22.
+- **The cost** is one poll a topic for each drop, usually with a near-empty answer. There's no exception
+  for a short drop: a dead connection can go unnoticed for a while, so its real length isn't known.
+- **Not covered:** the immediate reconnect after the stream's buffer overflows (#70, `38-floods.md`).
+  A busy stream does that over and over, and a poll each time would add to the load. If more than 10 MB
+  arrives on a topic while sync is that far behind, the oldest is still missed without a word.
 
 ## Tests
 
 `SyncMarkerTests`, named after the findings. The threat model gained **I6e**.
-`MissedMessagesTests` (unit and UI) covers #109.
+`MissedMessagesTests` (unit and UI) covers #109 and #112.
