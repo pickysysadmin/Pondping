@@ -22,7 +22,8 @@ Six findings of audit 4 in Add Server, Subscribe and Import from Account.
   just before its first write, and past that it finishes, so nothing is left
   half saved. A cancelled import keeps the topics it had already added.
 - **Subscribing to a topic that's already there doesn't rename it**
-  (X-91f6a6d93a). A link's name applies only to a topic it adds.
+  (X-91f6a6d93a). A link's name applies only to a topic it adds. Since #127 the store does this
+  (`addSubscription`'s `displayName`), for the account import too.
 
 ## Tests
 

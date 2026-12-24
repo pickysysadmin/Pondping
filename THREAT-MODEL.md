@@ -149,10 +149,13 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     from polls. Enforced: `Pondping/Networking/NtfyClient.swift` `decodePoll`, `poll`.
   - I5 A streamed message is filed only under the subscription on that server whose topic it names, and a
     server's `message_delete` or `message_clear` touches only that subscription's rows. A server's message
-    times decide how far Mark All as Read marks only that subscription: each topic has its own cutoff (#83).
+    times decide how far Mark All as Read marks only that subscription: each topic has its own cutoff (#83). The
+    message list's Mark All marks only what it read for the scope and muted-topics rule on screen: after the scope
+    changes, while the new one loads, or if that load fails or is cancelled, it marks nothing, and an open
+    confirmation marks no more than was listed when it opened (#127).
     Enforced: `Pondping/Sync/SyncEngine.swift` `runStream` (`byTopic`), `apply(_:to:advancesSyncMarker:)`;
     `Pondping/Persistence/SwiftDataStore.swift` `readCutoffs`, `markAllRead`;
-    `Pondping/Features/Messages/MessageListModel.swift` `load`;
+    `Pondping/Features/Messages/MessageListModel.swift` `load`, `markAllChoice`, `markAllRead`;
     `Pondping/Features/Messages/AllReadMarker.swift` `markAllRead`.
   - I6 The `Authorization` header carries only the credentials of the client's own server. Enforced:
     `Pondping/Networking/NtfyClient.swift` `makeRequest`.
@@ -168,7 +171,10 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     `withBoundedChunks`), and so do a server's catch-up, a clear or delete, a push check's steps and an automatic
     download (`withDeadline`) (#81). Storing an answer goes in calls of at most `storeChunk` (500) events and stops
     between them when cancelled, and a server's stream reloads the panes at most every `arrivalInterval` (250 ms)
-    (#105). The relay counts as a server here: the panes' reload and the return to the front don't wait for it, a
+    (#105). A stream's own catch-up has the server's deadline too, so a topic that fills it can't hold back the
+    server's live messages any longer, and the retry that follows starts from a different topic each time. Mark as
+    Read on a notification waits 5 s for its clear and leaves the rest queued (#127). The relay counts as a server
+    here: the panes' reload and the return to the front don't wait for it, a
     wait for a registration ends when its caller is cancelled, and an old relay's `DELETE` doesn't hold up the
     relay in use (#102).
     Accepted delay: iOS's background refresh takes its steps in turn within about 30 s, so a server that stalls can
@@ -179,7 +185,8 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     `Pondping/Sync/ServerLanes.swift` `run`; `Pondping/Networking/BoundedRead.swift` `boundedData`,
     `withBoundedChunks`, `WorkLimit`; `Pondping/Networking/NtfyClient.swift` `pollWork`;
     `Pondping/Networking/Deadline.swift` `withDeadline`; `Pondping/Sync/SyncEngine.swift` `performRefresh`,
-    `catchUpWithinDeadline`, `shortDeadline`, `apply`, `storeChunk`; `Pondping/Sync/OutboxSender.swift` `send`,
+    `catchUpWithinDeadline`, `runStream`, `retryCatchUp`, `shortDeadline`, `apply`, `storeChunk`;
+    `Pondping/App/AppEnvironment.swift` `markReadSendLimit`; `Pondping/Sync/OutboxSender.swift` `send`,
     `drain`; `Pondping/Push/PushHealthCheck.swift` `perform`; `Pondping/Attachments/AttachmentDownloader.swift`
     `startOrExtendSweep`; `Pondping/App/AppEnvironment.swift` `didBecomeActive`, `arrivalReload`;
     `Pondping/Sync/BackgroundRefresh.swift` `relayLimit`, `outboxLimit`; `Pondping/Push/PushRegistrar.swift`
@@ -346,7 +353,8 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   - I16c An attachment file outside `Attachments/`, or one no message points to, doesn't stay (#101): a download's
     temporary file is deleted unless it was installed, and a notification image's copy unless the notification took
     it; what a killed process left goes when the app next launches or the extension next starts on a push (files
-    over five minutes old there); and an update that replaces or drops an attachment deletes the old file. Enforced:
+    over five minutes old there; not a launch whose store didn't open, G7); and an update that replaces or drops an
+    attachment deletes the old file. Enforced:
     `Pondping/Attachments/AttachmentTemporaryFiles.swift` `withCopy`, `removeLeftovers`;
     `Pondping/Attachments/AttachmentDownloader.swift` `attempt`, `removeOrphans`, `removeFiles`;
     `Pondping/Push/PushAttachmentLoader.swift` `load`, `attach`;
@@ -443,9 +451,10 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   - I28 Topics from the server's account (`GET /v1/account`) are offered only when their `base_url` has the
     added address's scheme, host and port; at most 500 entries are read, each topic passes I2, a display name
     is cut to 128 characters, nothing in an entry creates a server or chooses a host, and none is subscribed
-    without the reader's tap (#79). Enforced: `Pondping/Networking/NtfyServer.swift` `NtfyAccount.topics(on:)`,
+    without the reader's tap (#79). A name from a link or an account names only a topic that the subscribe or
+    import adds, never one already there (#127). Enforced: `Pondping/Networking/NtfyServer.swift` `NtfyAccount.topics(on:)`,
     `NtfyAccount.init(from:)`, `ForeignName`; `Pondping/Features/Subscriptions/SubscriptionManager.swift`
-    `accountImport`, `importTopics`.
+    `accountImport`, `importTopics`, `subscribe`; `Pondping/Persistence/SwiftDataStore.swift` `addSubscription`.
 - sinks: server and subscription creation, the requests Test, Add and Subscribe make.
 
 ### S6 Credentials, shared container and platform boundary
@@ -495,7 +504,8 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   - I26b A change to the topics that the relay in use hasn't accepted, a removal above all, is sent by the next
     launch, return to the front or background refresh, also after the process ended (#125). Only a launch sends
     before the end of a capacity wait (#37). One the relay called a bug isn't owed (#102): the next launch
-    sends it, a background one included, and so does a refresh with no success in 7 days. Enforced:
+    sends it, a background one included, and so does a refresh with no success in 7 days. A launch whose store didn't
+    open sends no registration at all (G7). Enforced:
     `Pondping/Push/PushRegistrar.swift` `needsRegistration`, `retryIfDue`; `Pondping/Push/RelayRecords.swift`
     `isSendOwed`, `willRegister`.
   - I27 Relay requests use an ephemeral session with no cookies, cache or credential storage (#97), to an `http`/`https` URL with no
@@ -578,3 +588,10 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   `Pondping/Persistence/Snapshots.swift` `MessageQuery`; `scripts/check-fetch-rules.sh` (run by
   scripts/run-tests.sh before every unit run) fails on a `FetchDescriptor` without a limit, the helper or a
   `// fetch-rule:` reason, and on a reason that says "normally" or "usually".
+- G7 A launch whose store didn't open removes nothing on the strength of its empty stand-in, and the reader is told.
+  Attachment files go to a scratch folder, so the App Group's aren't swept; critical-alert opt-ins, the saved
+  reading position, the missed-message notices and push check results are left as they are; the relay gets no `PUT`
+  (an old relay's `DELETE` still goes); and the badge and delivered notifications aren't touched (#127). Enforced:
+  `Pondping/App/AppEnvironment.swift` `startupFailure`, `fallbackAttachmentRoot`, `criticalAlertTopicsToKeep`;
+  `Pondping/Features/Settings/SettingsStoring.swift` `ReadOnlySettingsStore`; `Pondping/Push/PushRegistrar.swift`
+  `leavesRegistrationAlone`.

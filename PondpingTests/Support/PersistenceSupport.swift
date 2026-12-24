@@ -141,3 +141,21 @@ nonisolated enum TestDate {
         reference.addingTimeInterval(-days * 86_400)
     }
 }
+
+extension MessageListModel {
+    /// The bar's Mark All as Read opened and confirmed at once.
+    @MainActor
+    func markAllRead() async {
+        guard let choice = markAllChoice else { return }
+        await markAllRead(choice)
+    }
+}
+
+extension AllReadMarker {
+    /// `list`'s Mark All as Read opened and confirmed at once.
+    @MainActor
+    func markOpenListRead(_ list: MessageListModel) async {
+        guard let choice = list.markAllChoice else { return }
+        await markOpenListRead(choice)
+    }
+}

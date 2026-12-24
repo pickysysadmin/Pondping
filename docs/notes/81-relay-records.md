@@ -50,8 +50,9 @@ store change is already compared.
   token ends every saved wait, as before.
 - **An old relay's `DELETE` no longer waits for this launch's token** when the relay in use is settled. It
   names a saved one. The order after a move is the same: `PUT` first.
-- **Not with the empty store that stands in when the real one won't open.** It has no topics, so the
-  comparison would have taken every topic off the relay. A launch in front still sends then (#127).
+- **Not with the empty store that stands in when the real one won't open** (from the front too since #127,
+  `83-audit-5-small-fixes.md`). It has no topics, so the
+  comparison would have taken every topic off the relay. A launch in front sent then, which #127 stopped.
 - **Another `4xx` isn't owed**, as #102 decided. If an earlier `PUT` in the same send had no answer, the
   topics count as unknown, so the next store change sends whatever the set is.
 

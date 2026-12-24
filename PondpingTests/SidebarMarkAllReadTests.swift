@@ -208,7 +208,7 @@ struct SidebarMarkAllReadTests {
         setup.list.setScope(.subscription(setup.quiet.id))
         await setup.list.load()
 
-        await setup.marker.markOpenListRead()
+        await setup.marker.markOpenListRead(setup.list)
 
         #expect(try await setup.unread(setup.quiet) == 0)
         #expect(setup.sidebar.topic(id: setup.quiet.id)?.unreadCount == 0)

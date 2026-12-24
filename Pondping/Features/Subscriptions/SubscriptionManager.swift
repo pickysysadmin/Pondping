@@ -245,16 +245,14 @@ final class SubscriptionManager {
         let stored = server.authKind == .none ? nil : (try? credentials.load(for: url)) ?? nil
         try await lanes.run(serverID) { _ = try await self.checkAccess(to: topic, on: url, credentials: stored) }
 
-        let isNew = try await !subscriptions.subscriptions().contains { $0.serverID == serverID && $0.topic == topic }
         // `checkAccess` lets a failed request through, and a cancelled one
         // looks like that.
         try Task.checkCancellation()
-        let subscription = try await subscriptions.addSubscription(topic: topic, serverID: serverID)
-        if let displayName, isNew {
-            try await subscriptions.rename(subscriptionID: subscription.id, to: displayName)
-        }
+        let subscription = try await subscriptions.addSubscription(
+            topic: topic, serverID: serverID, displayName: displayName
+        )
         sync.didSubscribe([subscription], serverID: serverID)
-        return try await subscriptions.subscription(id: subscription.id) ?? subscription
+        return subscription
     }
 
     /// Whether the topic can be read with this sign-in, for Add Server opened
@@ -365,7 +363,8 @@ final class SubscriptionManager {
 
     /// Subscribes to the topics the reader ticked, each the way a typed one
     /// is: the topic rule, the access check (a 401 or 403 skips that topic
-    /// and is reported), and the account's display name as the local name.
+    /// and is reported), and the account's display name as the local name of
+    /// a topic this adds.
     /// They catch up together and the server's stream reconnects once.
     ///
     /// The access checks share one deadline, as long as a single subscribe's
@@ -403,11 +402,10 @@ final class SubscriptionManager {
                     }
                 }
                 if Task.isCancelled || lanes.isClosed(serverID) { break }
-                let subscription = try await subscriptions.addSubscription(topic: entry.topic, serverID: serverID)
-                if let name = entry.displayName?.text {
-                    try await subscriptions.rename(subscriptionID: subscription.id, to: name)
-                }
-                added.append(subscription)
+                // A topic added since the list was read keeps its name (#127).
+                added.append(try await subscriptions.addSubscription(
+                    topic: entry.topic, serverID: serverID, displayName: entry.displayName?.text
+                ))
             } catch {
                 // The server was removed, so there's nothing to import into.
                 if Task.isCancelled || lanes.isClosed(serverID) { break }

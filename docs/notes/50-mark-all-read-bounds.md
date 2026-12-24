@@ -23,7 +23,9 @@ Now the cutoff is **one date per topic**, `ReadCutoffs`:
   topic's marker to its newest message at or before it. It replaces both
   `markAllRead(in:includingMuted:through:)` and `markAllRead(inSubscriptions:through:)`.
   The scope and the muted rule live in which topics the cutoffs name.
-- **The list** keeps the cutoffs from its load in place of `scopeNewestTime`. **The
+- **The list** keeps the cutoffs from its load in place of `scopeNewestTime`. (**Changed by #127**,
+  `83-audit-5-small-fixes.md`: it keeps them with the scope they were read for, and the confirmation takes them
+  as it opens.) **The
   sidebar** reads them at the tap, for a server by merging each of its topics'.
 
 A server's own times still decide how far its own topic is marked, as they always did

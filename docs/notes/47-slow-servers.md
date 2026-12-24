@@ -59,7 +59,8 @@ server with twenty topics:
   hold up to 16 MB in memory (#48). Since #114 a poll is stored as it arrives
   (`71-streamed-polls.md`) and servers run side by side (`72-server-lanes.md`). Eric approved
   replacing the rule on 2026-12-22.
-  The catch-up after a subscribe skipped this until #91 (`54-subscribe-without-waiting.md`).
+  The catch-up after a subscribe skipped this until #91 (`54-subscribe-without-waiting.md`), and the
+  stream's own until #127 (`83-audit-5-small-fixes.md`).
 - **Attachments:** automatic downloads get `AttachmentDownloader.automaticDeadline`:
   a minute plus `maxBytes` at 256 KB/s, never past 30 minutes. Each server's files
   download beside other servers' (#114). The file shows "The server sent it too

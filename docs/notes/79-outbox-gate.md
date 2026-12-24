@@ -42,7 +42,8 @@ path that forgets the rule sends nothing.
 - **A gap during a catch-up wins.** Each poll takes a ticket first, and one from before the gap opens
   nothing.
 - **During the stream's own catch-up nothing opens until all its topics are done**, because what the
-  stream brings meanwhile isn't read yet.
+  stream brings meanwhile isn't read yet. With the server's deadline on that catch-up (#127), the ones done
+  open when it's over, however it ended, and the cut-off ones stay closed.
 
 ## It can't stay closed for good
 

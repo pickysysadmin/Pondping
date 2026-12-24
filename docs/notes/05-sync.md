@@ -42,7 +42,8 @@ doesn't say so on a stream (`61-sync-marker.md`).
   Mac window losing focus) keeps the streams, so a glance doesn't cost a reconnect and
   a poll.
 - `refresh()` comes from pull-to-refresh on iOS, and from the toolbar button and ⌘R
-  on the Mac. It polls every subscription and reopens any stream that had given up. A
+  on the Mac. It polls every subscription and reopens any stream that had given up, or whose topics
+  have changed because a refusal cleared (#127). A
   second refresh while one is running waits for it instead of polling twice.
 - There's no separate launch refresh. The first `open` triggers the catch-up, which
   is how missed messages arrive after a relaunch.

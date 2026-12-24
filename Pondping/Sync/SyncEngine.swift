@@ -111,6 +111,9 @@ final class SyncEngine {
     @ObservationIgnored private let clock = ContinuousClock()
 
     private var streamTasks: [UUID: Task<Void, Never>] = [:]
+    /// The topics each server's stream was last opened with: all but those
+    /// refused then (#127).
+    @ObservationIgnored private var openedTopics: [UUID: Set<UUID>] = [:]
     /// Which topics' queued clears and deletes may go out (#123).
     @ObservationIgnored private var gate = OutboxGate()
     /// Each server's topics whose stream is connected and being read, once the
@@ -289,13 +292,22 @@ final class SyncEngine {
         await didChangeStore()
 
         // A pull-to-refresh is how the reader says "try again", so a stream
-        // that had given up gets another go. From a fresh read (#103,
+        // that had given up gets another go, and so does one whose topics
+        // aren't the ones to stream any more: a poll that got through clears a
+        // topic's 403, but the open stream still leaves it out, so it looked
+        // healthy and got nothing live (#127, X-e53574e9e9). Only a refresh
+        // does this, so a server that alternates 403 and 200 costs a reopen a
+        // refresh, not a loop. From a fresh read (#103,
         // F-e10a5ff42f): a server removed during the polls above has no stream
         // either, and used to get a new one from the old list. This also
         // forgets the state such a server was given above.
         guard let (current, topics) = await loadSubscriptions(), isLive else { return }
-        for server in current where streamTasks[server.id] == nil || state(for: server.id).isFailed {
-            openStream(server, topics.filter { $0.serverID == server.id })
+        for server in current {
+            let own = topics.filter { $0.serverID == server.id }
+            guard streamTasks[server.id] == nil || state(for: server.id).isFailed
+                    || openedTopics[server.id] != Set(streamable(own).map(\.id))
+            else { continue }
+            openStream(server, own)
         }
     }
 
@@ -352,14 +364,19 @@ final class SyncEngine {
     /// `catchUp`, cut off at `limit` (#81). A server that runs out is
     /// unreachable as far as the sidebar is concerned, unless the limit was
     /// background refresh's short one.
+    ///
+    /// Each topic that's done is released at once, so one cut off here keeps
+    /// only its own rows waiting, and the rest don't wait for the slowest. A
+    /// stream's own catch-up passes `settled` and releases them itself, later.
     private func catchUpWithinDeadline(
-        _ server: ServerSnapshot, _ topics: [SubscriptionSnapshot], limit: Duration, isShort: Bool
+        _ server: ServerSnapshot, _ topics: [SubscriptionSnapshot], limit: Duration, isShort: Bool,
+        settled: (@MainActor @Sendable (SettledTopic) -> Void)? = nil
     ) async -> CatchUpOutcome {
         do {
             let problem = try await withDeadline(limit) {
-                // As each topic is done, so one cut off here keeps only its
-                // own rows waiting, and the rest don't wait for the slowest.
-                await self.catchUp(server, topics) { self.release([$0], on: server.id) }
+                await self.catchUp(server, topics) { topic in
+                    if let settled { settled(topic) } else { self.release([topic], on: server.id) }
+                }
             }
             return Task.isCancelled ? .cutShort : problem.map(CatchUpOutcome.failed) ?? .finished
         } catch {
@@ -605,6 +622,7 @@ final class SyncEngine {
         stopRetrying(serverID)
         stopListening(serverID)
         guard let server = try? await subscriptions.server(id: serverID) else {
+            openedTopics[serverID] = nil
             serverStates[serverID] = nil
             slowCatchUps[serverID] = nil
             return
@@ -632,7 +650,8 @@ final class SyncEngine {
         // Refused earlier, and only a refresh asks again, so nothing below
         // would ever let these go.
         release(topics.filter { topicProblems[$0.id] == .forbidden }.map { refusal(of: $0.id) }, on: server.id)
-        let streamed = topics.filter { topicProblems[$0.id] != .forbidden }
+        let streamed = streamable(topics)
+        openedTopics[server.id] = Set(streamed.map(\.id))
         let api = streamed.isEmpty ? nil : api(for: server)
         guard let api else {
             // Said, not left looking idle: nothing would ever arrive (#121).
@@ -652,6 +671,11 @@ final class SyncEngine {
         }
     }
 
+    /// The topics a stream is opened with: all but the refused ones.
+    private func streamable(_ topics: [SubscriptionSnapshot]) -> [SubscriptionSnapshot] {
+        topics.filter { topicProblems[$0.id] != .forbidden }
+    }
+
     // MARK: - The outboxes' gate (#123)
 
     /// Whether a topic's queued read clears and server deletes wait for now.
@@ -666,6 +690,12 @@ final class SyncEngine {
     /// meanwhile, because the reader came back, does.
     func backgroundRefreshDidEnd() {
         gate.closeExpiring()
+    }
+
+    /// What a catch-up settled, gathered to be released together.
+    @MainActor
+    private final class SettledTopics {
+        var all: [SettledTopic] = []
     }
 
     /// A topic whose queued rows needn't wait for more of its messages.
@@ -730,7 +760,14 @@ final class SyncEngine {
                 try? await sleep(retryDelays[min(attempt, retryDelays.count - 1)])
                 attempt += 1
                 guard !Task.isCancelled, let self else { return }
-                let owed = self.owed(topics)
+                var owed = self.owed(topics)
+                // From a different topic each time, so one that fills the
+                // server's deadline can't keep the ones after it from ever
+                // being polled (#127).
+                if !owed.isEmpty {
+                    let first = attempt % owed.count
+                    owed = Array(owed[first...] + owed[..<first])
+                }
                 var outcome = CatchUpOutcome.finished
                 if !owed.isEmpty {
                     outcome = await catchUpWithinDeadline(server, owed, limit: serverDeadline, isShort: false)
@@ -790,10 +827,18 @@ final class SyncEngine {
                 }
                 isFirstConnection = false
                 mayHaveGap = false
-                var settled: [SettledTopic] = []
+                // Kept until the pass is over, unlike a refresh's (#123).
+                let settled = SettledTopics()
                 if !behind.isEmpty {
                     let started = clock.now
-                    _ = await catchUp(server, behind) { settled.append($0) }
+                    // With a server's deadline (#127, X-588bfb5c95): no event
+                    // is taken until this returns, so one flooded topic held
+                    // back every other topic's live messages for minutes. A
+                    // topic cut off stays in `topicsBehind`, so its marker
+                    // doesn't move, and `retryCatchUp` below takes it up.
+                    _ = await catchUpWithinDeadline(server, behind, limit: serverDeadline, isShort: false) {
+                        settled.all.append($0)
+                    }
                     // Cancelled, a newer stream has its own catch-up to do.
                     if !Task.isCancelled {
                         // A few topics' time says nothing about the rest (#111).
@@ -807,7 +852,10 @@ final class SyncEngine {
                     // brought during the catch-up is still waiting to be read.
                     streamedTopics[server.id] = Set(topics.map(\.id))
                     // And the refused ones, which a reconnect doesn't poll.
-                    release(settled + topics.filter { topicProblems[$0.id] != nil }.map { refusal(of: $0.id) }, on: server.id)
+                    release(
+                        settled.all + topics.filter { topicProblems[$0.id] != nil }.map { refusal(of: $0.id) },
+                        on: server.id
+                    )
                     retryCatchUp(server, topics)
                 }
                 if !behind.isEmpty { await didChangeStore() }

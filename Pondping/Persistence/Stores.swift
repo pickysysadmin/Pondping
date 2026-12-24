@@ -50,7 +50,12 @@ nonisolated protocol SubscriptionStore: Sendable {
 
     /// Adds a topic to a server, or returns the existing subscription to it. A
     /// new subscription goes to the end of the sidebar.
-    func addSubscription(topic: String, serverID: UUID) async throws -> SubscriptionSnapshot
+    ///
+    /// `displayName` names only a subscription this call adds, so a link's or
+    /// an account's name never replaces the reader's (X-91f6a6d93a,
+    /// F-e44f590a26). In the same call, so nothing can subscribe between a
+    /// check and the rename (#127).
+    func addSubscription(topic: String, serverID: UUID, displayName: String?) async throws -> SubscriptionSnapshot
 
     /// Deletes the subscription and its messages.
     @discardableResult
@@ -66,6 +71,12 @@ nonisolated protocol SubscriptionStore: Sendable {
     /// Rewrites the sidebar order to match `ids`. Subscriptions it leaves out
     /// keep their relative order after the ones it names.
     func reorderSubscriptions(_ ids: [UUID]) async throws
+}
+
+extension SubscriptionStore {
+    func addSubscription(topic: String, serverID: UUID) async throws -> SubscriptionSnapshot {
+        try await addSubscription(topic: topic, serverID: serverID, displayName: nil)
+    }
 }
 
 // MARK: - Messages

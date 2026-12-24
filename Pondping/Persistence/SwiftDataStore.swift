@@ -222,7 +222,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         )).map(\.snapshot)
     }
 
-    func addSubscription(topic: String, serverID: UUID) throws -> SubscriptionSnapshot {
+    func addSubscription(topic: String, serverID: UUID, displayName: String?) throws -> SubscriptionSnapshot {
         guard NtfyTopic.isValid(topic) else { throw PersistenceError.invalidTopic(topic) }
         guard try fetchServer(serverID) != nil else { throw PersistenceError.serverNotFound(serverID) }
 
@@ -236,6 +236,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
 
         let nextOrder = (try fetchSubscriptions().last?.sortOrder ?? -1) + 1
         let subscription = Subscription(serverID: serverID, topic: topic, sortOrder: nextOrder)
+        subscription.customDisplayName = Self.storedName(displayName)
         modelContext.insert(subscription)
         try modelContext.save()
         return subscription.snapshot
@@ -255,9 +256,14 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
 
     func rename(subscriptionID: UUID, to name: String?) throws {
         let subscription = try requireSubscription(subscriptionID)
-        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines)
-        subscription.customDisplayName = (trimmed?.isEmpty ?? true) ? nil : trimmed
+        subscription.customDisplayName = Self.storedName(name)
         try modelContext.save()
+    }
+
+    /// A local name as it's kept: trimmed, and nil when that leaves nothing.
+    private static func storedName(_ name: String?) -> String? {
+        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (trimmed?.isEmpty ?? true) ? nil : trimmed
     }
 
     func setMuted(_ isMuted: Bool, subscriptionID: UUID) throws {

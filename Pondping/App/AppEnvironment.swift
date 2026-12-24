@@ -53,6 +53,12 @@ final class AppEnvironment {
             .appending(path: "Pondping.store")
     }
 
+    /// Attachments for a launch whose store didn't open (#127): a scratch
+    /// folder, so its empty stand-in can't reach the real files.
+    private static var fallbackAttachmentRoot: URL {
+        URL.temporaryDirectory.appending(path: "PondpingFallbackAttachments", directoryHint: .isDirectory)
+    }
+
     /// Attachments for a test launch: a scratch folder, emptied at launch, so
     /// a run never writes into the App Group container (#10).
     private static var testAttachmentRoot: URL {
@@ -162,7 +168,17 @@ final class AppEnvironment {
     /// substituted. Surfaced rather than swallowed: running on a store that
     /// vanishes at quit would otherwise look like a sync bug forever. #5 shows
     /// it.
+    ///
+    /// The stand-in is empty, so nothing that removes what the store has no
+    /// row for may run while this is set (#127, X-2a73824d0e): attachment
+    /// files, critical-alert opt-ins, the relay's topics, delivered
+    /// notifications, the badge and what's saved about topics all belong to
+    /// the store that didn't open.
     let startupFailure: String?
+    /// Sets the badge and takes away the notifications of messages that are
+    /// read or gone. Nil when this launch mustn't (`startupFailure`, and test
+    /// runs).
+    private let badge: (@MainActor () async -> Void)?
 
     /// The latest `open(subscription:messageID:)`, for `RootView` to act on.
     private(set) var openRequest: OpenMessageRequest?
@@ -229,7 +245,9 @@ final class AppEnvironment {
         defaultsSuite: String? = nil,
         tips: (any TipStoring)? = nil,
         makeAPI: NtfyAPIFactory? = nil,
-        makePush: (@MainActor (SwiftDataStore) -> PushRegistrar)? = nil
+        makePush: (@MainActor (SwiftDataStore) -> PushRegistrar)? = nil,
+        attachmentFiles injectedFiles: AttachmentFiles? = nil,
+        updateBadge injectedBadge: (@MainActor () async -> Void)? = nil
     ) {
         let arguments = ProcessInfo.processInfo.arguments
         let uiTesting = arguments.contains(Self.uiTestingArgument)
@@ -282,7 +300,10 @@ final class AppEnvironment {
 
         let storage = defaultsSuite.flatMap(UserDefaultsSettingsStore.init(suiteName:))
             ?? Self.settingsStore(scratch: uiTesting || Self.isHostingTests)
-        let readingSession = ReadingSessionStore(storage: storage)
+        // For what's saved about the store's topics: still read, but left as it
+        // is when the empty stand-in would rewrite it (#127).
+        let topicStorage: any SettingsStoring = failure == nil ? storage : ReadOnlySettingsStore(storage)
+        let readingSession = ReadingSessionStore(storage: topicStorage)
         self.readingSession = readingSession
         let pushEnabled = !uiTesting && !Self.isHostingTests
         self.isPushEnabled = pushEnabled
@@ -293,6 +314,8 @@ final class AppEnvironment {
         self.settings = settings
         let push = makePush?(store)
             ?? PushRegistrar(subscriptions: store, relayURL: { settings.relayURL }, storage: storage)
+        // An empty store's topics would unregister every real one (#125, #127).
+        if failure != nil { push.leavesRegistrationAlone = true }
         let usesRelay = pushEnabled || makePush != nil
         self.usesRelay = usesRelay
         // The empty store that stands in for one that won't open has no topics,
@@ -322,6 +345,16 @@ final class AppEnvironment {
         )
         let menuBar = MenuBarModel(subscriptions: store, messages: store)
         self.menuBar = menuBar
+        let badge: (@MainActor () async -> Void)? = if failure != nil {
+            nil
+        } else if let injectedBadge {
+            injectedBadge
+        } else if pushEnabled {
+            { await Self.updateBadge(store: store) }
+        } else {
+            nil
+        }
+        self.badge = badge
 
         // A test run gets neither the Keychain nor the network. The Keychain
         // outlives installs and is shared by every launch on a simulator
@@ -354,14 +387,15 @@ final class AppEnvironment {
             // An unsubscribed topic, or a removed server's, drops its critical
             // alerts opt-in (#15). Only after a good load: a failed one has
             // no topics to compare against.
+            // Nor after the store didn't open, when "none" is the stand-in's.
             if let topics = Self.criticalAlertTopicsToKeep(
-                sections: sidebar.sections, loadFailure: sidebar.loadFailure
+                sections: sidebar.sections, loadFailure: failure ?? sidebar.loadFailure
             ) {
                 criticalAlertPreferences.retainCriticalAlertTopics(topics)
             }
             await messageList.load()
             if settings.showsMenuBarExtra { await menuBar.load() }
-            if pushEnabled { await Self.updateBadge(store: store) }
+            await badge?()
             // Never awaited (#102, F-910324437d): the relay decides how long
             // this takes, up to minutes, and every refresh, stream and
             // subscribe waits for this reload.
@@ -375,7 +409,15 @@ final class AppEnvironment {
         // The live-store test keeps its files next to its store, which its
         // reset removes. Every other test launch gets the scratch folder.
         let attachmentFiles: AttachmentFiles?
-        if liveStore {
+        if failure != nil {
+            // Never the real folder: every file in it would look like an
+            // orphan to the empty store's launch sweep (#127, X-2a73824d0e).
+            // A scratch one, so downloads still work until the quit.
+            try? FileManager.default.removeItem(at: Self.fallbackAttachmentRoot)
+            attachmentFiles = AttachmentFiles(root: Self.fallbackAttachmentRoot)
+        } else if let injectedFiles {
+            attachmentFiles = injectedFiles
+        } else if liveStore {
             attachmentFiles = AttachmentFiles(root: Self.liveStoreFile.deletingLastPathComponent())
         } else if uiTesting || Self.isHostingTests {
             try? FileManager.default.removeItem(at: Self.testAttachmentRoot)
@@ -415,7 +457,7 @@ final class AppEnvironment {
             didChangeStore: reload
         )
         self.pruner = pruner
-        let missedMessages = MissedMessages(storage: storage)
+        let missedMessages = MissedMessages(storage: topicStorage)
         self.missedMessages = missedMessages
         let sync = SyncEngine(
             subscriptions: store,
@@ -497,7 +539,7 @@ final class AppEnvironment {
             push: push,
             store: store,
             credentials: credentials,
-            storage: storage,
+            storage: topicStorage,
             lanes: lanes,
             pushEnabled: pushEnabled,
             uiTestOutcome: uiTesting ? Self.uiTestPushCheckOutcome(arguments) : nil
@@ -613,7 +655,7 @@ final class AppEnvironment {
             await push.refreshAuthorization()
             AppDelegate.registerForRemoteNotifications()
         }
-        await Self.updateBadge(store: store)
+        await badge?()
     }
 
     private static func tokenHandler(_ push: PushRegistrar) -> (PushTokenBroker.Event) -> Void {
@@ -670,6 +712,10 @@ final class AppEnvironment {
 
     // MARK: - Notification responses (#13)
 
+    /// How long Mark as Read on a notification waits for its clear to go
+    /// (#127). A variable so a test can use a short one.
+    var markReadSendLimit: Duration = .seconds(5)
+
     func handle(_ event: NotificationRouter.Event) async {
         switch event {
         case .open(let id):
@@ -690,7 +736,12 @@ final class AppEnvironment {
             // would send it (#28). Usually it waits for the next catch-up, in
             // the background or on opening the app (#123): what this device
             // hasn't fetched may include an update to the same message.
-            await readSync.send()
+            //
+            // Not for long (#127, F-c58bb4623e): the system waits for this
+            // response, and a server taking just under `sendDeadline` over
+            // each queued clear held it for as long as the queue. The drain
+            // carries on, and what it doesn't send stays queued.
+            await waitUnlessCancelled(for: Task { await readSync.send() }, atMost: markReadSendLimit)
         case .view(let id, let index):
             guard let message = try? await store.message(id: id) else { return }
             let actions = NotificationActions.viewActions(message.actions)
@@ -814,7 +865,7 @@ final class AppEnvironment {
         await sidebar.load()
         await messageList.load()
         await refreshMenuBar()
-        await Self.updateBadge(store: store)
+        await badge?()
         pushCheck.checkExtensionArrival()
         attachments.requestSweep()
     }
@@ -869,8 +920,7 @@ final class AppEnvironment {
     /// marking all as read didn't, so the Dock kept the old number until the
     /// next message arrived.
     func refreshBadge() async {
-        guard isPushEnabled else { return }
-        await Self.updateBadge(store: store)
+        await badge?()
     }
 
     /// The icon's badge: unread messages outside muted topics (ntfy-ios PR

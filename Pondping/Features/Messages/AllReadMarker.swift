@@ -47,9 +47,10 @@ final class AllReadMarker {
     }
 
     /// Pane 2's own, after its confirmation. The cutoff is the newest message
-    /// the list had loaded, which is what the reader was looking at.
-    func markOpenListRead() async {
-        await messageList.markAllRead()
+    /// the list had loaded when the confirmation opened, which is what the
+    /// reader was looking at (#127).
+    func markOpenListRead(_ choice: MessageListModel.MarkAllChoice) async {
+        await messageList.markAllRead(choice)
         await sidebar.load()
     }
 

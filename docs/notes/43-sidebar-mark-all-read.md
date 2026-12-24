@@ -31,7 +31,8 @@ first.
 `AllReadMarker` (`Features/Messages/AllReadMarker.swift`, owned by
 `AppEnvironment`) is the only way in. (Since #94 the Home Screen
 icon's menu uses it too: `55-icon-quick-action.md`.) Pane 2's button calls
-`markOpenListRead()`, and the sidebar calls `markAllRead(_:)` with a
+`markOpenListRead(_:)` (since #127 with the `MarkAllChoice` its confirmation took as it opened,
+`83-audit-5-small-fixes.md`), and the sidebar calls `markAllRead(_:)` with a
 `MarkAllReadTarget` (`.scope` for a topic or inbox, `.server`). Both end the
 same way:
 

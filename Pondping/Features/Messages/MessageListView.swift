@@ -31,7 +31,9 @@ struct MessageListView: View {
     @Binding var pendingMessageID: MessageID?
 
     @State private var isSearching = false
-    @State private var isConfirmingMarkAll = false
+    /// What the open Mark All as Read confirmation would mark, taken as it
+    /// opened (#127). Nil while none is open.
+    @State private var markAllChoice: MessageListModel.MarkAllChoice?
     @FocusState private var isSearchFocused: Bool
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// Whether this view instance has loaded. Per view, not the model's
@@ -111,6 +113,10 @@ struct MessageListView: View {
                     UndoBanner()
                     bottomBar
                 }
+            }
+            // The confirmation names the scope it was opened on (#127).
+            .onChange(of: scope) {
+                markAllChoice = nil
             }
             .task(id: scope) {
                 // Pushing the detail is a disappearance for this pane, so the
@@ -413,6 +419,9 @@ struct MessageListView: View {
             if model.hasOlderMessages { return "\(model.matchCount)+ matches" }
             return model.matchCount == 1 ? "1 match" : "\(model.matchCount) matches"
         }
+        // Nothing while this scope's count isn't read yet, rather than a zero
+        // or the previous scope's number (#127). A space keeps the height.
+        guard model.markAllChoice != nil else { return " " }
         return model.scopeUnreadCount == 1 ? "1 unread" : "\(model.scopeUnreadCount) unread"
     }
 
@@ -623,7 +632,7 @@ struct MessageListView: View {
     private var bottomBar: some View {
         HStack(spacing: Spacing.small) {
             Button {
-                isConfirmingMarkAll = true
+                markAllChoice = model.markAllChoice
             } label: {
                 Image(systemName: "checkmark.circle")
                     .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
@@ -640,15 +649,19 @@ struct MessageListView: View {
             // flag, and the bar is on screen whenever the list is.
             .confirmationDialog(
                 "Mark all as read?",
-                isPresented: $isConfirmingMarkAll,
-                titleVisibility: .visible
-            ) {
-                Button("Mark \(model.scopeUnreadCount) as Read", role: .destructive) {
-                    Task { await markAllRead() }
+                isPresented: Binding(
+                    get: { markAllChoice != nil },
+                    set: { if !$0 { markAllChoice = nil } }
+                ),
+                titleVisibility: .visible,
+                presenting: markAllChoice
+            ) { choice in
+                Button("Mark \(choice.unreadCount) as Read", role: .destructive) {
+                    Task { await markAllRead(choice) }
                 }
                 .accessibilityIdentifier("messages.markAllRead.confirm")
                 Button("Cancel", role: .cancel) {}
-            } message: {
+            } message: { _ in
                 Text("Every unread message in \(title) is marked read. The search field doesn't narrow this.")
             }
 
@@ -745,7 +758,7 @@ struct MessageListView: View {
         MessageListActions(
             markAllRead: model.scopeUnreadCount == 0 ? nil : {
                 path.removeAll()
-                isConfirmingMarkAll = true
+                markAllChoice = model.markAllChoice
             },
             isUnreadOnly: model.readFilter == .unread,
             setUnreadOnly: { unreadOnly in
@@ -867,8 +880,8 @@ struct MessageListView: View {
     }
 
     /// The same path as the sidebar's Mark All as Read (#62).
-    private func markAllRead() async {
-        await environment.allReadMarker.markOpenListRead()
+    private func markAllRead(_ choice: MessageListModel.MarkAllChoice) async {
+        await environment.allReadMarker.markOpenListRead(choice)
     }
 
     private func reload() async {

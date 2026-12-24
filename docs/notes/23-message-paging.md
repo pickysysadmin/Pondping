@@ -40,6 +40,10 @@ oldest message on the device.
 - **Search** pages the same way. While there are more matches, the subtitle says
   `500+ matches`.
 
+- **One page past what's on screen, no more** (#127). `loadOlder` asks for the pages shown plus one, and
+  doesn't ask again by itself until that page is shown (it may be overtaken or fail). The next row to report itself does,
+  so scroll-back carries on once arrivals stop.
+
 ## The last-read divider and landing (#8)
 
 - The divider is drawn only when the list has rows on both sides of the marker. With

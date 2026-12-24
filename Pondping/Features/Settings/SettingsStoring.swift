@@ -100,3 +100,22 @@ nonisolated struct UserDefaultsSettingsStore: SettingsStoring, @unchecked Sendab
         }
     }
 }
+
+/// Reads another store and drops every write. For a launch whose store didn't
+/// open (#127, X-2a73824d0e): its empty stand-in has no topics, and what was
+/// saved about the real ones would be rewritten or dropped to match.
+nonisolated struct ReadOnlySettingsStore: SettingsStoring {
+
+    private let storage: any SettingsStoring
+
+    init(_ storage: any SettingsStoring) {
+        self.storage = storage
+    }
+
+    func double(forKey key: String) -> Double? { storage.double(forKey: key) }
+    func string(forKey key: String) -> String? { storage.string(forKey: key) }
+    func bool(forKey key: String) -> Bool? { storage.bool(forKey: key) }
+    func setDouble(_ value: Double?, forKey key: String) {}
+    func setString(_ value: String?, forKey key: String) {}
+    func setBool(_ value: Bool?, forKey key: String) {}
+}

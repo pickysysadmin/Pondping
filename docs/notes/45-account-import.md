@@ -49,7 +49,7 @@ already saved.
   unsubscribe when one disappears from it. Two-way sync is a possible follow-up.
 - **Each topic goes the typed path.** `SubscriptionManager.importTopics` runs the topic
   rule and the same access check as `subscribe`, then sets the account's display name as
-  the local name. The topics catch up together and the server's stream reconnects once
+  the local name of a topic it adds (never one already there, #127). The topics catch up together and the server's stream reconnects once
   (`SyncEngine.didSubscribe(_:serverID:)`), not once a topic. Since #91 the sheet doesn't
   wait for that, and the access checks share one deadline (`54-subscribe-without-waiting.md`).
 - **Checkbox rows are buttons**, with the `isSelected` trait, not `Toggle`s. iOS has no

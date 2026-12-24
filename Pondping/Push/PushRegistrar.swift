@@ -68,6 +68,14 @@ final class PushRegistrar {
     /// The token in hex, once APNs has given one.
     private(set) var token: String?
 
+    /// Set for a launch whose store didn't open (#127, X-2a73824d0e): its
+    /// empty stand-in's topics, sent as a `PUT`, would replace the real ones
+    /// at the relay. An old relay's `DELETE` still goes, since that comes from
+    /// the saved records.
+    @ObservationIgnored var leavesRegistrationAlone = false
+    static let storeUnavailableMessage
+        = "Pondping couldn't open its message store, so it's leaving the relay registration as it was."
+
     private let subscriptions: any SubscriptionStore
     private let relayURL: @MainActor () -> URL
     private let makeClient: @MainActor (URL) -> RelayClient
@@ -229,6 +237,7 @@ final class PushRegistrar {
     /// too, in case the process ended before a change was sent at all. Not
     /// while the relay is at capacity (#37).
     private func needsRegistration() async -> Bool {
+        guard !leavesRegistrationAlone else { return false }
         guard let record = records[relayURL()] else { return true }
         guard !record.isWaiting(at: now()) else { return false }
         guard !record.isSendOwed, !record.isStale(at: now()), let held = record.accepted?.hashes else { return true }
@@ -381,6 +390,10 @@ final class PushRegistrar {
     }
 
     private func register(token: String, with url: URL, force: Bool) async {
+        guard !leavesRegistrationAlone else {
+            status = .failed(Self.storeUnavailableMessage)
+            return
+        }
         guard let hashes = await wantedHashes() else { return }
         if let record = records[url] {
             if !force, !record.isSendOwed, let accepted = record.accepted,

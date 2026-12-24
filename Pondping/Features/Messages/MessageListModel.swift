@@ -131,6 +131,34 @@ final class MessageListModel {
     private let session: ReadingSessionStore?
     private let settings: AppSettings?
 
+    /// What one Mark All as Read would mark: what a load read, together with
+    /// what it was read for (#127, F-e080133a7b). The cutoffs used to be kept
+    /// on their own, so a scope whose list hadn't loaded yet (or failed to,
+    /// or was cancelled) was confirmed by name and the previous scope's
+    /// messages were marked.
+    nonisolated struct MarkAllChoice: Hashable, Sendable {
+        let scope: MessageScope
+        let includesMutedTopics: Bool
+        /// Each topic's newest message in the scope when the list loaded.
+        /// Never `.now`, so a message arriving between the draw and the tap
+        /// isn't marked read unseen (#4). Per topic, so one server's future
+        /// `time` can't carry the cutoff past another server's unseen
+        /// messages (#83).
+        let cutoffs: ReadCutoffs
+        let unreadCount: Int
+    }
+
+    /// Nil unless the last load read the scope that's selected now. The view
+    /// takes it as the confirmation opens, and hands the same one back.
+    var markAllChoice: MarkAllChoice? {
+        guard let lastRead, isCurrent(lastRead) else { return nil }
+        return lastRead
+    }
+
+    private func isCurrent(_ choice: MarkAllChoice) -> Bool {
+        choice.scope == scope && choice.includesMutedTopics == includesMutedTopics
+    }
+
     // MARK: Inputs
 
     private(set) var scope: MessageScope = .all
@@ -144,8 +172,9 @@ final class MessageListModel {
     private(set) var groups: [MessageGroup] = []
     private(set) var matchCount = 0
     /// Unread in the scope, whatever the search and filter. It's what
-    /// mark-all-read acts on, so the header and that button read it.
-    private(set) var scopeUnreadCount = 0
+    /// mark-all-read acts on, so the header and that button read it. Zero
+    /// until a load has read it for this scope.
+    var scopeUnreadCount: Int { markAllChoice?.unreadCount ?? 0 }
     private(set) var failure: String?
     private(set) var hasLoaded = false
     /// Bumped by every load that finishes. The detail view watches it to
@@ -168,6 +197,9 @@ final class MessageListModel {
     /// so its cost follows how far back the reader went, not the topic's
     /// size. Back to one with a new scope, filter, search or order.
     private(set) var pageCount = 1
+    /// The pages `groups` was last loaded with. `loadOlder` asks for one more
+    /// than this, so pages that haven't arrived aren't added to (#127).
+    private var shownPageCount = 1
     private var isLoadingOlder = false
     /// The rows within `olderPageMargin` of the older end. A set, because
     /// the Mac reports visibility on every scroll tick.
@@ -223,13 +255,13 @@ final class MessageListModel {
     /// Pondscroll's `stickyArticleID`.
     private(set) var stickyMessageID: MessageID?
 
-    /// Each topic's newest message in the scope when the list last loaded.
-    /// Mark-all-read's cutoffs, never `.now`, so a message arriving between
-    /// the draw and the tap isn't marked read unseen (#4). Per topic, so one
-    /// server's future `time` can't carry the cutoff past another server's
-    /// unseen messages (#83).
-    private var scopeCutoffs: ReadCutoffs?
+    /// What the last load to finish read for Mark All as Read, and for what.
+    private var lastRead: MarkAllChoice?
     private var loadToken = 0
+    /// Awaited once a load has read and built its rows, before it checks that
+    /// it's still the newest. For tests, which need one load to end before
+    /// another (#127). Nil in the app.
+    @ObservationIgnored var willApplyLoad: (@MainActor () async -> Void)?
     private(set) var pendingSearch: Task<Void, Never>?
 
     init(
@@ -491,6 +523,7 @@ final class MessageListModel {
 
     private func resetPages() {
         pageCount = 1
+        shownPageCount = 1
     }
 
     /// Starts on the next page unless one is on its way. Not while a landing
@@ -505,9 +538,16 @@ final class MessageListModel {
     func loadOlder() async {
         guard hasOlderMessages, !isLoadingOlder else { return }
         isLoadingOlder = true
-        pageCount += 1
+        let wanted = shownPageCount + 1
+        pageCount = wanted
         await load(keepingPlace: true)
         isLoadingOlder = false
+        // Not on screen: overtaken by a newer load that's still running, or
+        // failed (#127, F-5f08ac5a5c). The older edge is still the old page's,
+        // so asking again from here added a page each time messages kept
+        // arriving, up to the whole stored history. The next row to report
+        // itself asks again.
+        guard shownPageCount >= wanted else { return }
         // Still at the end: a short page, or a fast scroll.
         if !awaitingScroll, !visibleIDs.isDisjoint(with: olderEdgeIDs) { requestOlderPage() }
     }
@@ -573,10 +613,12 @@ final class MessageListModel {
             // build the same rows again. Under a flood of arrivals each load
             // could otherwise be overtaken before the slow rows were done.
             rowCache = built
+            await willApplyLoad?()
 
             // A newer load started while this one was in the store, or while
             // its rows were being built.
             guard token == loadToken else { return }
+            shownPageCount = query.limit / Self.fetchLimit
 
             let divider = query.scope == visitScope
                 ? Self.dividerMessageID(in: results, marker: visitMarker)
@@ -620,8 +662,12 @@ final class MessageListModel {
                 scrollRequest = MessageScrollRequest(target: .keep(keep), token: scrollToken)
             }
             matchCount = rows.count
-            scopeUnreadCount = scopeUnread
-            scopeCutoffs = cutoffs
+            lastRead = MarkAllChoice(
+                scope: query.scope,
+                includesMutedTopics: query.includesMutedTopics,
+                cutoffs: cutoffs,
+                unreadCount: scopeUnread
+            )
             groups = MessageGrouping.groups(for: rows, now: now(), calendar: calendar)
             failure = nil
         } catch is CancellationError {
@@ -674,7 +720,9 @@ final class MessageListModel {
     }
 
     /// Marks the scope read up to the newest message the list had loaded, in
-    /// each topic (#83).
+    /// each topic (#83). Nothing if `choice` isn't for the scope on screen any
+    /// more (#127): a notification tap can change it under an open
+    /// confirmation.
     /// The scope, not the query: the search field doesn't narrow it, and the
     /// confirmation says so.
     ///
@@ -683,15 +731,15 @@ final class MessageListModel {
     /// done with the list, which should then be empty under Unread.
     ///
     /// Through `AllReadMarker`, which reloads the sidebar after (#62).
-    func markAllRead() async {
-        guard let cutoffs = scopeCutoffs, !cutoffs.isEmpty else { return }
+    func markAllRead(_ choice: MarkAllChoice) async {
+        guard isCurrent(choice), !choice.cutoffs.isEmpty else { return }
         do {
-            try await messages.markAllRead(through: cutoffs)
+            try await messages.markAllRead(through: choice.cutoffs)
         } catch {
             failure = error.localizedDescription
             return
         }
-        await didMarkAllRead(coveringScope: true)
+        await didMarkAllRead(coveringScope: isCurrent(choice))
     }
 
     /// After any mark all read, from the bar or the sidebar (#62). The rows
