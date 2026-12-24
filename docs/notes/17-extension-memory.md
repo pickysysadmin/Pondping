@@ -100,6 +100,51 @@ footprint. What would break this is a new step in the extension that *fetches* r
 proportion to the backlog, for example `messages(matching:)` without a limit, or an
 unread fetch instead of a count. Keep the extension to lookups by key and counts.
 
+## On an iPad (#131, 2026-12-24)
+
+An iPad Air (5th generation) on iPadOS 27.3.1, a Release build, no debugger, measured after
+#125 and #126. Peak in MB. Every push was rewritten; none fell back to the generic text.
+
+| Push | Process | Peak |
+|---|---|---|
+| Plain text | fresh | **3.9** |
+| Markdown, 3.9 KB | fresh | **4.3** |
+| Worst markdown: 39 levels of quotes and many links | fresh | **6.8** |
+| Nested lists and many links | fresh | **5.0** |
+| A 4.98 MB file | fresh | **7.7** |
+| A 3.5 MB, 3000 px JPEG | fresh | **4.4** |
+| A GIF of 1,000 frames, the most allowed | fresh | **6.7** |
+| 8 to one topic, and 9 across three topics, at once | warm | **5.1** |
+| A new message, then an update, in a store of 9,568 | fresh, then warm | **4.5** |
+| An update across 5,000 rows sharing one sequence, 4 KB bodies | fresh | **7.0** |
+| 6 photos at once with storage nearly full | warm | **5.9** |
+
+- **All under the 12 MB in Revisit if**, so no iPhone run was needed. An iPhone wasn't measured
+  again.
+- The 5,000 shared rows took a store made for the test, since the app can't create them any
+  more. #124's 7 to 8 MB on a Mac holds on a device.
+- iOS gave the extension its pushes **one after another**, even for messages sent in the
+  same second.
+
+### A GIF of many frames
+
+**`AttachmentImageLimits.hasMoreGIFFrames` counts a GIF's frames before ImageIO opens the
+file (#131).** ImageIO's first header read costs memory for every frame, about 100 bytes
+each, and a frame can be as small as 14 bytes. The limit of 1,000 was only checked after that read.
+
+| GIF, just under 5 MB | Before | After |
+|---|---|---|
+| 200,000 frames of 23 bytes | 24.2 | 4.5 |
+| 331,998 frames of 15 bytes | 37.4 | 4.7 |
+| 355,712 frames of 14 bytes | **39.8** | **4.5** |
+
+- **iPadOS didn't end the extension at 39.8 MB.** So the 24 MB usually quoted isn't this
+  iPad's limit. It says nothing about an iPhone's.
+- The count walks the file's blocks in mapped memory and stops where ImageIO does, at the
+  trailer, a zero or an unknown byte.
+- GIF only. The first read of the other formats, with 5 MB files on a Mac, added 3.6 MB for
+  APNG, 4.7 for TIFF and 10.7 for WebP, against 58.8 for GIF. ImageIO refused the ICO.
+
 ## Revisit if
 
 - **Last Push Memory** goes above about 12 MB, or reports with `expired` / a generic

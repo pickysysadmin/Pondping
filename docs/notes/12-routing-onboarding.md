@@ -42,6 +42,16 @@ Written 2026-11-29. Builds on #8's deep link (`07-last-read.md`) and #12's push
   `onAppear` pushes it. The simulator never reproduced this, even with the fixture
   seeded into the App Group store so the system's cold relaunch had data. It launches
   fast enough that the column is up first. Only the device log showed it.
+- **A tap while another message is open (#131).** Pushing the detail fires the list's
+  `onDisappear`, so #25's wait also held back a tap made while another message of the same
+  topic was open: the app came forward on the old message, and Back then opened the tapped
+  one. Found on an iPad, and the same on an iPhone. `RootView.handleOpen` now sets `path`
+  itself when the topic stays the same and a message is open. The stack is on screen then.
+  **Not for another topic**: a new selection empties the stack, and the list comes back and
+  opens the pending message itself. A first fix let the list push whenever `path` wasn't
+  empty. The outgoing list then pushed before the stack was emptied, and the reader ended on
+  the topic. `NotificationTapTests` has a test for each case; before, every test started on
+  the list.
 - **`NotificationTapTests` taps a real notification** on Springboard, with the app in the
   background and in front. `-PondpingUITestNotify <ntfyID>` makes the seeded app post a
   local notification for that message, built with `PushNotificationContent` like a

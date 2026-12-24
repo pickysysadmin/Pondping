@@ -59,12 +59,19 @@ nonisolated enum AttachmentImageLimits {
     /// decodes a notification's file in its own way, and which image it picks
     /// isn't documented: a HEIF's primary image needn't be the first. So
     /// every one is checked, from its header, and nothing is decoded.
+    ///
+    /// - Parameter open: a parameter so a test can see that a GIF with too
+    ///   many frames never reaches ImageIO (#131).
     static func isRefusedForNotification(
         _ url: URL,
         maxPixels: Int = AttachmentImageLimits.maxPixels,
-        maxImages: Int = AttachmentImageLimits.maxNotificationImages
+        maxImages: Int = AttachmentImageLimits.maxNotificationImages,
+        open: (URL) -> CGImageSource? = { AttachmentImageLimits.source($0) }
     ) -> Bool {
-        guard let source = source(url) else { return true }
+        // Before ImageIO opens the file: its first header read costs memory for
+        // every frame.
+        guard !hasMoreGIFFrames(than: maxImages, in: url) else { return true }
+        guard let source = open(url) else { return true }
         // The first header read parses the whole file, after which the count
         // costs nothing more.
         guard accepts(source, maxPixels: maxPixels) else { return true }
@@ -75,6 +82,49 @@ nonisolated enum AttachmentImageLimits {
             if !isAccepted { return true }
         }
         return false
+    }
+
+    /// Whether a GIF holds more than `limit` frames, counted from the file's
+    /// block structure without ImageIO (#131). False for any other format.
+    ///
+    /// **Why.** ImageIO's first header read keeps over 100 bytes for each
+    /// frame of a GIF, and a frame can be 14 bytes long, so a file under the
+    /// extension's 5 MB held 355,712. On an iPad that took the notification
+    /// extension to 39.8 MB, against the 4 it normally uses, before the count
+    /// could be asked for. The other formats don't need it: the worst APNG,
+    /// TIFF and WebP of that size cost 4 to 11 MB (macOS 27.3).
+    ///
+    /// It stops where ImageIO does, at a trailer, a zero or a byte that starts
+    /// no block, so neither side sees frames the other doesn't.
+    static func hasMoreGIFFrames(than limit: Int, in url: URL) -> Bool {
+        // Mapped, so the pages aren't counted as the extension's memory.
+        // network-rule: a downloaded file on this device, capped before it was installed.
+        guard let data = try? Data(contentsOf: url, options: .alwaysMapped) else { return false }
+        return data.withUnsafeBytes { bytes in
+            guard bytes.count > 13, bytes.starts(with: "GIF87a".utf8) || bytes.starts(with: "GIF89a".utf8) else {
+                return false
+            }
+            /// A color table's length, from the flags byte before it.
+            func tableLength(_ flags: UInt8) -> Int { flags & 0x80 == 0 ? 0 : 3 << (Int(flags & 7) + 1) }
+            var position = 13 + tableLength(bytes[10])
+            var frames = 0
+            while position < bytes.count {
+                switch bytes[position] {
+                case 0x21: // An extension: its label, then data blocks.
+                    position += 2
+                case 0x2C: // A frame: 9 bytes, a color table, a code size, then data blocks.
+                    frames += 1
+                    if frames > limit { return true }
+                    guard position + 9 < bytes.count else { return false }
+                    position += 11 + tableLength(bytes[position + 9])
+                default:
+                    return false
+                }
+                while position < bytes.count, bytes[position] != 0 { position += Int(bytes[position]) + 1 }
+                position += 1
+            }
+            return false
+        }
     }
 
     static func source(_ url: URL) -> CGImageSource? {

@@ -305,6 +305,20 @@ struct RootView: View {
         }
         RoutingLog.logger.notice("root: open \(request.token) on a message, same topic \(selection == scope), path \(path.count)")
         environment.messageList.land(on: id)
+        // A message of this topic is open. It covers the list, so a pending
+        // message would wait until the reader went back, and open then (#131).
+        // The stack is on screen, so it takes the push here. Not for another
+        // topic: changing the selection empties the stack, and the list comes
+        // back and opens the pending message itself.
+        if selection == scope, !path.isEmpty {
+            if path == [id] {
+                // `path` won't change, so nothing else reloads for the landing.
+                Task { await environment.messageList.load() }
+            } else {
+                path = [id]
+            }
+            return
+        }
         if selection != scope {
             restoringScope = scope
             selection = scope

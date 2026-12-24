@@ -476,6 +476,52 @@ struct AttachmentShareTests {
         #expect(!AttachmentImageLimits.isRefusedForNotification(file, maxImages: 1_001))
     }
 
+    /// A GIF of 1×1 pixels made of these blocks.
+    private func gif(_ blocks: [[UInt8]]) throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appending(path: "frames-\(UUID().uuidString).gif")
+        let header: [UInt8] = Array("GIF89a".utf8) + [1, 0, 1, 0, 0x80, 0, 0] + [0, 0, 0, 255, 255, 255]
+        try Data(header + blocks.joined()).write(to: url)
+        return url
+    }
+
+    /// #131: ImageIO's first header read keeps memory for every frame, and
+    /// took the extension to 39.8 MB on an iPad. The count has to come first.
+    // THREAT-MODEL I16b
+    @Test("A GIF's frames are counted before ImageIO reads it (#131)")
+    func gifFramesCountedFirst() throws {
+        let frame: [UInt8] = [0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 1, 0x44, 0]
+        let withTable: [UInt8] = [0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0x80, 1, 2, 3, 4, 5, 6, 2, 1, 0x44, 0]
+        let delay: [UInt8] = [0x21, 0xF9, 4, 0, 0, 0, 0, 0]
+        let unknown: [UInt8] = [0x21, 0x99, 0]
+        func frames(_ count: Int, _ block: [UInt8]) -> [[UInt8]] { Array(repeating: block, count: count) }
+        // What ImageIO counts, for each shape, is what this counts.
+        for (blocks, count) in [
+            (frames(20, frame) + [[0x3B]], 20),
+            (frames(20, delay + frame) + [[0x3B]], 20),
+            (frames(20, withTable), 20),
+            ([frame, unknown] + frames(20, frame), 21),
+            ([frame, [0x3B]] + frames(20, frame), 1),
+            ([frame, [0x77]] + frames(20, frame), 1),
+        ] {
+            let file = try gif(blocks)
+            defer { try? FileManager.default.removeItem(at: file) }
+            #expect(AttachmentImageLimits.source(file).map(CGImageSourceGetCount) == count)
+            #expect(AttachmentImageLimits.hasMoreGIFFrames(than: count - 1, in: file))
+            #expect(!AttachmentImageLimits.hasMoreGIFFrames(than: count, in: file))
+        }
+
+        // Refused without opening it: opening is what costs the memory.
+        let hostile = try gif(frames(1_001, frame) + [[0x3B]])
+        defer { try? FileManager.default.removeItem(at: hostile) }
+        var opened = false
+        #expect(AttachmentImageLimits.isRefusedForNotification(hostile) { opened = true; return AttachmentImageLimits.source($0) })
+        #expect(!opened)
+        let ordinary = try gif(frames(1_000, frame) + [[0x3B]])
+        defer { try? FileManager.default.removeItem(at: ordinary) }
+        #expect(!AttachmentImageLimits.isRefusedForNotification(ordinary) { opened = true; return AttachmentImageLimits.source($0) })
+        #expect(opened)
+    }
+
     // MARK: - F-b6845ad9a4: Accept-Language
 
     @Test("F-b6845ad9a4: attachment requests send the relay's fixed language (#126)")

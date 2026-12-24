@@ -346,9 +346,10 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     (1, 2 or 4, from the header's depth; 4 when there is none) of at most `AttachmentImageLimits.maxPixels`
     (64 million), and one decode runs at a time (#74, #87). One whose view has gone is skipped, and a file isn't
     put on a notification if any image in it is over the limit, or it holds more than
-    `AttachmentImageLimits.maxNotificationImages` (#105, #126). Enforced:
+    `AttachmentImageLimits.maxNotificationImages` (#105, #126). A GIF's images are counted without ImageIO, whose first
+    read costs memory for each one (#131). Enforced:
     `Pondping/Attachments/AttachmentImageLimits.swift` `AttachmentImageLimits.isRefused`, `isRefusedForNotification`,
-    `pixelCount`, `bytesPerChannel`, `decodeWeight`; `Pondping/Features/Messages/AttachmentView.swift`
+    `hasMoreGIFFrames`, `pixelCount`, `bytesPerChannel`, `decodeWeight`; `Pondping/Features/Messages/AttachmentView.swift`
     `AttachmentImageCache.image`, `decodeQueue`; `Pondping/Push/PushAttachmentLoader.swift` `attach`.
   - I16c An attachment file outside `Attachments/`, or one no message points to, doesn't stay (#101): a download's
     temporary file is deleted unless it was installed, and a notification image's copy unless the notification took

@@ -94,9 +94,9 @@ Measured on macOS 27.3:
 - The first header read of a file parses all of it; the image count costs nothing after that.
   `CGImageSourceGetPrimaryImageIndex` doesn't come free, so it isn't called.
 - Reading 1,000 headers adds about 4 MB.
-- **Not fixed here:** a 4.6 MB GIF claiming 200,000 one-pixel frames costs about 35 MB at the first
-  header read, which `isRefused` already did before this. The extension has about 24 MB, so such a
-  file may end it, leaving the notification without its image or unrewritten. Not tried on a device (#131).
+- **Fixed in #131:** a 4.6 MB GIF claiming 200,000 one-pixel frames costs about 35 MB at the first
+  header read, which `isRefused` already did before this. The extension now counts a GIF's frames
+  itself first. See "A GIF of many frames" in `17-extension-memory.md`.
 
 ## Tests
 

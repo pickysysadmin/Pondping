@@ -179,7 +179,8 @@ past its memory limit, usually quoted near 24 MB. Measured on 2026-12-21 on macO
 lists on one line near 100 levels, but each level is two components, and a soft line break makes two runs out
 of two bytes. So a publisher within ntfy's default 4 KB limit could probably do it, not only a
 hostile server. That the system then ends the extension is an inference from these numbers: it
-hasn't been tried on a device.
+hasn't been tried on a device. The worst the limits now allow took 6.8 MB on an iPad
+(#131, `17-extension-memory.md`).
 
 Why it's accepted:
 
