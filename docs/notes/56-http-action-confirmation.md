@@ -50,10 +50,42 @@ The whole action is now refused for:
   one character that equals neither;
 - `Host`, `Content-Length`, `Transfer-Encoding` or `Connection`. A publisher who
   set `Connection: close` loses the button. `Host` used to be dropped and the
-  rest sent; #122 reverses that.
+  rest sent; #122 reverses that;
+- a method override header (#129, below).
 
 Every other header is sent as is, the publisher's `Authorization` and `Cookie`
 included.
+
+## Method override headers (#129)
+
+The confirmation shows the method and not the headers, and some servers and
+frameworks obey a header over the method: a reader could confirm a `POST` that
+the server treats as a `DELETE`. Eric decided (2026-12-23) to refuse the action,
+as for `Host`, rather than show the headers: most readers can't judge them, and
+they may hold a secret.
+
+Refused: `X-HTTP-Method-Override`, `X-HTTP-Method` and `X-Method-Override`.
+
+- **Case doesn't matter, and nor does which mark stands for a hyphen.** CGI,
+  WSGI, Rack and PHP give an app `HTTP_X_HTTP_METHOD_OVERRIDE` for
+  `X_HTTP_Method_Override` too, and the underscore is a legal token character,
+  so it went out as written. Every mark is read as a hyphen before the name is
+  compared (`asAServerMayReadIt`), which covers older gateways that mapped `.`
+  and the rest the same way. It applies to the whole list, so `Content_Length`
+  and `Transfer_Encoding` are refused too.
+- Spaces, control characters and letters outside ASCII were already refused:
+  the name isn't a token.
+- An action that needs another method can give it: `PUT`, `PATCH` and `DELETE`
+  are allowed, and the confirmation shows them.
+- There's one path that sends an action, the detail's button and its sheet.
+  Notification buttons are made for `view` actions only.
+
+**Known names only.** A server can be set to obey any header. Some frameworks
+also take the method from a `_method` field: `Rack::MethodOverride`, which Rails
+uses, reads it from a `POST`'s form body, which the sheet doesn't show, before it
+looks at the header. Nothing looks for that. It would need Eric's decision:
+refusing every body with such a field means parsing bodies in several formats,
+and showing the body is what was decided against for headers.
 
 **Left alone:** CFNetwork cuts a value at its first character outside Latin-1, so
 `✅ done` goes out empty. Nothing is added to the request, and it predates #122.
@@ -105,6 +137,53 @@ own sheet (2026-12-23), at every size and on every platform
   in Add Server), and the destination here is ordinary text too. The hyphen isn't
   in the host. Typesetting it as no language (`typesettingLanguage` with `zxx`)
   made no difference in Add Server.
+
+## A double tap (#129)
+
+Could the second tap of a quick double tap on an action's button press **Send
+Request** as the sheet arrives? The button ignores a press while the sheet
+scrolls, and nothing in the app ignores one while the sheet is presented.
+
+**On iOS and iPadOS the system does.** No code was changed. Measured on the iOS
+27.3 simulators, iPhone 17 and iPad Pro 11-inch. The sheet was in place
+(`viewDidAppear`) 0.55 to 0.66 s after the action fired.
+
+| The second touch comes down | What it reaches |
+|---|---|
+| 1 to 3 ms after the action | the message page, before there's a sheet |
+| about 0.2 to 0.55 s after | nothing: the window never gets it |
+| about 0.59 s and later, the sheet in place | the sheet. On the button, **it sends** |
+
+- **75 double taps on each device.** The second tap was aimed where the button
+  comes to rest, and 60, 150 and 300 points below it, along its way up. On the
+  iPhone the action's button and **Send Request** overlap, so one spot was also
+  tapped twice. On the iPad a blank was added above the action for the run, so
+  that they overlapped there too. No tap that came down before the sheet was in
+  place pressed anything.
+- **With the animation slowed to a tenth** (`layer.speed`, about 5 s to
+  present) it was the same all the way through: the first taps to reach the
+  button came after `viewDidAppear`. Some early ones hit the dimming view, and
+  on the iPad two of those closed the sheet, which sends nothing.
+- **The controls.** A second tap 1.7 s later on the same spot sent, so the taps
+  and the aim were right. With the presentation's animation turned off for the
+  run, a second tap 0.2 s later sent, on both devices, so a quick tap that
+  reaches the button would have shown.
+- **How.** XCTest's public taps wait for the app to be idle, and `doubleTap()`
+  leaves 1 to 3 ms, so neither can test this. A temporary UI test sent touches
+  with XCTest's private event classes, one record a tap (it refuses two at
+  once, and a second touch's start time inside one record was ignored), and the
+  app logged what reached its windows. None of it was committed.
+
+**Past about 0.6 s a second tap is a tap like any other**, on a sheet that has
+arrived. That's slower than a double tap, and holding the button back longer
+than the system does would be a new rule.
+
+Not measured: a physical device, and Reduce Motion's cross-fade.
+
+**The Mac is not tested yet** (#129 stays open for it).
+`testAQuickDoubleClickOnAnActionSendsNothing` moves the action under **Send
+Request** with blank lines in the fixture and posts real clicks. It needs
+someone at the Mac, and the test runner needs Accessibility permission.
 
 ## Tests
 

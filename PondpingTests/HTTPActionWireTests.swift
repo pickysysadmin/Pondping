@@ -30,6 +30,12 @@ struct HTTPActionWireTests {
         ["Ｈost": "other.example"],
         ["X-A": "1\r\n other.example"],
         ["X-A": "1\u{0}other.example"],
+        // #129: what would make a server do something else than the method
+        // the reader confirmed.
+        ["X-HTTP-Method-Override": "DELETE"],
+        ["x-http-method": "DELETE"],
+        ["X-METHOD-OVERRIDE": "DELETE"],
+        ["X_HTTP_Method_Override": "DELETE"],
     ]
 
     // THREAT-MODEL I19
@@ -60,6 +66,7 @@ struct HTTPActionWireTests {
         #expect(sent.contains("\r\nHost: 127.0.0.1:\(server.port)\r\n"), "\(sent)")
         #expect(sent.contains("\r\nX-Token: abc\r\n"), "\(sent)")
         #expect(!sent.contains("other.example"), "\(sent)")
+        #expect(!received.joined().contains("DELETE"), "\(received)")
     }
 
     /// The check is in the app because the system has none: seen on 27.3. If

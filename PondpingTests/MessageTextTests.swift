@@ -168,6 +168,32 @@ struct MessageTextTests {
     }
 
     // THREAT-MODEL I19
+    @Test("A known method override header refuses the action, however a server might spell it (#129)", arguments: [
+        "X-HTTP-Method-Override", "X-HTTP-Method", "X-Method-Override",
+        "x-http-method-override", "x-http-method", "X-METHOD-OVERRIDE",
+        "X_HTTP_Method_Override", "X_HTTP_Method", "x_method_override", "X-HTTP_Method-Override",
+        "X.HTTP.Method.Override", "X~Method~Override",
+        " X-HTTP-Method-Override", "X-HTTP-Method-Override ", "X-HTTP-Method\t", "X-HTTP-Method-Override:",
+        "X-HTTP-Method-Override\r\n", "X-HTTP-Method\u{0}", "\u{FEFF}X-Method-Override", "X-Method-Overr\u{131}de",
+        "\u{FF38}-HTTP-Method",
+    ])
+    func methodOverrideHeadersAreRefused(name: String) {
+        let action = NtfyAction(kind: .http, label: "Go", url: "https://a.example/x", method: "POST",
+                                headers: [name: "DELETE", "X-Ok": "2"])
+        #expect(HTTPActionRequest(action) == nil)
+        #expect(!action.isShown)
+    }
+
+    // THREAT-MODEL I19
+    @Test("A header that only resembles a method override is sent (#129)", arguments: [
+        "X-HTTP-Method-Overrides", "XHTTPMethodOverride", "X-Method", "Method-Override", "X-HTTP-Method-Override-2",
+    ])
+    func otherHeadersNearTheOverrideNamesAreSent(name: String) {
+        let action = NtfyAction(kind: .http, label: "Go", url: "https://a.example/x", headers: [name: "DELETE"])
+        #expect(HTTPActionRequest(action)?.headers == [name: "DELETE"])
+    }
+
+    // THREAT-MODEL I19
     @Test("X-6836ee2aec: a header name that isn't a token refuses the whole action (#122)", arguments: [
         "X: y\r\nHost: other.example\r\nX-Z", "X: y\r\n\r\nGET /two HTTP/1.1\r\nHost", "X\nHost", "X\rY", "X\u{0}",
         "Host: other.example, X", "X-A:", "Host ", " Host", "\tHost", "X A", "", "Ĥost", "Ｈost", "X-١", "X-é",

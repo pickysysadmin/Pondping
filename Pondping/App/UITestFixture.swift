@@ -68,6 +68,20 @@ enum UITestFixture {
         ProcessInfo.processInfo.arguments.contains(largeArgument)
     }
 
+    /// Followed by a number of blank lines to add to the body of the message
+    /// with the `http` actions, which moves its buttons down the page: under
+    /// Send Request, for a double click (#129). Scrolling can't do it, because
+    /// nothing is below the buttons.
+    static let actionLinesArgument = "-PondpingUITestFixtureActionLines"
+
+    static var actionLines: Int {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let flag = arguments.firstIndex(of: actionLinesArgument), flag + 1 < arguments.count,
+              let lines = Int(arguments[flag + 1])
+        else { return 0 }
+        return min(max(lines, 0), 100)
+    }
+
     /// Followed by a number of seconds after the last midnight. The corpus is
     /// then dated back from that moment instead of from launch (#128), so the
     /// day headings land on the same rows whatever time the suite runs. Only
@@ -402,7 +416,9 @@ enum UITestFixture {
             fields.append(#""priority":5"#)
             fields.append(#""tags":["warning","rotating_light"]"#)
         case 2:
-            fields.append(#""message":"\#(bodies[index % bodies.count])""#)
+            let lines = id == httpActionID ? actionLines : 0
+            let tail = lines > 0 ? String(repeating: #"\n"#, count: lines) + "End." : ""
+            fields.append(#""message":"\#(bodies[index % bodies.count])\#(tail)""#)
             fields.append(#""click":"https://pond.example/item/\#(index)""#)
             let open = #"{"action":"view","label":"Open","url":"https://pond.example/item/\#(index)"}"#
             // One `http` action, for the test that a tap alone sends nothing

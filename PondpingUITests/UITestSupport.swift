@@ -26,6 +26,9 @@ enum UITest {
     static let fixtureClock = "-PondpingUITestFixtureSinceMidnight"
     /// The second launch of a restore test: keeps what the first one wrote.
     static let keepSettings = "-PondpingUITestKeepSettings"
+    /// Followed by blank lines to put above the `http` action's buttons (#129,
+    /// `UITestFixture.actionLinesArgument`).
+    static let actionLines = "-PondpingUITestFixtureActionLines"
     /// Gives every offline server's account saved topics (#79,
     /// `OfflineNtfyAPI.accountArgument`).
     static let account = "-PondpingUITestAccount"

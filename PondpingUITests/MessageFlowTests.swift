@@ -48,6 +48,90 @@ nonisolated final class MessageFlowTests: XCTestCase {
         XCTAssertFalse(status.waitForExistence(timeout: 2), "cancelling sends nothing")
     }
 
+    #if os(macOS)
+    /// The second click of a double click on an action mustn't press **Send
+    /// Request** as the sheet arrives (#129). The action is moved under where
+    /// the button will be, then double clicked with several gaps.
+    ///
+    /// **Mac only.** iOS drops touches until a sheet has arrived, which was
+    /// measured with gaps XCTest has no public call for (note 56). On the Mac
+    /// the clicks are real ones, posted to the system, so the test runner
+    /// needs Accessibility permission; without it no sheet opens. A gap of
+    /// more than half a second is past a quick double click.
+    @MainActor
+    func testAQuickDoubleClickOnAnActionSendsNothing() {
+        // Where Send Request is once the sheet has arrived, and where the
+        // action is with nothing above it and with ten lines.
+        var app = actionDetail(lines: 0)
+        let first = UITest.element("detail.action.1", in: app).frame
+        UITest.element("detail.action.1", in: app).click()
+        XCTAssertTrue(UITest.element("detail.action.confirm", in: app).waitForExistence(timeout: 5))
+        sleep(1)
+        let target = UITest.element("detail.action.confirm", in: app).frame
+        app.terminate()
+        app = actionDetail(lines: 10)
+        let lineHeight = (UITest.element("detail.action.1", in: app).frame.minY - first.minY) / 10
+        XCTAssertGreaterThan(lineHeight, 0, "the lines should move the action down")
+        app.terminate()
+
+        app = actionDetail(lines: max(0, Int(((target.midY - first.midY) / lineHeight).rounded())))
+        let action = UITest.element("detail.action.1", in: app)
+        let send = UITest.element("detail.action.confirm", in: app)
+        let cancel = UITest.element("detail.action.cancel", in: app)
+        let status = UITest.element("detail.action.status", in: app)
+        let overlap = action.frame.intersection(target)
+        XCTAssertTrue(overlap.width > 4 && overlap.height > 4,
+                      "the action \(action.frame) should be under Send Request \(target)")
+        let point = CGPoint(x: overlap.midX, y: overlap.midY)
+        attach(app, "double-click-action-under-send")
+
+        for gap in [0, 0.03, 0.08, 0.12, 0.16, 0.2, 0.25, 0.3, 0.4, 0.5] {
+            click(at: point, state: 1)
+            usleep(useconds_t(gap * 1_000_000))
+            click(at: point, state: 2)
+            XCTAssertTrue(cancel.waitForExistence(timeout: 5),
+                          "no sheet: give PondpingUITests-Runner Accessibility permission in System Settings")
+            XCTAssertFalse(status.waitForExistence(timeout: 2), "a double click with a \(gap) s gap sent the request")
+            XCTAssertTrue(send.exists, "a \(gap) s gap")
+            cancel.click()
+            XCTAssertTrue(send.waitForNonExistence(timeout: 5))
+        }
+
+        // The control: the same click, once the sheet has arrived, does send.
+        // Without this, clicks that miss would pass everything above.
+        click(at: point, state: 1)
+        XCTAssertTrue(send.waitForExistence(timeout: 5))
+        sleep(2)
+        click(at: point, state: 1)
+        XCTAssertTrue(status.waitForExistence(timeout: 5), "the click at \(point) doesn't reach Send Request")
+    }
+
+    /// The message with the `http` actions, open, with `lines` blank lines
+    /// above its buttons.
+    @MainActor
+    private func actionDetail(lines: Int) -> XCUIApplication {
+        let app = UITest.launch(extra: [UITest.actionLines, String(lines)])
+        XCTAssertTrue(UITest.select("sidebar.topic.\(UITest.Fixture.renamedTopic)", expectingTitle: UITest.Fixture.renamedTitle, in: app))
+        let row = UITest.element("messages.row.\(UITest.Fixture.httpActionMessage)", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.click()
+        XCTAssertTrue(UITest.element("detail.action.1", in: app).waitForExistence(timeout: 10))
+        return app
+    }
+
+    /// One real click, in screen points from the top left. `state` is 2 for
+    /// the second click of a double click.
+    @MainActor
+    private func click(at point: CGPoint, state: Int64) {
+        for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+            let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
+            event?.setIntegerValueField(.mouseEventClickState, value: state)
+            event?.post(tap: .cghidEventTap)
+            usleep(20_000)
+        }
+    }
+    #endif
+
     /// The fixture's label has 60 line breaks in it. As a system dialog's
     /// title, with only its bidi characters removed, it pushed the host out of
     /// view and left Send Request on screen (#115). At the largest text size,

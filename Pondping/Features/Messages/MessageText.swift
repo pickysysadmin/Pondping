@@ -214,10 +214,18 @@ nonisolated struct HTTPActionRequest: Sendable, Identifiable {
     /// left out: neither is something a button would do.
     static let methods: Set<String> = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 
-    /// Headers that say where a request goes or where it ends. `Host` reaches
-    /// another site on the confirmed server (#95), and the others change what
-    /// the server takes the request to be.
-    static let refusedHeaders: Set<String> = ["host", "content-length", "transfer-encoding", "connection"]
+    /// Headers that say where a request goes, where it ends or what it does.
+    /// `Host` reaches another site on the confirmed server (#95), the next
+    /// three change what the server takes the request to be, and the last
+    /// three make some servers treat a confirmed `POST` as a `DELETE` (#129).
+    /// An action can use `PUT`, `PATCH` or `DELETE` itself.
+    ///
+    /// **Known names only.** A server may obey an override under another name,
+    /// or from a form's `_method` field, and neither is looked for.
+    static let refusedHeaders: Set<String> = [
+        "host", "content-length", "transfer-encoding", "connection",
+        "x-http-method-override", "x-http-method", "x-method-override",
+    ]
 
     /// The most of a path that's shown. Room for a webhook's address, and
     /// short enough to leave the buttons on an iPhone's screen.
@@ -244,8 +252,8 @@ nonisolated struct HTTPActionRequest: Sendable, Identifiable {
         body = action.body.flatMap { $0.isEmpty ? nil : Data($0.utf8) }
     }
 
-    /// Whether every header is one, and none says where the request goes or
-    /// ends (#122, X-6836ee2aec).
+    /// Whether every header is one, and none is in `refusedHeaders` (#122,
+    /// X-6836ee2aec).
     ///
     /// **CFNetwork writes a name as it's given**, so one holding CR LF added a
     /// `Host` line, and one holding a blank line sent a second request (seen
@@ -260,10 +268,20 @@ nonisolated struct HTTPActionRequest: Sendable, Identifiable {
         var seen: Set<String> = []
         return headers.allSatisfy { name, value in
             !name.isEmpty && name.utf8.allSatisfy(isTokenByte)
-                && !refusedHeaders.contains(name.lowercased())
+                && !refusedHeaders.contains(asAServerMayReadIt(name))
                 && seen.insert(name.lowercased()).inserted
                 && !value.utf8.contains { $0 == 0x0D || $0 == 0x0A || $0 == 0 }
         }
+    }
+
+    /// A token's name in lower case, with every mark in it read as a hyphen,
+    /// for `refusedHeaders` (#129). CGI, WSGI, Rack and PHP hand an app
+    /// `HTTP_X_HTTP_METHOD_OVERRIDE` for `X_HTTP_Method_Override` as for the
+    /// hyphenated name, and some older gateways did the same with `.` and
+    /// other marks. A name with a space, a control character or a letter
+    /// outside ASCII never gets this far.
+    private static func asAServerMayReadIt(_ name: String) -> String {
+        String(name.lowercased().map { $0.isLetter || $0.isNumber ? $0 : "-" })
     }
 
     /// RFC 9110's `tchar`.

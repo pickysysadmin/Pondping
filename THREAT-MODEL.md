@@ -422,12 +422,17 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     destination, then Send Request, which isn't pinned, isn't the default button and has nothing between it and
     the destination, so the destination's end is on screen whenever the button can be tapped, and a press that
     moves the sheet doesn't send. The whole action is refused, with no button, for any other method, a header name that isn't
-    an HTTP token, two names that differ only in case, a value holding CR, LF or NUL, or a `Host`,
-    `Content-Length`, `Transfer-Encoding` or `Connection` header (#122). Enforced:
+    an HTTP token, two names that differ only in case, a value holding CR, LF or NUL, a `Host`,
+    `Content-Length`, `Transfer-Encoding` or `Connection` header (#122), or a method override header by a known
+    name, `X-HTTP-Method-Override`, `X-HTTP-Method` or `X-Method-Override`, in any case and with any other mark
+    in place of a hyphen (#129). **Known names only:** a server that takes another method from a header by
+    another name, from a `_method` field in the body (as Rails does for a form) or from the query can still do
+    something other than the confirmed `POST` says. Enforced:
     `Pondping/Features/Messages/MessageDetailView.swift`
     `perform` (`pendingHTTPAction`), `sendHTTPAction`, `actionSession`, `followsActionRedirect`;
     `Pondping/Networking/BoundedRead.swift` `boundedData`; `Pondping/Features/Messages/MessageText.swift`
-    `HTTPActionRequest.init`, `allows`, `refusedHeaders`, `destination`, `shownPath`, `urlRequest`;
+    `HTTPActionRequest.init`, `allows`, `refusedHeaders`, `asAServerMayReadIt`, `destination`, `shownPath`,
+    `urlRequest`;
     `Pondping/Features/Messages/HTTPActionSheet.swift` `HTTPActionSheet`;
     `scripts/check-threat-model.sh` fails on a `sendHTTPAction` call without a `// tap-rule:` reason.
   - I20 `view` and `click` URLs (any scheme, by design: a tap is the reader's
