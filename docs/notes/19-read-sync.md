@@ -72,8 +72,8 @@ first real migration stage. It's lightweight because V2 only adds an entity, and
 - **Unsubscribing, or removing the server.**
 
 The outbox is keyed by `(subscriptionID, sequenceID)`. A sequence is what a clear names, and
-it survives an update's change of id. Clears go **newest message first**, because those are
-the ones still in the server's cache and on the reader's other screens.
+it survives an update's change of id. The row itself says which clear it is (#123). Clears go
+**newest message first**, because those are the ones still in the server's cache and on the reader's other screens.
 
 ## Unread after the clear has gone (#34)
 
@@ -127,11 +127,14 @@ limit from being hammered. Until #72 the whole drain stopped, so one server's 42
 other server's clears, and a hostile server could keep that up for good. Now only its own rows
 wait (`40-outbox-and-cap-ties.md`).
 
-**Triggers:**
+**A clear waits until its topic has been caught up** since the last gap (#123, `79-outbox-gate.md`), like
+a server delete. These triggers only ask for a drain:
+- The end of a topic's catch-up.
 - A change of `sidebar.totalUnread` in `RootView`, which is how every in-app read shows up.
 - Coming to the foreground.
 - Background refresh.
-- The router's `.markRead`, which can be a background launch with no window.
+- The router's `.markRead`, which can be a background launch with no window. Nothing is caught up
+  then, so the clear usually goes at the next background refresh or when the app is opened.
 - Flipping the setting.
 
 An empty queue costs one fetch.

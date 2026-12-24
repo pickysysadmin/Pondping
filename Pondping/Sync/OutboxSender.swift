@@ -34,6 +34,12 @@ import Foundation
 ///   rest of its rows are skipped for this drain, so a rate limit isn't
 ///   hammered by the next row.
 ///
+/// **Nothing goes out before its topic is caught up** (#123): an update
+/// waiting on the server cancels the row for its sequence once it's stored.
+/// `isHeld` says so, for both outboxes, and `send()` is only ever a request to
+/// send what may go. Just before each request the store is also asked whether
+/// that exact row is still queued, because an update can arrive during a drain.
+///
 /// **Each server drains on its own** (#114), so one that refuses (#72), never
 /// answers (#81) or takes each request just in time (#103) holds up only its
 /// own rows. They used to share one drain, with a budget each.
@@ -48,6 +54,8 @@ final class OutboxSender {
         /// Up to `limit` rows, newest message first, none for the skipped
         /// subscriptions.
         var pending: @MainActor (_ limit: Int, _ skipping: Set<UUID>) async throws -> [OutboxItem]
+        /// Whether an exact row is still queued.
+        var isQueued: @MainActor (OutboxItem) async throws -> Bool
         /// Rows that are done with: sent, refused for good, or unwanted.
         var finish: @MainActor ([OutboxItem]) async throws -> Void
         /// Empties the outbox unsent, for when its setting is off.
@@ -65,7 +73,7 @@ final class OutboxSender {
     private let sleep: @Sendable (Duration) async throws -> Void
     private let sendDeadline: Duration
     private let lanes: ServerLanes
-    /// Whether a server's rows wait for now, asked before each batch and
+    /// Whether a topic's rows wait for now, asked before each batch and
     /// before each send. Whoever holds one back calls `send()` when it's let
     /// go.
     private let isHeld: @MainActor (UUID) -> Bool
@@ -144,6 +152,11 @@ final class OutboxSender {
     // MARK: - Draining
 
     private enum Outcome {
+        /// Cancelled or replaced since the batch was read.
+        case notQueued
+        /// Its topic may have missed something, or the setting was turned off,
+        /// since the batch was read.
+        case held
         case sent
         case refused
         case unsupported
@@ -153,7 +166,7 @@ final class OutboxSender {
 
     /// Sends one server's rows.
     private func drain(_ serverID: UUID) async {
-        while !isHeld(serverID) {
+        while true {
             guard isEnabled() else {
                 try? await outbox.abandonAll()
                 return
@@ -161,10 +174,11 @@ final class OutboxSender {
             // Per batch, so a changed sign-in, or a topic subscribed to
             // during a long drain, is seen.
             guard let server = try? await subscriptions.server(id: serverID),
-                  let all = try? await subscriptions.subscriptions(),
-                  let batch = try? await outbox.pending(
-                      Self.batchSize, Set(all.filter { $0.serverID != serverID }.map(\.id))
-                  ),
+                  let all = try? await subscriptions.subscriptions() else { break }
+            // Left out of the fetch, not skipped after it, so they can't fill
+            // every batch (#72).
+            let left = all.filter { $0.serverID != serverID || isHeld($0.id) }
+            guard let batch = try? await outbox.pending(Self.batchSize, Set(left.map(\.id))),
                   !batch.isEmpty else { break }
             let own = Dictionary(
                 all.filter { $0.serverID == serverID }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
@@ -178,7 +192,6 @@ final class OutboxSender {
                     try? await outbox.abandonAll()
                     return
                 }
-                if isHeld(serverID) { break }
                 guard let subscription = own[item.subscriptionID] else {
                     // Its topic is gone, unless it was added since `all` was
                     // read. A failed read leaves the row.
@@ -192,8 +205,10 @@ final class OutboxSender {
                     continue
                 }
                 switch await send(item, topic: subscription, with: api) {
-                case .sent, .dropped:
+                case .sent, .dropped, .notQueued:
                     finished.append(item)
+                case .held:
+                    continue
                 case .refused:
                     refusedSubscriptions.insert(subscription.id)
                     finished.append(item)
@@ -227,10 +242,15 @@ final class OutboxSender {
         do {
             let (send, deadline) = (outbox.send, sendDeadline)
             let sequenceID = item.sequenceID
-            try await lanes.run(topic.serverID, topic: topic.id) {
+            return try await lanes.run(topic.serverID, topic: topic.id) {
+                // The last things before the request (#123, F-78988c5751). The
+                // hold after the store's answer, since a stream can drop
+                // while waiting for it.
+                guard try await self.outbox.isQueued(item) else { return .notQueued }
+                guard !self.isHeld(topic.id), self.isEnabled() else { return .held }
                 try await withDeadline(deadline) { try await send(api, topic.topic, sequenceID) }
+                return .sent
             }
-            return .sent
         } catch let error as NtfyError {
             switch error {
             case .unauthorized:
@@ -273,6 +293,10 @@ final class OutboxSender {
 extension OutboxSender {
 
     /// Reads as clears (#28), behind Sync Read Status with Server.
+    ///
+    /// `isHeld` is true for a topic still to be caught up (#123): the server
+    /// gives a clear a later time than an update already waiting there, so
+    /// every device would mark the update read, unseen.
     static func readSync(
         subscriptions: any SubscriptionStore,
         messages: any MessageStore,
@@ -282,7 +306,8 @@ extension OutboxSender {
         retryDelays: [Duration] = OutboxSender.defaultRetryDelays,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         sendDeadline: Duration = OutboxSender.defaultSendDeadline,
-        lanes: ServerLanes = ServerLanes()
+        lanes: ServerLanes = ServerLanes(),
+        isHeld: @escaping @MainActor (UUID) -> Bool = { _ in false }
     ) -> OutboxSender {
         OutboxSender(
             subscriptions: subscriptions,
@@ -290,6 +315,7 @@ extension OutboxSender {
             makeAPI: makeAPI,
             outbox: Outbox(
                 pending: { try await messages.pendingClears(limit: $0, excluding: $1) },
+                isQueued: { try await messages.isQueued($0) },
                 finish: { try await messages.removePendingClears($0) },
                 abandonAll: { try await messages.removeAllPendingClears() },
                 send: { api, topic, sequenceID in try await api.clear(topic: topic, sequenceID: sequenceID) }
@@ -298,7 +324,8 @@ extension OutboxSender {
             retryDelays: retryDelays,
             sleep: sleep,
             sendDeadline: sendDeadline,
-            lanes: lanes
+            lanes: lanes,
+            isHeld: isHeld
         )
     }
 
@@ -306,7 +333,7 @@ extension OutboxSender {
     /// default. Only deletes older than `undoWindow` go, so an undo in time
     /// never has to be taken back from the server, which can't be done.
     ///
-    /// `isHeld` is true for a server still to be caught up (#99): an update waiting
+    /// `isHeld` is true for a topic still to be caught up (#99, #123): an update waiting
     /// there cancels the delete of its sequence once it's stored.
     static func deleteSync(
         subscriptions: any SubscriptionStore,
@@ -334,6 +361,7 @@ extension OutboxSender {
                         deletedBefore: now().addingTimeInterval(-window), limit: limit, excluding: skipping
                     )
                 },
+                isQueued: { try await messages.isQueued($0) },
                 finish: { try await messages.finishPendingDeletes($0) },
                 abandonAll: { try await messages.removeAllPendingDeletes() },
                 send: { api, topic, sequenceID in try await api.delete(topic: topic, sequenceID: sequenceID) }

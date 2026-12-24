@@ -716,14 +716,21 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         )
         descriptor.fetchLimit = limit
         return try modelContext.fetch(descriptor).map {
-            PendingDeleteSnapshot(subscriptionID: $0.subscriptionID, sequenceID: $0.sequenceID)
+            PendingDeleteSnapshot(
+                subscriptionID: $0.subscriptionID, sequenceID: $0.sequenceID,
+                row: .delete(ntfyID: $0.ntfyID, deletedAt: $0.deletedAt)
+            )
         }
     }
 
     func finishPendingDeletes(_ deletes: [PendingDeleteSnapshot]) throws {
         guard !deletes.isEmpty else { return }
         for (subscriptionID, group) in Dictionary(grouping: deletes, by: \.subscriptionID) {
-            for tombstone in try fetchTombstones(sequenceIDs: group.map(\.sequenceID), subscriptionID: subscriptionID).values {
+            let done = Set(group.map(\.row))
+            // Not one the reader queued since, for an update (#123,
+            // F-0d70171d93).
+            for tombstone in try fetchTombstones(sequenceIDs: group.map(\.sequenceID), subscriptionID: subscriptionID).values
+            where done.contains(.delete(ntfyID: tombstone.ntfyID, deletedAt: tombstone.deletedAt)) {
                 tombstone.awaitsServerDelete = false
             }
         }
@@ -771,14 +778,39 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         )
         descriptor.fetchLimit = limit
         return try modelContext.fetch(descriptor).map {
-            PendingClearSnapshot(subscriptionID: $0.subscriptionID, sequenceID: $0.sequenceID)
+            PendingClearSnapshot(
+                subscriptionID: $0.subscriptionID, sequenceID: $0.sequenceID, row: .clear($0.persistentModelID)
+            )
+        }
+    }
+
+    func isQueued(_ item: OutboxItem) throws -> Bool {
+        let (subscriptionID, sequenceID) = (item.subscriptionID, item.sequenceID)
+        // `awaitsServerDelete` in the predicate, not read off the row: this
+        // context may still hold the row as it was before the extension, in
+        // its own process, stored the update that cancelled it.
+        switch item.row {
+        case .clear(let id):
+            var descriptor = FetchDescriptor<PendingClear>(predicate: #Predicate {
+                $0.subscriptionID == subscriptionID && $0.sequenceID == sequenceID
+            })
+            descriptor.fetchLimit = 1
+            return try modelContext.fetch(descriptor).first?.persistentModelID == id
+        case .delete(let ntfyID, let deletedAt):
+            var descriptor = FetchDescriptor<DeletedMessage>(predicate: #Predicate {
+                $0.subscriptionID == subscriptionID && $0.sequenceID == sequenceID && $0.awaitsServerDelete
+            })
+            descriptor.fetchLimit = 1
+            return try modelContext.fetch(descriptor).first.map { $0.ntfyID == ntfyID && $0.deletedAt == deletedAt } ?? false
         }
     }
 
     func removePendingClears(_ clears: [PendingClearSnapshot]) throws {
         guard !clears.isEmpty else { return }
         for (subscriptionID, group) in Dictionary(grouping: clears, by: \.subscriptionID) {
-            for row in try fetchPendingClears(sequenceIDs: group.map(\.sequenceID), subscriptionID: subscriptionID) {
+            let done = Set(group.map(\.row))
+            for row in try fetchPendingClears(sequenceIDs: group.map(\.sequenceID), subscriptionID: subscriptionID)
+            where done.contains(.clear(row.persistentModelID)) {
                 modelContext.delete(row)
             }
         }

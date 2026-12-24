@@ -199,10 +199,19 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     stored row holds, whichever path delivers it: an older message doesn't replace the row, mark it unread or
     add a second one, an older `message_delete` doesn't remove it, and an older `message_clear` doesn't mark it
     read. Times are whole seconds, so events in the same second apply in arrival order. New content stored in a
-    sequence cancels a server delete or read clear still queued for it, and after coming to the front a server's queued deletes
-    wait for its catch-up or its failure (#99). Enforced: `Pondping/Persistence/SwiftDataStore.swift` `upsert`,
-    `isSuperseded`, `deleteMessages`, `markRead`; `Pondping/Sync/SyncEngine.swift` `apply(_:to:advancesSyncMarker:)`,
-    `isAwaitingCatchUp`; `Pondping/Sync/OutboxSender.swift` `drain`.
+    sequence cancels a server delete or read clear still queued for it (#99), and neither is sent unless its topic has
+    been caught up since the app last may have missed something there: a launch, leaving the front, a dropped stream, a
+    device's sleep, a live message that couldn't be stored, or the end of a background refresh. With no stream
+    connected, a catch-up counts for 30 s. Only a topic the server refuses to let the reader read (401, 403, or 400
+    for every marker) is let go without one. Just before each request the store is asked whether that exact row is
+    still queued, and only that row is finished (#123). Not covered: an update the app hasn't stored when the request
+    goes: published after the catch-up, lost on a connection that hasn't been noticed as dead (90 s at most), or
+    skipped when the stream reconnects after its buffer overflowed, which doesn't poll. ntfy has no conditional delete
+    or clear. Enforced: `Pondping/Persistence/SwiftDataStore.swift` `upsert`,
+    `isSuperseded`, `deleteMessages`, `markRead`, `isQueued`, `finishPendingDeletes`, `removePendingClears`;
+    `Pondping/Sync/OutboxGate.swift` `open`, `close`, `closeAll`, `closeExpiring`;
+    `Pondping/Sync/SyncEngine.swift` `apply(_:to:advancesSyncMarker:)`, `holdsOutbox`, `release`, `stopListening`,
+    `closeOutboxes`, `noticeSleep`, `backgroundRefreshDidEnd`; `Pondping/Sync/OutboxSender.swift` `drain`, `send`.
   - I6e A subscription's sync marker never moves past a message that wasn't fetched, except one ntfy left out
     of its answer. A poll Pondping cuts short (16 MiB, 60 s or 20,000 lines) says so and is carried on from its last event,
     delete and clear events included, for at most `maxPollsPerCatchUp` (4) polls a catch-up. Until a topic has caught up since its stream connected, or reconnected after a drop, its live

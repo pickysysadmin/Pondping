@@ -78,6 +78,7 @@ Written 2026-11-29. Builds on #8's deep link (`07-last-read.md`) and #12's push
   dropped, it keeps its text and loses only its buttons.
 - The app registers the base category (Mark as Read only) at launch. Both sides merge
   into what's registered rather than replace it.
+- Mark as Read tells the server at the next catch-up, not at once (#123, `79-outbox-gate.md`).
 - Mark as Read calls `setRead` and does **not** move the last-read marker. That's #8's
   rule: read state and the marker are separate.
 

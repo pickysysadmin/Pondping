@@ -180,7 +180,8 @@ struct RootView: View {
             switch phase {
             case .active:
                 Task { await environment.returnToFront() }
-                // Reads queued while offline, or before a quit (#28).
+                // Reads queued while offline, or before a quit (#28). Each
+                // waits for its topic's catch-up (#123).
                 Task { await environment.readSync.send() }
             case .background: environment.leaveFront()
             default: break

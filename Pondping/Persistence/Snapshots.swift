@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import SwiftData
 
 // Value copies of the `@Model` types, and what the store protocols trade in.
 //
@@ -283,10 +284,23 @@ nonisolated struct UpsertResult: Sendable, Equatable {
 }
 
 /// One request waiting in an outbox for the server (`OutboxSender`): a
-/// sequence in a topic. The pair is also its identity in the store.
+/// sequence in a topic, and which of that sequence's requests it is.
 nonisolated struct OutboxItem: Sendable, Hashable {
     let subscriptionID: UUID
     let sequenceID: String
+    let row: Row
+
+    /// Tells a row from a later one for the same sequence (#123). A batch is
+    /// sent over minutes, and meanwhile an update can cancel a row and the
+    /// reader can queue another. By sequence alone, the old one was still sent,
+    /// and finishing it finished the new one too, unsent.
+    enum Row: Sendable, Hashable {
+        /// The `PendingClear` itself: a cancelled one is deleted, and SQLite's
+        /// Core Data store never gives its id to another.
+        case clear(PersistentIdentifier)
+        /// A tombstone is one row a sequence, written again by each delete.
+        case delete(ntfyID: String, deletedAt: Date)
+    }
 }
 
 /// A read waiting to be sent as a clear (#28).

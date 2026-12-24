@@ -251,7 +251,7 @@ struct SequenceOrderTests {
         _ = try await store.deleteMessages([id("a"), id("other")], sendsToServer: true)
         stub.pollHandler = { _ in [ntfyEvent("b", sequenceID: "a", time: Self.at(10))] }
         let engine = makeEngine()
-        let sender = makeSender { engine.isAwaitingCatchUp($0) }
+        let sender = makeSender { engine.holdsOutbox(of: $0) }
         engine.didCatchUp = { Task { await sender.send() } }
 
         await engine.startLive()
@@ -265,22 +265,6 @@ struct SequenceOrderTests {
         #expect(stub.deletes.map(\.sequenceID) == ["other"], "the updated one was cancelled")
         #expect(try await ids() == ["b"])
         engine.stopLive()
-    }
-
-    @Test("Queued deletes don't wait for a server whose stream gave up, or while not live (#99)")
-    func deletesStopWaiting() async throws {
-        let engine = makeEngine()
-        #expect(!engine.isAwaitingCatchUp(server.id))
-
-        await engine.startLive()
-        #expect(engine.isAwaitingCatchUp(server.id))
-        stub.send(.failed(NtfyError.unauthorized(status: 401)))
-        #expect(await eventually { !engine.isAwaitingCatchUp(server.id) })
-
-        await engine.reconnect(serverID: server.id)
-        #expect(engine.isAwaitingCatchUp(server.id))
-        engine.stopLive()
-        #expect(!engine.isAwaitingCatchUp(server.id))
     }
 
     // MARK: - Late arrivals

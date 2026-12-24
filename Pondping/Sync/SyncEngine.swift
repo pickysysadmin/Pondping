@@ -111,19 +111,35 @@ final class SyncEngine {
     @ObservationIgnored private let clock = ContinuousClock()
 
     private var streamTasks: [UUID: Task<Void, Never>] = [:]
-    /// Servers whose stream was opened and that haven't been caught up since.
-    /// Queued server deletes wait for these (#99, X-472e587e9f): an update
-    /// published while the app was away cancels the delete of its sequence,
-    /// but only once it has been fetched. Empty while not live, so background
-    /// refresh, which catches up first anyway, sends as before.
-    @ObservationIgnored private var serversAwaitingCatchUp: Set<UUID> = []
-    /// Set while `startLive()` reads which streams to open: until then, any
-    /// server may turn out to need a catch-up.
-    @ObservationIgnored private var isOpeningStreams = false
-    /// Called when a server no longer awaits its catch-up, to send what
-    /// waited for it. Set after `init`, because the delete outbox it calls
-    /// asks this engine `isAwaitingCatchUp`.
+    /// Which topics' queued clears and deletes may go out (#123).
+    @ObservationIgnored private var gate = OutboxGate()
+    /// Each server's topics whose stream is connected and being read, once the
+    /// catch-up after its `open` is over. During that catch-up what the stream
+    /// brings waits unread, so it doesn't count yet.
+    @ObservationIgnored private var streamedTopics: [UUID: Set<UUID>] = [:]
+    /// Called when a topic's queued rows may go, to send them. Set after
+    /// `init`, because the outboxes it calls ask this engine `holdsOutbox`.
     @ObservationIgnored var didCatchUp: @MainActor () -> Void = {}
+    /// How long a catch-up counts when no stream follows it (#123): in a
+    /// background refresh, or while the stream can't connect.
+    static let unstreamedLease: Duration = .seconds(30)
+    /// Topics whose latest catch-up stopped at `maxPollsPerCatchUp`. Left out
+    /// of the retries below: each could fetch another 64 MiB.
+    @ObservationIgnored private var unfinishedBacklogs: Set<UUID> = []
+    /// Polls again for topics whose poll failed while their stream is up
+    /// (#123). Nothing else would until the stream dropped, days later on a
+    /// Mac, and their queued rows would wait as long.
+    @ObservationIgnored private var catchUpRetries: [UUID: Task<Void, Never>] = [:]
+    private let retryDelays: [Duration]
+    private let sleep: @Sendable (Duration) async throws -> Void
+    /// The time, for `unstreamedLease`. A clock that runs on while the app is
+    /// suspended, so a lease never outlasts that.
+    private let instant: @MainActor () -> ContinuousClock.Instant
+    /// The device's time asleep since this was made. A Mac can sleep with its
+    /// streams open, and nothing says they missed anything until they time
+    /// out, up to 90 s after it wakes (#123).
+    private let timeAsleep: @MainActor () -> Duration
+    @ObservationIgnored private var noticedTimeAsleep: Duration
     /// The refresh under way. It clears this itself, as its last step.
     private var refreshTask: Task<Void, Never>?
     /// Whether anything but background refresh asked for `refreshTask`, so
@@ -145,8 +161,17 @@ final class SyncEngine {
         serverTime: ServerTime = ServerTime(),
         missedMessages: MissedMessages = MissedMessages(),
         shortDeadline: Duration = SyncEngine.shortDeadline,
-        lanes: ServerLanes = ServerLanes()
+        lanes: ServerLanes = ServerLanes(),
+        retryDelays: [Duration] = OutboxSender.defaultRetryDelays,
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        instant: @escaping @MainActor () -> ContinuousClock.Instant = { ContinuousClock.now },
+        timeAsleep: @escaping @MainActor () -> Duration = SyncEngine.sleepMeter()
     ) {
+        self.instant = instant
+        self.retryDelays = retryDelays
+        self.sleep = sleep
+        self.timeAsleep = timeAsleep
+        self.noticedTimeAsleep = timeAsleep()
         self.lanes = lanes
         self.serverTime = serverTime
         self.missedMessages = missedMessages
@@ -286,7 +311,6 @@ final class SyncEngine {
         if isInFront { noteCatchUp(of: server.id, took: clock.now - started) }
         switch outcome {
         case .finished:
-            finishCatchUp(server.id)
             if case .failed = state(for: server.id), !isLive {
                 serverStates[server.id] = .idle
             }
@@ -332,7 +356,11 @@ final class SyncEngine {
         _ server: ServerSnapshot, _ topics: [SubscriptionSnapshot], limit: Duration, isShort: Bool
     ) async -> CatchUpOutcome {
         do {
-            let problem = try await withDeadline(limit) { await self.catchUp(server, topics) }
+            let problem = try await withDeadline(limit) {
+                // As each topic is done, so one cut off here keeps only its
+                // own rows waiting, and the rest don't wait for the slowest.
+                await self.catchUp(server, topics) { self.release([$0], on: server.id) }
+            }
             return Task.isCancelled ? .cutShort : problem.map(CatchUpOutcome.failed) ?? .finished
         } catch {
             return Task.isCancelled || isShort ? .cutShort : .failed(SyncProblem(error))
@@ -344,24 +372,46 @@ final class SyncEngine {
     /// recorded in `topicProblems`, and the rest carry on (#58). Anything
     /// else (a 401, an unreachable server) would fail every topic the same
     /// way, so it stops.
-    private func catchUp(_ server: ServerSnapshot, _ topics: [SubscriptionSnapshot]) async -> SyncProblem? {
-        guard let api = api(for: server) else { return Self.unusableAddress }
+    ///
+    /// `settled` is told about each topic whose queued rows needn't wait any
+    /// longer (#123): one fetched to the end, or one that never can be.
+    private func catchUp(
+        _ server: ServerSnapshot, _ topics: [SubscriptionSnapshot], settled: @MainActor (SettledTopic) -> Void
+    ) async -> SyncProblem? {
+        guard let api = api(for: server) else {
+            // Never contacted (#121), so the outboxes only drop its rows.
+            for topic in topics { settled(refusal(of: topic.id)) }
+            return Self.unusableAddress
+        }
         for subscription in topics {
+            noticeSleep()
+            let ticket = gate.ticket
             do {
-                try await lanes.run(server.id, topic: subscription.id) {
+                let isCaughtUp = try await lanes.run(server.id, topic: subscription.id) {
                     try await self.catchUp(subscription, api)
                 }
                 topicProblems[subscription.id] = nil
+                if isCaughtUp {
+                    unfinishedBacklogs.remove(subscription.id)
+                    settled(SettledTopic(id: subscription.id, ticket: ticket, isRefused: false))
+                } else {
+                    unfinishedBacklogs.insert(subscription.id)
+                }
             } catch {
                 // Unsubscribed since `topics` was read (#103), or while it was
                 // polled. Neither is the server's problem.
                 if lanes.isClosed(server.id) { return nil }
                 if lanes.isClosed(server.id, topic: subscription.id) { continue }
                 if error is CancellationError { return nil }
+                unfinishedBacklogs.remove(subscription.id)
                 let problem = SyncProblem(error)
                 if problem == .forbidden || error as? NtfyError == .httpFailure(status: 400) {
                     topicProblems[subscription.id] = problem
+                    settled(refusal(of: subscription.id))
                     continue
+                }
+                if problem == .unauthorized {
+                    for topic in topics { settled(refusal(of: topic.id)) }
                 }
                 return problem
             }
@@ -376,8 +426,8 @@ final class SyncEngine {
     /// answer and never run out. A topic still not at the end by then stays in
     /// `topicsBehind`, and the next catch-up carries on from the marker. That
     /// isn't shown as a problem: the server is answering, and the topic gets
-    /// further each time.
-    private func catchUp(_ subscription: SubscriptionSnapshot, _ api: any NtfyAPI) async throws {
+    /// further each time. False for that one.
+    private func catchUp(_ subscription: SubscriptionSnapshot, _ api: any NtfyAPI) async throws -> Bool {
         let gap = topicsBehind[subscription.id]
         var since = try await messages.lastMessageID(for: subscription.id).map(NtfySince.id) ?? .all
         for _ in 0..<Self.maxPollsPerCatchUp {
@@ -390,14 +440,15 @@ final class SyncEngine {
             }
             guard end.isTruncated else {
                 if topicsBehind[subscription.id] == gap { topicsBehind[subscription.id] = nil }
-                return
+                return true
             }
             // Nothing to carry on from (one endless line), or no further than
             // last time. Asking again would get the same answer.
-            guard let last = progress.last, since != .id(last.id) else { return }
+            guard let last = progress.last, since != .id(last.id) else { return false }
             try await messages.resumeSync(after: last, subscriptionID: subscription.id)
             since = .id(last.id)
         }
+        return false
     }
 
     /// How far one poll has got.
@@ -448,6 +499,7 @@ final class SyncEngine {
     private func markBehind(_ subscriptionID: UUID) {
         lastGap += 1
         topicsBehind[subscriptionID] = lastGap
+        gate.close([subscriptionID])
     }
 
     /// Polls a topic from `since`, and falls back to `since=all` when the
@@ -517,9 +569,13 @@ final class SyncEngine {
         // `.active`, which can both happen. One set of streams is enough.
         guard !isLive else { return }
         isLive = true
-        isOpeningStreams = true
-        defer { isOpeningStreams = false }
-        guard let (servers, all) = await loadSubscriptions() else { return }
+        await openStreams()
+    }
+
+    private func openStreams() async {
+        // Live again after the read: `stopLive()` can run during it, and a
+        // stream opened then would stay open behind the app's back.
+        guard let (servers, all) = await loadSubscriptions(), isLive else { return }
         for server in servers {
             openStream(server, all.filter { $0.serverID == server.id })
         }
@@ -531,7 +587,11 @@ final class SyncEngine {
         isLive = false
         for task in streamTasks.values { task.cancel() }
         streamTasks = [:]
-        serversAwaitingCatchUp = []
+        for id in Array(catchUpRetries.keys) { stopRetrying(id) }
+        // Nothing is listening from here on, so nothing goes out until a
+        // catch-up has run (#123, X-c5390f6139). The undo and retry timers
+        // go on, and fire at once when iOS resumes the app.
+        closeOutboxes()
         for id in serverStates.keys where !(serverStates[id]?.isFailed ?? false) {
             serverStates[id] = .idle
         }
@@ -542,10 +602,11 @@ final class SyncEngine {
     /// not live, beyond forgetting a removed server.
     func reconnect(serverID: UUID) async {
         streamTasks.removeValue(forKey: serverID)?.cancel()
+        stopRetrying(serverID)
+        stopListening(serverID)
         guard let server = try? await subscriptions.server(id: serverID) else {
             serverStates[serverID] = nil
             slowCatchUps[serverID] = nil
-            serversAwaitingCatchUp.remove(serverID)
             return
         }
         let all = (try? await subscriptions.subscriptions()) ?? []
@@ -557,6 +618,7 @@ final class SyncEngine {
         for id in topicsBehind.keys where !remaining.contains(id) {
             topicsBehind[id] = nil
         }
+        unfinishedBacklogs.formIntersection(remaining)
         let topics = all.filter { $0.serverID == serverID }
         guard isLive else { return }
         openStream(server, topics)
@@ -564,6 +626,12 @@ final class SyncEngine {
 
     private func openStream(_ server: ServerSnapshot, _ topics: [SubscriptionSnapshot]) {
         streamTasks.removeValue(forKey: server.id)?.cancel()
+        stopRetrying(server.id)
+        stopListening(server.id)
+        gate.close(topics.map(\.id))
+        // Refused earlier, and only a refresh asks again, so nothing below
+        // would ever let these go.
+        release(topics.filter { topicProblems[$0.id] == .forbidden }.map { refusal(of: $0.id) }, on: server.id)
         let streamed = topics.filter { topicProblems[$0.id] != .forbidden }
         let api = streamed.isEmpty ? nil : api(for: server)
         guard let api else {
@@ -571,11 +639,11 @@ final class SyncEngine {
             serverStates[server.id] = streamed.isEmpty ? .idle : .failed(Self.unusableAddress)
             // Nothing left to catch up, so nothing would replace it (#111).
             slowCatchUps[server.id] = nil
-            finishCatchUp(server.id)
+            // Its address can't be used, so its rows are only dropped.
+            release(streamed.map { refusal(of: $0.id) }, on: server.id)
             return
         }
         serverStates[server.id] = .connecting
-        serversAwaitingCatchUp.insert(server.id)
         // Opened here rather than inside the task, so the connection exists
         // as soon as this returns and the tests can drive it at once.
         let events = api.events(topics: streamed.map(\.topic).sorted())
@@ -584,18 +652,110 @@ final class SyncEngine {
         }
     }
 
-    /// Whether a server's queued deletes should wait (see
-    /// `serversAwaitingCatchUp`).
-    func isAwaitingCatchUp(_ serverID: UUID) -> Bool {
-        isOpeningStreams || serversAwaitingCatchUp.contains(serverID)
+    // MARK: - The outboxes' gate (#123)
+
+    /// Whether a topic's queued read clears and server deletes wait for now.
+    /// `didCatchUp` says when to ask again.
+    func holdsOutbox(of subscriptionID: UUID) -> Bool {
+        noticeSleep()
+        return !gate.isOpen(subscriptionID, at: instant())
     }
 
-    /// Lets a server's queued deletes go. Also after a catch-up that failed
-    /// or a stream that gave up: they'd otherwise wait for good on a server
-    /// that takes a delete but refuses a read.
-    private func finishCatchUp(_ serverID: UUID) {
-        guard serversAwaitingCatchUp.remove(serverID) != nil else { return }
-        didCatchUp()
+    /// The background refresh is over. iOS may suspend the app at any moment,
+    /// so what it caught up on doesn't count any more. A stream that opened
+    /// meanwhile, because the reader came back, does.
+    func backgroundRefreshDidEnd() {
+        gate.closeExpiring()
+    }
+
+    /// A topic whose queued rows needn't wait for more of its messages.
+    private struct SettledTopic {
+        let id: UUID
+        /// The gate's, from before its poll.
+        let ticket: Int
+        /// The server won't let the reader read it, so no catch-up will ever
+        /// come (`docs/notes/60-sequence-order.md`).
+        let isRefused: Bool
+    }
+
+    private func refusal(of subscriptionID: UUID) -> SettledTopic {
+        SettledTopic(id: subscriptionID, ticket: gate.ticket, isRefused: true)
+    }
+
+    private func release(_ topics: [SettledTopic], on serverID: UUID) {
+        noticeSleep()
+        var isAnyOpen = false
+        for topic in topics {
+            let lasts = topic.isRefused ? isLive : streamedTopics[serverID]?.contains(topic.id) ?? false
+            let expiry = lasts ? nil : instant() + Self.unstreamedLease
+            let wasOpen = gate.isOpen(topic.id, at: instant())
+            if gate.open(topic.id, since: topic.ticket, expiry: expiry), !wasOpen { isAnyOpen = true }
+        }
+        if isAnyOpen { didCatchUp() }
+    }
+
+    /// A server's stream has stopped bringing messages.
+    private func stopListening(_ serverID: UUID) {
+        gate.close(streamedTopics.removeValue(forKey: serverID) ?? [])
+    }
+
+    private func closeOutboxes() {
+        streamedTopics = [:]
+        gate.closeAll()
+    }
+
+    /// After a sleep, every stream may have missed something without having
+    /// noticed. Opens them again, which catches up.
+    private func noticeSleep() {
+        let asleep = timeAsleep()
+        // Two clocks read one after the other are never exactly equal.
+        guard asleep - noticedTimeAsleep > .seconds(1) else { return }
+        noticedTimeAsleep = asleep
+        closeOutboxes()
+        if isLive { Task { await openStreams() } }
+    }
+
+    nonisolated static func sleepMeter() -> @MainActor () -> Duration {
+        let (all, awake) = (ContinuousClock.now, SuspendingClock.now)
+        return { (ContinuousClock.now - all) - (SuspendingClock.now - awake) }
+    }
+
+    /// Keeps polling the topics whose poll failed while their stream is up,
+    /// at the outboxes' own intervals, until none is left.
+    private func retryCatchUp(_ server: ServerSnapshot, _ topics: [SubscriptionSnapshot]) {
+        guard catchUpRetries[server.id] == nil, !retryDelays.isEmpty, !owed(topics).isEmpty else { return }
+        catchUpRetries[server.id] = Task { [weak self, sleep, retryDelays] in
+            var attempt = 0
+            while true {
+                try? await sleep(retryDelays[min(attempt, retryDelays.count - 1)])
+                attempt += 1
+                guard !Task.isCancelled, let self else { return }
+                let owed = self.owed(topics)
+                var outcome = CatchUpOutcome.finished
+                if !owed.isEmpty {
+                    outcome = await catchUpWithinDeadline(server, owed, limit: serverDeadline, isShort: false)
+                    if Task.isCancelled { return }
+                    await didChangeStore()
+                }
+                if Task.isCancelled { return }
+                var isRefused = false
+                if case .failed(.unauthorized) = outcome { isRefused = true }
+                if isRefused || self.owed(topics).isEmpty {
+                    catchUpRetries[server.id] = nil
+                    return
+                }
+            }
+        }
+    }
+
+    private func owed(_ topics: [SubscriptionSnapshot]) -> [SubscriptionSnapshot] {
+        topics.filter {
+            topicsBehind[$0.id] != nil && topicProblems[$0.id] == nil && !unfinishedBacklogs.contains($0.id)
+        }
+    }
+
+    private func stopRetrying(_ serverID: UUID) {
+        catchUpRetries.removeValue(forKey: serverID)?.cancel()
     }
 
     private func runStream(
@@ -630,19 +790,27 @@ final class SyncEngine {
                 }
                 isFirstConnection = false
                 mayHaveGap = false
+                var settled: [SettledTopic] = []
                 if !behind.isEmpty {
                     let started = clock.now
-                    _ = await catchUp(server, behind)
+                    _ = await catchUp(server, behind) { settled.append($0) }
                     // Cancelled, a newer stream has its own catch-up to do.
                     if !Task.isCancelled {
                         // A few topics' time says nothing about the rest (#111).
                         if behind.count == topics.count {
                             noteCatchUp(of: server.id, took: clock.now - started)
                         }
-                        finishCatchUp(server.id)
                     }
-                    await didChangeStore()
                 }
+                if !Task.isCancelled {
+                    // Only now, not as each topic is done: what the stream
+                    // brought during the catch-up is still waiting to be read.
+                    streamedTopics[server.id] = Set(topics.map(\.id))
+                    // And the refused ones, which a reconnect doesn't poll.
+                    release(settled + topics.filter { topicProblems[$0.id] != nil }.map { refusal(of: $0.id) }, on: server.id)
+                    retryCatchUp(server, topics)
+                }
+                if !behind.isEmpty { await didChangeStore() }
             case .message(let message):
                 // A multi-topic stream says which topic each message is for.
                 guard let subscriptionID = byTopic[message.topic] else { continue }
@@ -661,17 +829,26 @@ final class SyncEngine {
                     // fault. The next catch-up re-fetches the message, as long
                     // as the ones after it don't move the marker (#100).
                     markBehind(subscriptionID)
+                    retryCatchUp(server, topics)
                 }
             case .disconnected(let error, _):
                 mayHaveGap = true
+                // Before the reconnect, which can be a minute away (#123,
+                // X-cea6776c8d).
+                stopListening(server.id)
+                stopRetrying(server.id)
                 serverStates[server.id] = .reconnecting(SyncProblem(error))
             case .failed(let error):
                 let problem = SyncProblem(error)
+                stopListening(server.id)
+                stopRetrying(server.id)
                 if problem == .forbidden {
                     await isolateForbiddenTopics(server, topics, api)
                 } else {
                     serverStates[server.id] = .failed(problem)
-                    finishCatchUp(server.id)
+                    // It might take a delete all the same. Anything else, a
+                    // 404 from a proxy say, may pass, so its rows wait.
+                    if problem == .unauthorized { release(topics.map { refusal(of: $0.id) }, on: server.id) }
                 }
                 return
             }
@@ -704,7 +881,7 @@ final class SyncEngine {
             // The stream was refused but no single topic is. Nothing to drop,
             // so stop rather than loop.
             serverStates[server.id] = .failed(.forbidden)
-            finishCatchUp(server.id)
+            release(topics.map { refusal(of: $0.id) }, on: server.id)
         }
     }
 

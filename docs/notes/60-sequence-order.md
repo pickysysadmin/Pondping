@@ -62,11 +62,11 @@ A `DELETE` names the whole sequence, so one still queued would also delete an up
 never saw, for everyone. Storing new content in the sequence now cancels it. A read clear queued for the
 old content goes too, even if its row was deleted since (found while fixing this).
 
-The update has to be fetched first. After coming to the front, a server's queued deletes wait
-until its catch-up has run or its stream has given up (`SyncEngine.isAwaitingCatchUp`), and
-`didCatchUp` sends them. A server that can't be reached keeps them waiting, but it couldn't take
-them anyway. Background refresh catches up before it sends. An update published between the
-catch-up and the `DELETE` can still be lost.
+The update has to be fetched first, so **a queued delete or read clear waits until its topic has been caught up**
+(`79-outbox-gate.md`). #99 only made deletes wait, and only after coming to the front; #123 found the moments that
+missed. A server that can't be reached keeps them waiting, but it couldn't take a `DELETE` either. One that refuses
+reads (401, 403) lets them go, because it might still take a delete. An update published between the catch-up and
+the `DELETE` can still be lost.
 
 ## Bounded upserts (F-ef17750bfb)
 

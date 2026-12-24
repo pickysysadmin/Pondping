@@ -199,7 +199,9 @@ nonisolated protocol MessageStore: Sendable {
     func pendingDeletes(deletedBefore: Date, limit: Int, excluding: Set<UUID>) async throws -> [PendingDeleteSnapshot]
 
     /// Marks server deletes as done with: sent, refused for good, or no longer
-    /// wanted. The tombstones stay until the sync marker passes them.
+    /// wanted. The tombstones stay until the sync marker passes them. Only
+    /// these exact ones: a newer delete of the same sequence stays queued
+    /// (#123).
     func finishPendingDeletes(_ deletes: [PendingDeleteSnapshot]) async throws
 
     /// Forgets every queued server delete, for when Sync Deletes with Server
@@ -229,7 +231,12 @@ nonisolated protocol MessageStore: Sendable {
     /// none from the `excluding` subscriptions (#72, as `pendingDeletes`).
     func pendingClears(limit: Int, excluding: Set<UUID>) async throws -> [PendingClearSnapshot]
 
+    /// Whether this exact clear or delete is still queued, asked just before
+    /// it's sent (#123). Sees what the extension has stored meanwhile.
+    func isQueued(_ item: OutboxItem) async throws -> Bool
+
     /// Forgets queued clears: sent, refused for good, or no longer wanted.
+    /// Only these exact ones, as `finishPendingDeletes`.
     func removePendingClears(_ clears: [PendingClearSnapshot]) async throws
 
     /// Forgets every queued clear, for when read sync is switched off (#28).

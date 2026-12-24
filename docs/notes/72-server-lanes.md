@@ -58,7 +58,7 @@ fill. What's limited is what costs something on the device:
 ## Kept from the old rules
 
 - A deadline on every read and every step (`47-slow-servers.md`).
-- A server's queued deletes wait for its own catch-up (#99).
+- Queued deletes, and since #123 read clears, wait for their own topic's catch-up (#99, `79-outbox-gate.md`).
 - A refusal stops only that server's rows (#72).
 - "Slow to respond" in Settings (#111). `ServerTime` is now only that threshold and `isShort`.
 

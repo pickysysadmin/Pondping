@@ -81,18 +81,23 @@ final class BackgroundRefresh {
     private let serverTime: ServerTime?
     private let isTimeLimited: Bool
     private let now: () -> Date
+    private let didEnd: @MainActor () -> Void
     #if os(macOS)
     private var activity: NSBackgroundActivityScheduler?
     #endif
 
     /// - Parameter serverTime: told while a refresh runs that time is short,
     ///   so no server can use up what the later steps need (#103).
+    /// - Parameter didEnd: called however a refresh ends, cancelled or not.
+    ///   iOS may suspend the app from then on (#123).
     init(
         now: @escaping () -> Date = Date.init,
         serverTime: ServerTime? = nil,
         isTimeLimited: Bool = BackgroundRefresh.isTimeLimited,
+        didEnd: @escaping @MainActor () -> Void = {},
         steps: [Step]
     ) {
+        self.didEnd = didEnd
         self.now = now
         self.serverTime = serverTime
         self.isTimeLimited = isTimeLimited
@@ -107,7 +112,10 @@ final class BackgroundRefresh {
     /// after that.
     func run() async {
         serverTime?.isShort = isTimeLimited
-        defer { serverTime?.isShort = false }
+        defer {
+            serverTime?.isShort = false
+            didEnd()
+        }
         for step in steps {
             if Task.isCancelled { return }
             await step.run()

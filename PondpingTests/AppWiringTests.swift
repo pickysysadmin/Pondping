@@ -41,15 +41,52 @@ struct AppWiringTests {
 
     // MARK: - Coming to the front
 
-    /// A delete that went out before the catch-up removed an update the
-    /// reader never saw, from the server too (#99).
-    @Test("Back in front, queued deletes wait for their server's catch-up", .timeLimit(.minutes(1)))
-    func queuedDeletesWaitForCatchUp() async throws {
+    /// One that went out before the catch-up deleted an update the reader never
+    /// saw, or marked it read, on every device (#99, #123).
+    // THREAT-MODEL I6d
+    @Test("X-4f89f83fc9: back in front, queued clears and deletes wait for their topic's catch-up",
+          .timeLimit(.minutes(1)))
+    func queuedRowsWaitForCatchUp() async throws {
+        try await queueRows()
+        let updates = [
+            ntfyEvent("b", sequenceID: "a", time: Self.sent + 10), ntfyEvent("s", sequenceID: "r", time: Self.sent + 10),
+        ]
+        stub.pollHandler = { _ in updates }
+
+        // As `RootView` does.
+        await environment.returnToFront()
+        await environment.readSync.send()
+
+        #expect(stub.deletes.isEmpty && stub.clears.isEmpty, "the topic hasn't been caught up yet")
+        stub.send(.connected)
+        #expect(await eventually { !stub.deletes.isEmpty && !stub.clears.isEmpty }, "the catch-up lets them go")
+        #expect(stub.deletes.map(\.sequenceID) == ["other"], "the update cancelled the other one")
+        #expect(stub.clears.map(\.sequenceID) == ["read"])
+        #expect(try await environment.store.message(id: id("s"))?.isRead == false)
+        environment.sync.stopLive()
+    }
+
+    // THREAT-MODEL I6d
+    @Test("F-aec9ed6f22: background refresh sends what it caught up on, and nothing goes out after it ends",
+          .timeLimit(.minutes(1)))
+    func backgroundRefreshSendsThenCloses() async throws {
+        try await queueRows()
+
+        await environment.backgroundRefresh.run()
+
+        #expect(Set(stub.deletes.map(\.sequenceID)) == ["a", "other"])
+        #expect(Set(stub.clears.map(\.sequenceID)) == ["r", "read"])
+        #expect(environment.sync.holdsOutbox(of: alerts.id), "iOS may suspend the app now")
+    }
+
+    /// Two messages read and two deleted, with Sync Deletes on, all unsent.
+    private func queueRows() async throws {
         environment.settings.syncsDeletes = true
         try await environment.store.upsert(
-            [ntfyEvent("a", time: Self.sent), ntfyEvent("other", time: Self.sent)],
+            ["a", "other", "r", "read"].map { ntfyEvent($0, time: Self.sent) },
             subscriptionID: alerts.id, advancesSyncMarker: true
         )
+        try await environment.store.setRead([id("r"), id("read")], true)
         _ = try await environment.store.deleteMessages([id("a"), id("other")], sendsToServer: true)
         // Deleted a minute ago, so the undo window isn't what holds them.
         let context = ModelContext(environment.container)
@@ -57,16 +94,6 @@ struct AppWiringTests {
             tombstone.deletedAt = .now.addingTimeInterval(-60)
         }
         try context.save()
-        let update = ntfyEvent("b", sequenceID: "a", time: Self.sent + 10)
-        stub.pollHandler = { _ in [update] }
-
-        await environment.returnToFront()
-
-        #expect(stub.deletes.isEmpty, "the server hasn't been caught up yet")
-        stub.send(.connected)
-        #expect(await eventually { !stub.deletes.isEmpty }, "the catch-up lets them go")
-        #expect(stub.deletes.map(\.sequenceID) == ["other"], "the update cancelled the other one")
-        environment.sync.stopLive()
     }
 
     // MARK: - Leaving the front
@@ -148,7 +175,9 @@ struct AppWiringTests {
 
     /// It can run in a background launch with no window, so nothing else
     /// would reload the panes or tell the server (#13, #28).
-    @Test("Mark as Read on a notification saves it, reloads and tells the server")
+    /// The server hears at the next catch-up (#123): an update to the same
+    /// message may be waiting there.
+    @Test("Mark as Read on a notification saves it, reloads, and tells the server once caught up", .timeLimit(.minutes(1)))
     func markReadFromNotification() async throws {
         try await environment.store.upsert(
             [ntfyEvent("m1", time: Self.sent), ntfyEvent("m2", time: Self.sent + 1)],
@@ -160,7 +189,10 @@ struct AppWiringTests {
         #expect(try await environment.store.message(id: id("m1"))?.isRead == true)
         #expect(environment.sidebar.hasLoaded)
         #expect(environment.sidebar.totalUnread == 1)
-        #expect(stub.clears.map(\.sequenceID) == ["m1"])
+        #expect(stub.clears.isEmpty)
+
+        await environment.sync.refresh()
+        #expect(await eventually { stub.clears.map(\.sequenceID) == ["m1"] })
     }
 
     // MARK: - Critical alerts

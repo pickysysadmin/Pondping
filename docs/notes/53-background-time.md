@@ -39,7 +39,8 @@ likely for catch-up, but wasn't made for it.
   step ends by itself and is awaited (catch-up, prune, downloads). A `.leaving` step isn't
   waited for past the cancel (the two outboxes, the push registration): it may be shared with
   the app in front, and waits on continuations that ignore cancellation. What it hadn't sent
-  stays queued. The relay's step isn't waited for past 10 s either (#102).
+  stays queued, and since #123 no new request starts once the refresh is over
+  (`79-outbox-gate.md`). The relay's step isn't waited for past 10 s either (#102).
 - **The next refresh is requested first, not last**, so one that's cut short can't end the
   chain.
 

@@ -426,13 +426,16 @@ final class AppEnvironment {
             lanes: lanes
         )
         self.sync = sync
+        // One rule for both outboxes (#123). Held without an engine to ask.
+        let holdsOutbox: @MainActor (UUID) -> Bool = { [weak sync] in sync?.holdsOutbox(of: $0) ?? true }
         let readSync = OutboxSender.readSync(
             subscriptions: store,
             messages: store,
             credentials: credentials,
             makeAPI: makeAPI,
             isEnabled: { settings.syncsReadState },
-            lanes: lanes
+            lanes: lanes,
+            isHeld: holdsOutbox
         )
         self.readSync = readSync
         let deleteSync = OutboxSender.deleteSync(
@@ -443,10 +446,13 @@ final class AppEnvironment {
             isEnabled: { settings.syncsDeletes },
             undoWindow: MessageDeleter.undoWindow,
             lanes: lanes,
-            isHeld: { [weak sync] in sync?.isAwaitingCatchUp($0) ?? false }
+            isHeld: holdsOutbox
         )
         self.deleteSync = deleteSync
-        sync.didCatchUp = { Task { await deleteSync.send() } }
+        sync.didCatchUp = {
+            Task { await readSync.send() }
+            Task { await deleteSync.send() }
+        }
         // The panes' reload covers everything a delete moves: both panes'
         // rows and counts, the menu bar extra, the badge, and the delivered
         // notification, which `DeliveredNotifications` takes away once its
@@ -458,7 +464,7 @@ final class AppEnvironment {
             removeFiles: removeFiles,
             sendServerDeletes: { await deleteSync.send() }
         )
-        self.backgroundRefresh = BackgroundRefresh(serverTime: serverTime, steps: [
+        self.backgroundRefresh = BackgroundRefresh(serverTime: serverTime, didEnd: { sync.backgroundRefreshDidEnd() }, steps: [
             .stopping(.catchUp) { await sync.refreshUntilCancelled() },
             // Not for long either (#103, X-53a82563c9).
             .leaving(.readSync, atMost: BackgroundRefresh.outboxLimit) { await readSync.send() },
@@ -678,7 +684,9 @@ final class AppEnvironment {
             try? await store.setRead([id], true)
             await extensionDidChangeStore()
             // Can be a background launch with no window, so nothing else
-            // would send it (#28).
+            // would send it (#28). Usually it waits for the next catch-up, in
+            // the background or on opening the app (#123): what this device
+            // hasn't fetched may include an update to the same message.
             await readSync.send()
         case .view(let id, let index):
             guard let message = try? await store.message(id: id) else { return }
@@ -816,9 +824,9 @@ final class AppEnvironment {
         await didBecomeActive()
         await pruner.pruneIfDue()
         await sync.startLive()
-        // Deletes queued before a quit or while offline (#42). After the
-        // streams open, so a server's deletes wait for its catch-up, which
-        // may bring an update that cancels one (#99).
+        // Deletes queued before a quit or while offline (#42). They wait for
+        // their topic's catch-up, which may bring an update that cancels one
+        // (#99, #123), so this mostly empties the queue if the setting is off.
         await deleteSync.send()
     }
 

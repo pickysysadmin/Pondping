@@ -22,7 +22,8 @@ or 60 s, the next live message moved the marker past what was missed.
 - **`SyncEngine.topicsBehind`** holds the topics that haven't caught up since their stream
   connected, or connected again after a drop (#112). Their live messages are stored and shown, but don't move the marker.
 - **What closes a gap:** a complete poll that started after the gap opened. A pull-to-refresh, a
-  background refresh and a reconnect all retry. There's no timer. A refused topic (403 or 400)
+  background refresh and a reconnect all retry. Since #123, so does a timer
+  while the stream is up, for a poll that failed (`79-outbox-gate.md`). A refused topic (403 or 400)
   waits for a refresh, not a reconnect.
 - **A live message the store fails to write** opens a gap too. Before, the next one moved the
   marker past it.
