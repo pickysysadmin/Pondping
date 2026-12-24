@@ -22,8 +22,10 @@ import UserNotifications
 /// passes it. A `DEBUG`-only seeder would make a Release UI-test run launch
 /// empty and fail for a reason that looks like an app bug.
 ///
-/// Dates are relative to launch and all in the past, so a list grouped by day
-/// has real `Today` and `Yesterday` sections whatever time the suite runs.
+/// Dates are relative to launch and all in the past. Which of them fall on
+/// today and which on yesterday therefore depends on the time of day the suite
+/// runs, and so does where the day headings sit. A test that cares pins that
+/// with `clockArgument` (#128).
 enum UITestFixture {
 
     /// Passed alongside `AppEnvironment.uiTestingArgument`, never instead of it.
@@ -64,6 +66,31 @@ enum UITestFixture {
 
     static var isLargeRequested: Bool {
         ProcessInfo.processInfo.arguments.contains(largeArgument)
+    }
+
+    /// Followed by a number of seconds after the last midnight. The corpus is
+    /// then dated back from that moment instead of from launch (#128), so the
+    /// day headings land on the same rows whatever time the suite runs. Only
+    /// the dates move: the app's own clock still names the days. Keep it at
+    /// 60 or less, the newest message's age, or just after midnight the newest
+    /// messages are in the future and get limited as they're stored (#116).
+    ///
+    /// - `60`: the newest message is today, at midnight, and the rest are
+    ///   yesterday or older, as the list looks shortly after midnight.
+    /// - `0`: the newest is yesterday, so one day fills the first screen.
+    static let clockArgument = "-PondpingUITestFixtureSinceMidnight"
+
+    /// The moment the corpus is dated back from: launch, or what
+    /// `clockArgument` asks for.
+    static func clock(
+        arguments: [String] = ProcessInfo.processInfo.arguments,
+        now: Date = .now,
+        calendar: Calendar = .current
+    ) -> Date {
+        guard let flag = arguments.firstIndex(of: clockArgument), flag + 1 < arguments.count,
+              let seconds = TimeInterval(arguments[flag + 1])
+        else { return now }
+        return calendar.startOfDay(for: now).addingTimeInterval(seconds)
     }
 
     /// Followed by a fixture ntfy id (`fx5m3`). After seeding, the app opens
@@ -157,7 +184,7 @@ enum UITestFixture {
     /// The one message with an `http` action, after its `view` action (#108).
     static let httpActionID = messageID(topicIndex: 0, index: 2)
 
-    static func seed(into store: SwiftDataStore, files: AttachmentFiles? = nil, now: Date = .now) async {
+    static func seed(into store: SwiftDataStore, files: AttachmentFiles? = nil, now: Date = clock()) async {
         do {
             let decoder = JSONDecoder()
             for (topicIndex, fixture) in topics.enumerated() {
@@ -205,7 +232,7 @@ enum UITestFixture {
 
     /// Seeds `lastReadTopic` after `seed(into:)`. The marker is set through
     /// the store's own `advanceLastRead`, as opening that message would.
-    static func seedLastReadTopic(into store: SwiftDataStore, now: Date = .now) async {
+    static func seedLastReadTopic(into store: SwiftDataStore, now: Date = clock()) async {
         let fixture = lastReadTopic
         do {
             let server = try await store.addServer(try NtfyServerURL(fixture.server), authKind: .token, usesRelay: true)
@@ -225,7 +252,7 @@ enum UITestFixture {
 
     /// Seeds `largeTopic` after `seed(into:)`, in the 500-message batches a
     /// catch-up poll arrives in.
-    static func seedLargeTopic(into store: SwiftDataStore, now: Date = .now) async {
+    static func seedLargeTopic(into store: SwiftDataStore, now: Date = clock()) async {
         let fixture = largeTopic
         do {
             let server = try await store.addServer(try NtfyServerURL(fixture.server), authKind: .token, usesRelay: true)

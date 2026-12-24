@@ -21,6 +21,9 @@ enum UITest {
 
     static let base = ["-PondpingUITesting"]
     static let seeded = base + ["-PondpingUITestFixture"]
+    /// Followed by seconds after the last midnight: the fixture is dated back
+    /// from then instead of from launch (#128, `UITestFixture.clockArgument`).
+    static let fixtureClock = "-PondpingUITestFixtureSinceMidnight"
     /// The second launch of a restore test: keeps what the first one wrote.
     static let keepSettings = "-PondpingUITestKeepSettings"
     /// Gives every offline server's account saved topics (#79,

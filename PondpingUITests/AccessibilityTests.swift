@@ -124,7 +124,11 @@ nonisolated final class AccessibilityTests: XCTestCase {
 
     @MainActor
     private func auditMainScreens(extra: [String]) throws {
-        let app = UITest.launch(UITest.seeded, extra: extra)
+        // The fixture dated back from last midnight, so the newest message is
+        // at 23:59 yesterday whatever time this runs (#128). Dated from launch,
+        // the day headings moved with the clock, and between midnight and
+        // about 02:00 the message list failed with "Text clipped".
+        let app = UITest.launch(UITest.seeded, extra: extra + [UITest.fixtureClock, "0"])
         var issues = Issues()
 
         XCTAssertTrue(UITest.element("sidebar.root", in: app).waitForExistence(timeout: 20))
@@ -135,6 +139,11 @@ nonisolated final class AccessibilityTests: XCTestCase {
             expectingTitle: UITest.Fixture.renamedTitle,
             in: app
         ))
+        // The pinned dates, or the audit is back to depending on the clock
+        // (#128).
+        let heading = UITest.element("messages.group", in: app)
+        XCTAssertTrue(heading.waitForExistence(timeout: 10))
+        XCTAssertEqual(heading.text, "YESTERDAY", "the audit's fixture isn't pinned to last midnight")
         audit("message list", in: app, into: &issues)
 
         let newest = UITest.element("messages.row.\(UITest.Fixture.newestRenamedMessage)", in: app)
@@ -240,6 +249,7 @@ nonisolated final class AccessibilityTests: XCTestCase {
         types.remove(.contrast)
 
         var found: [String] = []
+        var wrappedHosts = 0
         for pass in [types, .contrast] {
             do {
                 try app.performAccessibilityAudit(for: pass) { issue in
@@ -247,7 +257,14 @@ nonisolated final class AccessibilityTests: XCTestCase {
                         "\($0.elementType.rawValue) '\($0.identifier)' '\($0.label)' \($0.frame)"
                     } ?? "no element: \(issue.detailedDescription)"
                     let line = "[\(screen)] \(issue.compactDescription) — \(element)"
-                    if let reason = Self.exemption(for: issue, in: app, sheet: sheet, largestText: largestText) {
+                    var reason = Self.exemption(for: issue, in: app, sheet: sheet, largestText: largestText)
+                    // Two rows' hosts are on screen, so a third issue is
+                    // something else (#128).
+                    if reason == Self.wrappedHostReason {
+                        wrappedHosts += 1
+                        if wrappedHosts > 2 { reason = nil }
+                    }
+                    if let reason {
                         print("[Pondping a11y] exempt (\(reason)): \(line)")
                     } else {
                         found.append(line)
@@ -304,6 +321,19 @@ nonisolated final class AccessibilityTests: XCTestCase {
            issue.compactDescription.localizedCaseInsensitiveContains("inaccessible text") {
             return "behind an iPad sheet"
         }
+        // On the iPad's narrow sheet at AX5, Usage by Topic's two visible
+        // hosts, `ntfy.pond.example:8443`, take two lines each and are drawn
+        // whole (#128, note 16). The audit names no element, so this can only
+        // be told apart by screen, size and count (`audit`). Nothing else
+        // backs it up: a host planted truncated to one line passed this audit
+        // on the iPhone and the iPad alike, so look at this page by eye when
+        // its rows change.
+        #if os(iOS)
+        if issue.element == nil, issue.auditType == .textClipped, largestText,
+           sheet == "Usage by Topic", isRegularWidthIOS {
+            return wrappedHostReason
+        }
+        #endif
         #if os(macOS)
         // Children with no attributes at all, not even a role, left in the
         // hosting views of a `List`'s recycled rows. Their parent doesn't list
@@ -425,6 +455,8 @@ nonisolated final class AccessibilityTests: XCTestCase {
         }
         return nil
     }
+
+    private static let wrappedHostReason = "a two-line host, drawn whole"
 
     /// Whether `element` is in another window and under the Mac's Settings
     /// window (#75), on its root or on Usage by Topic (#63). An element with

@@ -86,6 +86,55 @@ case was checked against a screenshot of the screen it came from:
 | "Potentially inaccessible text" behind an iPad sheet | A form sheet leaves the panes visible and dimmed, and a modal sheet takes them out of the tree on purpose. iPhone sheets cover the screen, so the iPhone stays strict |
 | "May be clipped at larger Dynamic Type sizes", at the default size | A prediction. The AX5 run of the same screen tests it |
 | Text clipped on `addServer.address` and `sidebar.noInstantPush` | Both draw in full at the default size and at AX5. The flag survived every change tried: a 44-point field, padding, a fixed-size text, the text as its own element. The address placeholder uses under half the field's width at the default size |
+| Text clipped with no element on Usage by Topic, iPad only, AX5 only, at most two per audit (#128) | Each visible row's host, `ntfy.pond.example:8443`, takes two lines on the iPad's sheet and is drawn whole. Details below |
+
+### Usage by Topic on the iPad (#128)
+
+The AX5 run reported two "Text clipped" issues with no element on this page, on the iPad
+only. They're the two hosts on screen. Nothing is cut off: screenshots at each scroll
+position, down to the footer, show every row whole.
+
+- Both flags went when the host was replaced with `x`, or had its port removed.
+- They stayed with `fixedSize`, with a plain `VStack` in place of `LabeledContent`, and
+  with a zero-width space after the colon, which keeps the port whole on the second line.
+- A made-up host that wraps to four lines wasn't flagged.
+- The count varied between one and two for the same screen.
+
+So it's a false report, and no layout tried both kept the text at its size and passed.
+
+**The exemption can't be matched to an element**, so it's bound by screen (`sheet`), device
+(a regular-width iOS), size (AX5) and count. A third issue fails, and so does any on
+another screen. It could hide up to two real clips on this one page.
+
+**The audit is no guard for these rows.** Two plants, each run on iPhone and iPad with the
+audit: the summary squeezed into a 20-point clipped frame, and the host limited to one
+line. All four runs passed. A change to this page's rows has to be looked at.
+
+The port does split as `:844` / `3`. It's readable but easy to misread. #128 didn't change
+how an address is shown.
+
+### The message list and the time of day (#128)
+
+`testMainScreensPassTheAuditAtTheLargestTextSize` failed on iPhone with "[message list]
+Text clipped, no element" when run shortly after midnight. The fixture dates messages two
+hours apart counting back from launch, so the list then read TODAY, one row, YESTERDAY,
+and every later row sat lower. Dated that way on purpose, the list was flagged in 10 of 10
+audits, and dated so that one day fills the screen, in 0 of 10.
+
+No reader saw cut-off text: scrolled through at AX5, every row and heading reads in full.
+The only cuts are rows passing under the bars, and the "…" that limits a row's title and
+preview. The flag follows where rows happen to sit. The one-day list was flagged too once
+scrolled, and the audit call itself moves the list. Which text it meant was never found.
+
+So the audit pins the dates instead of exempting anything:
+`-PondpingUITestFixtureSinceMidnight 0` dates the fixture back from last midnight
+(`UITestFixture.clock`), and the audit checks the first heading says YESTERDAY. `60` gives
+the after-midnight list at any time of day, to reproduce it. The app's own clock is
+untouched. `UITestFixtureTests.pinnedClockKeepsTheDays` pins the grouping. Only the audit
+pins its dates; the other UI tests still date from launch.
+
+The audit therefore no longer covers a list with two headings on screen. It never did
+reliably: that depended on when it ran.
 
 ### The Mac: every check, since #22
 

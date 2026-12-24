@@ -59,4 +59,42 @@ struct UITestFixtureTests {
         #expect(try await store.subscriptions().count == UITestFixture.topics.count)
         #expect(try await store.messages(matching: MessageQuery()).count == UITestFixture.messageCount)
     }
+
+    /// The day headings, and so where every row of the message list sits,
+    /// moved with the time of day, and the accessibility audit failed between
+    /// midnight and about 02:00 (#128).
+    @Test("Pinned to last midnight, the days are the same whatever time it launches",
+          arguments: [("0", ["YESTERDAY": 12]), ("60", ["TODAY": 1, "YESTERDAY": 12])])
+    func pinnedClockKeepsTheDays(offset: String, expected: [String: Int]) async throws {
+        // UTC, so no daylight saving change moves a message across a day.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        let midnight = calendar.startOfDay(for: .now)
+        for sinceMidnight in [61.0, 3_600, 43_200, 86_340] {
+            let launch = midnight.addingTimeInterval(sinceMidnight)
+            let clock = UITestFixture.clock(
+                arguments: [UITestFixture.clockArgument, offset], now: launch, calendar: calendar
+            )
+            let store = try makeTestStore()
+            await UITestFixture.seed(into: store, now: clock)
+            let backups = try await store.subscriptions()[0].id
+
+            let rows = try await store.messages(matching: MessageQuery())
+                .filter { $0.subscriptionID == backups }
+                .sorted { $0.time > $1.time }
+                .map { MessageRow($0) }
+            let groups = MessageGrouping.groups(for: rows, now: launch, calendar: calendar)
+            // The first days only: the older headings are far off screen.
+            let first = groups.prefix(expected.count)
+            #expect(Dictionary(uniqueKeysWithValues: first.map { ($0.title, $0.rows.count) }) == expected,
+                    "launched \(sinceMidnight) s after midnight")
+        }
+    }
+
+    @Test("Without the argument, the fixture is dated back from launch")
+    func clockDefaultsToLaunch() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(UITestFixture.clock(arguments: [], now: now) == now)
+        #expect(UITestFixture.clock(arguments: [UITestFixture.clockArgument], now: now) == now)
+    }
 }
