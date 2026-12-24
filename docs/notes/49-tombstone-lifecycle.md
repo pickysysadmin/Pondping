@@ -81,8 +81,8 @@ Tombstones that still have a server delete to send are never dropped or counted.
 the reader's own deletes, one tap each, and stay until sent. A reader's ordinary deletes
 never come near the ceiling.
 
-`dropPassedTombstones` stays a single fetch, now of one column. It's bounded by the ceiling
-plus queued deletes. Only the app's sync moves the marker, so it never runs in the extension.
+`dropPassedTombstones` stays a single fetch, now of one column, with the ceiling as its limit
+(#124). Only the app's sync moves the marker, so it never runs in the extension.
 
 ## The tie pass in batches (F-e54ed3667a)
 

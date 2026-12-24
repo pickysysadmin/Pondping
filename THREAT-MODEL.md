@@ -198,7 +198,11 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   - I6d An event applies to a sequence only if it is not older, by the server's own times (not limited ones, #116), than the message the
     stored row holds, whichever path delivers it: an older message doesn't replace the row, mark it unread or
     add a second one, an older `message_delete` doesn't remove it, and an older `message_clear` doesn't mark it
-    read. Times are whole seconds, so events in the same second apply in arrival order. New content stored in a
+    read. Times are whole seconds, so events in the same second apply in arrival order. A message delivered again
+    keeps the sequence it was stored in, so a server can't move stored messages into one (#124). Rows that
+    already share one (a store from before that) are separate messages: an update rewrites the newest, and a
+    delete or clear reaches each of them at or before its time. The reader deleting one of them sends no server
+    delete, which would take the others. New content stored in a
     sequence cancels a server delete or read clear still queued for it (#99), and neither is sent unless its topic has
     been caught up since the app last may have missed something there: a launch, leaving the front, a dropped stream, a
     device's sleep, a live message that couldn't be stored, or the end of a background refresh. With no stream
@@ -208,7 +212,8 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     goes: published after the catch-up, lost on a connection that hasn't been noticed as dead (90 s at most), or
     skipped when the stream reconnects after its buffer overflowed, which doesn't poll. ntfy has no conditional delete
     or clear. Enforced: `Pondping/Persistence/SwiftDataStore.swift` `upsert`,
-    `isSuperseded`, `deleteMessages`, `markRead`, `isQueued`, `finishPendingDeletes`, `removePendingClears`;
+    `isSuperseded`, `deleteMessages`, `markRead`, `isQueued`, `finishPendingDeletes`, `removePendingClears`,
+    `fetchNewestRows`, `sharedSequences`; `Pondping/Persistence/Snapshots.swift` `apply(_:latestTime:)`;
     `Pondping/Sync/OutboxGate.swift` `open`, `close`, `closeAll`, `closeExpiring`;
     `Pondping/Sync/SyncEngine.swift` `apply(_:to:advancesSyncMarker:)`, `holdsOutbox`, `release`, `stopListening`,
     `closeOutboxes`, `noticeSleep`, `backgroundRefreshDidEnd`; `Pondping/Sync/OutboxSender.swift` `drain`, `send`.
@@ -539,10 +544,14 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   `Pondping/Features/Subscriptions/SubscriptionManager.swift` `pushWarning`; `Pondping/Push/RelayClient.swift`
   `errorCode`.
 - G6 No fetch from the store loads a number of rows that a server decides (#117): it has a limit, goes through
-  `ModelContext.forEachPage` in pages of 1,000, or says why it's bounded. Work that stops part way leaves each
-  page complete, and a list of files to keep is whole or an error. Enforced:
+  `ModelContext.forEachPage` in pages of 1,000 (200 for a lookup by sequence), or says why it's bounded. What's
+  kept from the pages is bounded too: one row a sequence, or only the columns needed, and a lookup by sequence
+  is paged however many rows share one (#124). Work that stops part way leaves each page complete, and a list of
+  files to keep is whole or an error. A search stops when its task is cancelled, and lets other store work run
+  between its chunks. Enforced:
   `Pondping/Persistence/PagedFetch.swift` `forEachPage`; `Pondping/Persistence/SwiftDataStore.swift`
-  `attachmentLocalPaths`, `clearAttachmentLocalPaths`, `removeAllPendingDeletes`, `attachmentPaths`;
+  `attachmentLocalPaths`, `clearAttachmentLocalPaths`, `removeAllPendingDeletes`, `attachmentPaths`,
+  `forEachRow`, `readStates`, `messages(matching:)`;
   `Pondping/Persistence/Snapshots.swift` `MessageQuery`; `scripts/check-fetch-rules.sh` (run by
   scripts/run-tests.sh before every unit run) fails on a `FetchDescriptor` without a limit, the helper or a
-  `// fetch-rule:` reason.
+  `// fetch-rule:` reason, and on a reason that says "normally" or "usually".

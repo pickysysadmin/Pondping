@@ -338,6 +338,9 @@ nonisolated struct DeletedMessages: Sendable, Equatable {
         let attachmentExpires: Date?
         let attachmentURL: String?
         let attachmentLocalPath: String?
+        /// Its sequence held other rows when it was deleted, so an undo puts
+        /// it back beside them (#124).
+        var sharedSequence = false
 
         var id: MessageID { MessageID(subscriptionID: subscriptionID, ntfyID: ntfyID) }
     }
@@ -404,7 +407,10 @@ nonisolated extension Message {
     /// clears act on other rows (#6).
     convenience init?(_ message: NtfyMessage, subscriptionID: UUID, latestTime: Date) {
         guard message.event == .message else { return nil }
-        self.init(subscriptionID: subscriptionID, ntfyID: message.id, time: .distantPast)
+        self.init(
+            subscriptionID: subscriptionID, ntfyID: message.id, sequenceID: message.effectiveSequenceID,
+            time: .distantPast
+        )
         setTime(message.time, latest: latestTime)
         _ = apply(message, latestTime: latestTime)
     }
@@ -420,9 +426,14 @@ nonisolated extension Message {
     }
 
     /// Copies the server's fields onto the row, leaving the local ones (read
-    /// state, the downloaded attachment) alone. ntfy messages are immutable, so
-    /// on a re-delivery this rewrites the same values. It exists so the app and
-    /// the extension can both write a message without coordinating who did first.
+    /// state, the downloaded attachment) alone. Not `sequenceID`, which is set
+    /// only when the row is made: a server that sent stored ids again under
+    /// one sequence put thousands of rows in it (#124, F-4cf7161758). ntfy
+    /// never sends an id again with another sequence: an update has a new id.
+    ///
+    /// ntfy messages are immutable, so on a re-delivery this rewrites the same
+    /// values. It exists so the app and the extension can both write a message
+    /// without coordinating who did first.
     ///
     /// Every field goes through `StoredMessageLimits` (#71), so a message
     /// keeps a bounded number of bytes whatever the server sends.
@@ -436,7 +447,6 @@ nonisolated extension Message {
     ///   (#101).
     func apply(_ message: NtfyMessage, latestTime: Date) -> String? {
         let previousPath = attachmentLocalPath
-        sequenceID = message.effectiveSequenceID
         if message.time != orderTime { setTime(message.time, latest: latestTime) }
         title = message.title.map { StoredMessageLimits.truncated($0, maxBytes: StoredMessageLimits.titleBytes) }
         body = StoredMessageLimits.storedBody(Self.decodedBody(message))

@@ -16,6 +16,9 @@
 #
 #         // fetch-rule: <why it's bounded>
 #
+# A reason says what holds, so one that says "normally" or "usually" fails,
+# wherever it is (#124). "Normally one row each" was one a server didn't keep to.
+#
 # `@Query`, `fetchIdentifiers(` and a context's `enumerate(` load rows without
 # showing a limit, so they need a reason too. `delete(model:where:)` loads
 # none, so it isn't checked.
@@ -34,6 +37,15 @@ DIRS=("$@")
 
 find "${DIRS[@]}" -name '*.swift' -print0 | xargs -0 awk '
   function check(   i, j, name, bounded, limit) {
+    # A reason, with any comment lines it runs on to.
+    for (i = 1; i <= n; i++) {
+      if (line[i] !~ /\/\/ fetch-rule:/) continue
+      for (j = i; j <= n && (j == i || line[j] ~ /^[[:space:]]*\/\//); j++) {
+        if (tolower(line[j]) !~ /(^|[^a-z])(normally|usually)([^a-z]|$)/) continue
+        print file ":" j ": a reason has to hold every time, not \"normally\" or \"usually\""
+        failures++
+      }
+    }
     for (i = 1; i <= n; i++) {
       if (line[i] ~ /^[[:space:]]*\/\//) continue
       if (line[i] !~ /FetchDescriptor|@Query|\.fetchIdentifiers\(|[cC]ontext\.enumerate\(/) continue
@@ -60,7 +72,7 @@ find "${DIRS[@]}" -name '*.swift' -print0 | xargs -0 awk '
   END {
     check()
     if (!failures) exit 0
-    print "\n" failures " fetch(es) a server could grow (docs/notes/75-paged-fetches.md). Set a fetchLimit, use"
+    print "\n" failures " problem(s): a fetch a server could grow (docs/notes/75-paged-fetches.md). Set a fetchLimit, use"
     print "ModelContext.forEachPage, or say what bounds it: // fetch-rule: <why>"
     exit 1
   }

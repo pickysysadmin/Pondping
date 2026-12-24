@@ -100,7 +100,8 @@ nonisolated protocol MessageStore: Sendable {
         advancesSyncMarker: Bool
     ) async throws -> UpsertResult
 
-    /// Newest first.
+    /// Newest first. A search lets other store work in between its chunks, and
+    /// throws `CancellationError` if its task is cancelled (#124).
     func messages(matching query: MessageQuery) async throws -> [MessageSnapshot]
     func message(id: MessageID) async throws -> MessageSnapshot?
 
@@ -189,7 +190,8 @@ nonisolated protocol MessageStore: Sendable {
     /// Undoes `deleteMessages(_:sendsToServer:)`: the rows come back as they
     /// were, and their tombstones go, queued server delete and all. A record
     /// whose sequence has a row again (an update arrived in between) is
-    /// skipped, so a sequence never ends up as two rows.
+    /// skipped, so an undo never makes a sequence two rows. Not one whose
+    /// sequence already held others when it was deleted (#124).
     func restore(_ deleted: DeletedMessages) async throws
 
     /// Server deletes to send (#42), newest message first, for messages

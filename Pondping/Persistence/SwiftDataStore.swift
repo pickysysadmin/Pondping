@@ -88,6 +88,17 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     private(set) var largestMarkReadPage = 0
     /// The same for the last prune's aged-out attachments (#105).
     private(set) var largestPrunePage = 0
+    /// The same for the last lookup of rows by sequence, however many shared
+    /// one (#124, F-4cf7161758).
+    private(set) var largestSequencePage = 0
+    /// The most rows one batch of the last `readStates` held (#124,
+    /// X-013681d439).
+    private(set) var largestReadStateBatch = 0
+    /// Chunks the last search fetched (#124, F-4565774dd9).
+    private(set) var searchChunksRun = 0
+    /// Called after each chunk of a search, so a test can act in the middle of
+    /// one. Nil outside tests.
+    private var searchChunkRan: (@Sendable (Int) -> Void)?
 
     /// The most read clears a topic keeps queued (#105): one for each message
     /// it can hold. Tests lower it.
@@ -325,8 +336,10 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
                 // moves the marker below, which is what lets the tombstone go.
                 storedTime = min(message.time, tombstone.messageTime)
             } else if let row = known[message.id] {
+                // It stays in the sequence it was stored in, whatever this
+                // copy says (#124, F-4cf7161758).
                 if let path = row.apply(message, latestTime: latestTime) { result.supersededAttachmentPaths.append(path) }
-                if current[sequenceID] == nil { current[sequenceID] = row }
+                if current[row.sequenceID] == nil { current[row.sequenceID] = row }
                 storedTime = row.time
             } else if let row = current[sequenceID], Self.isSuperseded(message, by: row) {
                 // Older than what its sequence already holds (#99): a push
@@ -410,13 +423,23 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         return result
     }
 
-    func messages(matching query: MessageQuery) throws -> [MessageSnapshot] {
+    /// A search lets other store work in between chunks, and stops when its
+    /// task is cancelled (#124, F-4565774dd9). Without one it never suspends.
+    ///
+    /// So the store can change during a search. Each chunk starts after the
+    /// last row of the one before, by `(time, model id)`, not at an offset:
+    /// with an offset, a message stored or deleted in between shifted the
+    /// rows, and the search showed one twice or missed one. A row whose time
+    /// moves forward in between (an update) may be missed, and one deleted in
+    /// between may still be in the results. Both changes reload the list.
+    func messages(matching query: MessageQuery) async throws -> [MessageSnapshot] {
+        let predicate = messagePredicate(
+            query.scope,
+            unreadOnly: query.unreadOnly,
+            excluding: query.includesMutedTopics ? [] : try mutedSubscriptionIDs()
+        )
         var descriptor = FetchDescriptor<Message>(
-            predicate: messagePredicate(
-                query.scope,
-                unreadOnly: query.unreadOnly,
-                excluding: query.includesMutedTopics ? [] : try mutedSubscriptionIDs()
-            ),
+            predicate: predicate,
             sortBy: [SortDescriptor(\.time, order: .reverse)]
         )
         guard let search = query.normalizedSearchText else {
@@ -433,24 +456,57 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         // Topics isn't, and one fetch of everything put every row in scope
         // in memory before the filter ran. By hand, not `forEachPage`: it
         // needs the newest first, to stop early. The model id breaks ties in
-        // time, so the chunks of one search can't overlap or skip. The ntfy
-        // id can't: two topics may share it (#117).
+        // time: two topics may share an ntfy id (#117).
         descriptor.sortBy.append(SortDescriptor(\.persistentModelID))
         descriptor.fetchLimit = Self.searchChunkSize
         var matches: [MessageSnapshot] = []
-        var offset = 0
+        // A row already matched that an update has moved further down.
+        var seen: Set<PersistentIdentifier> = []
+        searchChunksRun = 0
+        // Its own count: another search can run between chunks.
+        var chunks = 0
         while true {
-            descriptor.fetchOffset = offset
-            let chunk = try modelContext.fetch(descriptor)
-            for message in chunk
-            where message.body.localizedStandardContains(search)
-                || (message.title?.localizedStandardContains(search) ?? false) {
-                matches.append(message.snapshot)
-                if matches.count >= query.limit { return matches }
+            try Task.checkCancellation()
+            // In a function of its own, so a chunk's rows are released before
+            // the search suspends: several can be waiting at once.
+            let next = try searchChunk(descriptor, for: search, limit: query.limit, seen: &seen, into: &matches)
+            chunks += 1
+            searchChunksRun = chunks
+            searchChunkRan?(chunks)
+            guard let next, matches.count < query.limit else { return matches }
+            let time = next.time, id = next.id
+            descriptor.predicate = #Predicate<Message> { message in
+                predicate.evaluate(message)
+                    && (message.time < time || (message.time == time && message.persistentModelID > id))
             }
-            guard chunk.count == Self.searchChunkSize else { return matches }
-            offset += chunk.count
+            await Task.yield()
         }
+    }
+
+    /// Adds one chunk's matches, and returns where the next one starts, or nil
+    /// if this was the last.
+    private func searchChunk(
+        // fetch-rule: the caller set fetchLimit to searchChunkSize
+        _ descriptor: FetchDescriptor<Message>,
+        for search: String,
+        limit: Int,
+        seen: inout Set<PersistentIdentifier>,
+        into matches: inout [MessageSnapshot]
+    ) throws -> (time: Date, id: PersistentIdentifier)? {
+        let chunk = try modelContext.fetch(descriptor)
+        for message in chunk
+        where message.body.localizedStandardContains(search)
+            || (message.title?.localizedStandardContains(search) ?? false) {
+            guard seen.insert(message.persistentModelID).inserted else { continue }
+            matches.append(message.snapshot)
+            if matches.count >= limit { return nil }
+        }
+        guard chunk.count == Self.searchChunkSize, let last = chunk.last else { return nil }
+        return (last.time, last.persistentModelID)
+    }
+
+    func observeSearchChunks(_ observer: (@Sendable (Int) -> Void)?) {
+        searchChunkRan = observer
     }
 
     /// Rows a search fetches at a time (#52).
@@ -519,15 +575,34 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         try modelContext.save()
     }
 
+    /// Every delivered notification is asked about at once, so only two
+    /// columns are read, and each batch is reduced to them before the next
+    /// (#124, X-013681d439). Whole rows took about 60 KB each.
     func readStates(of ids: Set<MessageID>) throws -> [MessageID: Bool] {
         var states: [MessageID: Bool] = [:]
+        largestReadStateBatch = 0
         for (subscriptionID, group) in Dictionary(grouping: ids, by: \.subscriptionID) {
-            let rows = try fetchMessages(withNtfyIDs: group.map(\.ntfyID), subscriptionID: subscriptionID)
-            for row in rows.values {
-                states[MessageID(subscriptionID: subscriptionID, ntfyID: row.ntfyID)] = row.isRead
+            let named = group.map(\.ntfyID)
+            for start in stride(from: 0, to: named.count, by: Self.fetchBatchSize) {
+                let batch = Array(named[start..<min(start + Self.fetchBatchSize, named.count)])
+                let rows = try modelContext.fetch(Self.readStateDescriptor(batch, subscriptionID: subscriptionID))
+                largestReadStateBatch = max(largestReadStateBatch, rows.count)
+                for row in rows {
+                    states[MessageID(subscriptionID: subscriptionID, ntfyID: row.ntfyID)] = row.isRead
+                }
             }
         }
         return states
+    }
+
+    /// Internal so a test can see which columns it asks for.
+    nonisolated static func readStateDescriptor(_ ntfyIDs: [String], subscriptionID: UUID) -> FetchDescriptor<Message> {
+        // fetch-rule: at most one row for each id given, unique by topic and ntfy id; readStates gives fetchBatchSize
+        var descriptor = FetchDescriptor<Message>(predicate: #Predicate {
+            $0.subscriptionID == subscriptionID && ntfyIDs.contains($0.ntfyID)
+        })
+        descriptor.propertiesToFetch = [\.ntfyID, \.isRead]
+        return descriptor
     }
 
     func readCutoffs(in scope: MessageScope, includingMuted: Bool) throws -> ReadCutoffs {
@@ -638,13 +713,12 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         if changed { try modelContext.save() }
     }
 
+    /// In pages, because a store from before #124 can hold thousands of rows
+    /// in one sequence (F-4cf7161758). Each page is saved with its tombstones.
+    /// If the app stops between pages, the marker hasn't moved past this
+    /// delete, so it comes again.
     @discardableResult
     func deleteMessages(deletedAt: [String: Date], subscriptionID: UUID) throws -> RemovalResult {
-        // Not a row newer than the delete: that's a message republished after
-        // it, and this is the old delete replayed (#99, X-53ef595877).
-        let rows = try fetchMessages(withSequenceIDs: Array(deletedAt.keys), subscriptionID: subscriptionID)
-            .filter { row in deletedAt[row.sequenceID].map { row.orderTime <= $0 } ?? false }
-        guard !rows.isEmpty else { return RemovalResult() }
         // The server still returns a deleted message by id, so a late push
         // would bring it back (#99, X-35be865cb4). Behind the floor `upsert`
         // keeps it out by itself. None for a message in the delete's own
@@ -652,22 +726,32 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         // back one republished in that second, and losing a message is worse
         // than an old one returning.
         let floor = try fetchSubscription(subscriptionID)?.newestMessageTime.map(tombstoneFloor) ?? .distantPast
-        let unpassed = rows.filter { $0.orderTime >= floor }
-        try writeTombstones(
-            for: unpassed.filter { row in deletedAt[row.sequenceID].map { row.orderTime < $0 } ?? false },
-            deletedAt: .now, awaitsServerDelete: false
-        )
-        // The ones that can come back, so not critical if they do (#119).
-        // Deleted even if that can't be recorded: the server says they're gone.
-        let untombstoned = unpassed.filter { row in deletedAt[row.sequenceID] == row.orderTime }
-        if let time = untombstoned.map(\.time).max() {
-            let newest = AlertedMessages.Sent(time: time, originalTime: untombstoned.compactMap(\.originalTime).max())
-            _ = try recordForgotten(newest, subscriptionID: subscriptionID)
+        var result = RemovalResult()
+        try forEachRow(
+            inSequences: Array(deletedAt.keys), subscriptionID: subscriptionID,
+            fetching: [\.subscriptionID, \.sequenceID, \.ntfyID, \.time, \.originalTime, \.attachmentLocalPath]
+        ) { page in
+            // Not a row newer than the delete: that's a message republished
+            // after it, and this is the old delete replayed (#99, X-53ef595877).
+            let rows = page.filter { row in deletedAt[row.sequenceID].map { row.orderTime <= $0 } ?? false }
+            guard !rows.isEmpty else { return }
+            let unpassed = rows.filter { $0.orderTime >= floor }
+            try writeTombstones(
+                for: unpassed.filter { row in deletedAt[row.sequenceID].map { row.orderTime < $0 } ?? false },
+                deletedAt: .now, awaitsServerDelete: false
+            )
+            // The ones that can come back, so not critical if they do (#119).
+            // Deleted even if that can't be recorded: the server says they're gone.
+            let untombstoned = unpassed.filter { row in deletedAt[row.sequenceID] == row.orderTime }
+            if let time = untombstoned.map(\.time).max() {
+                let newest = AlertedMessages.Sent(time: time, originalTime: untombstoned.compactMap(\.originalTime).max())
+                _ = try recordForgotten(newest, subscriptionID: subscriptionID)
+            }
+            result.messageCount += rows.count
+            result.attachmentLocalPaths += rows.compactMap(\.attachmentLocalPath)
+            for row in rows { modelContext.delete(row) }
         }
-        let paths = rows.compactMap(\.attachmentLocalPath)
-        for row in rows { modelContext.delete(row) }
-        try modelContext.save()
-        return RemovalResult(messageCount: rows.count, attachmentLocalPaths: paths)
+        return result
     }
 
     // MARK: - Deleting by hand (#42)
@@ -678,9 +762,19 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         for (subscriptionID, group) in Dictionary(grouping: ids, by: \.subscriptionID) {
             let rows = try fetchMessages(withNtfyIDs: group.map(\.ntfyID), subscriptionID: subscriptionID).values
             guard !rows.isEmpty else { continue }
-            try writeTombstones(for: Array(rows), deletedAt: now, awaitsServerDelete: sendsToServer)
+            let shared = try sharedSequences(of: Array(rows), subscriptionID: subscriptionID)
+            // A server delete names the sequence, so with other messages in
+            // it (#124) it would remove them too. Those stay local.
+            for isShared in [true, false] {
+                try writeTombstones(
+                    for: rows.filter { shared.contains($0.sequenceID) == isShared },
+                    deletedAt: now, awaitsServerDelete: sendsToServer && !isShared
+                )
+            }
             for row in rows {
-                deleted.records.append(row.record)
+                var record = row.record
+                record.sharedSequence = shared.contains(row.sequenceID)
+                deleted.records.append(record)
                 modelContext.delete(row)
             }
         }
@@ -695,11 +789,16 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
             // Unsubscribed in the meantime: nothing to put them back into.
             guard try fetchSubscription(subscriptionID) != nil else { continue }
             let sequences = records.map(\.sequenceID)
+            // Asked first: the lookup saves what's pending, and tombstones
+            // mustn't go without their rows coming back.
+            let occupied = Set(try fetchNewestRows(sequenceIDs: sequences, subscriptionID: subscriptionID).keys)
             for tombstone in try fetchTombstones(sequenceIDs: sequences, subscriptionID: subscriptionID).values {
                 modelContext.delete(tombstone)
             }
-            let occupied = Set(try fetchMessages(withSequenceIDs: sequences, subscriptionID: subscriptionID).map(\.sequenceID))
-            for record in records where !occupied.contains(record.sequenceID) {
+            // A sequence that has a row again got an update in between. One
+            // that already held others when this row was deleted (#124) is
+            // different: they're separate messages, and this one goes back.
+            for record in records where record.sharedSequence || !occupied.contains(record.sequenceID) {
                 modelContext.insert(Message(record))
             }
         }
@@ -746,26 +845,30 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         ) { for tombstone in $0 { tombstone.awaitsServerDelete = false } }
     }
 
+    /// In pages, like the server's delete (#124, F-4cf7161758).
     func markRead(clearedAt: [String: Date], subscriptionID: UUID) throws {
         let now = Date.now
-        let rows = try fetchMessages(withSequenceIDs: Array(clearedAt.keys), subscriptionID: subscriptionID)
-        for row in rows where !row.isRead {
-            guard let clearedAt = clearedAt[row.sequenceID] else { continue }
-            // Published after the clear, so the clear was for what this row
-            // held before: an update a push stored ahead of a catch-up that
-            // then returns the older clear (#99, X-070a4f1124).
-            if row.orderTime > clearedAt { continue }
-            // The reader's unread came after this clear: most likely the
-            // reader's own clear (#28), replayed by a later poll (#34). The
-            // clear's time is the server's, in whole seconds, and the unread's
-            // is this device's, so a clock skew wider than the gap between the
-            // two taps lets the clear through. ntfy's events carry nothing
-            // closer to go by.
-            if let markedUnreadAt = row.readAt, clearedAt <= markedUnreadAt { continue }
-            row.isRead = true
-            row.readAt = now
+        try forEachRow(
+            inSequences: Array(clearedAt.keys), subscriptionID: subscriptionID, unreadOnly: true,
+            fetching: [\.sequenceID, \.time, \.originalTime, \.isRead, \.readAt]
+        ) { rows in
+            for row in rows where !row.isRead {
+                guard let clearedAt = clearedAt[row.sequenceID] else { continue }
+                // Published after the clear, so the clear was for what this row
+                // held before: an update a push stored ahead of a catch-up that
+                // then returns the older clear (#99, X-070a4f1124).
+                if row.orderTime > clearedAt { continue }
+                // The reader's unread came after this clear: most likely the
+                // reader's own clear (#28), replayed by a later poll (#34). The
+                // clear's time is the server's, in whole seconds, and the
+                // unread's is this device's, so a clock skew wider than the gap
+                // between the two taps lets the clear through. ntfy's events
+                // carry nothing closer to go by.
+                if let markedUnreadAt = row.readAt, clearedAt <= markedUnreadAt { continue }
+                row.isRead = true
+                row.readAt = now
+            }
         }
-        try modelContext.save()
     }
 
     // MARK: - Read sync (#28)
@@ -1402,12 +1505,15 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         // future, delivered again, is still ahead of the marker, so only its
         // tombstone keeps it out (#116). In the predicate, so those aren't
         // loaded again every time the marker moves (#117).
-        // fetch-rule: at most tombstonesPerTopic, and pages would save half an upsert
         var passed = FetchDescriptor<DeletedMessage>(predicate: #Predicate {
             $0.subscriptionID == subscriptionID && !$0.awaitsServerDelete
                 && ($0.originalTime ?? $0.messageTime) < floor
         })
         passed.propertiesToFetch = [\.messageTime]
+        // A limit, because there can briefly be more: the reader's queued
+        // deletes join once sent, and a trim waits while the alert record
+        // can't be written. The rest go when the marker next moves (#124).
+        passed.fetchLimit = max(tombstonesPerTopic, 1)
         for tombstone in try modelContext.fetch(passed) { modelContext.delete(tombstone) }
     }
 
@@ -1422,7 +1528,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         let unique = Array(Set(sequenceIDs))
         for start in stride(from: 0, to: unique.count, by: Self.fetchBatchSize) {
             let batch = Array(unique[start..<min(start + Self.fetchBatchSize, unique.count)])
-            // fetch-rule: one row for each of at most fetchBatchSize ids
+            // fetch-rule: unique by topic and sequence, so one row an id, and callers pass a sync batch, a page or the reader's taps
             for tombstone in try modelContext.fetch(FetchDescriptor<DeletedMessage>(predicate: #Predicate {
                 $0.subscriptionID == subscriptionID && batch.contains($0.sequenceID)
             })) {
@@ -1442,7 +1548,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         let unique = Array(Set(sequenceIDs))
         for start in stride(from: 0, to: unique.count, by: Self.fetchBatchSize) {
             let batch = Array(unique[start..<min(start + Self.fetchBatchSize, unique.count)])
-            // fetch-rule: one row for each of at most fetchBatchSize ids
+            // fetch-rule: unique by topic and sequence, so one row an id, and callers pass a sync batch, a page or the reader's taps
             found += try modelContext.fetch(FetchDescriptor<PendingClear>(predicate: #Predicate {
                 $0.subscriptionID == subscriptionID && batch.contains($0.sequenceID)
             }))
@@ -1546,7 +1652,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         let unique = Array(Set(ids))
         for start in stride(from: 0, to: unique.count, by: Self.fetchBatchSize) {
             let batch = Array(unique[start..<min(start + Self.fetchBatchSize, unique.count)])
-            // fetch-rule: one row for each of at most fetchBatchSize ids
+            // fetch-rule: unique by topic and ntfy id, so one row an id, and callers pass a sync batch or what the reader tapped or has on screen
             let descriptor = FetchDescriptor<Message>(predicate: #Predicate {
                 $0.subscriptionID == subscriptionID && batch.contains($0.ntfyID)
             })
@@ -1569,28 +1675,72 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         message.time < row.orderTime || (message.time == row.orderTime && message.id == message.effectiveSequenceID)
     }
 
-    /// The newest stored row of each sequence. Normally the only one, but
-    /// before #99 a catch-up could leave a sequence with two.
+    /// The newest stored row of each sequence, holding one page of rows and
+    /// one row a sequence at a time (#124, F-4cf7161758).
+    ///
+    /// New rows can't share a sequence: a message delivered again keeps the
+    /// one it was stored in. Rows that already do are left alone, because they
+    /// are separate messages, and an update rewrites the newest.
+    ///
+    /// Only the columns that pick the row. SwiftData loads the rest of the one
+    /// an update goes on to rewrite.
     private func fetchNewestRows(sequenceIDs: [String], subscriptionID: UUID) throws -> [String: Message] {
-        Dictionary(
-            try fetchMessages(withSequenceIDs: sequenceIDs, subscriptionID: subscriptionID).map { ($0.sequenceID, $0) },
-            uniquingKeysWith: { $0.orderTime >= $1.orderTime ? $0 : $1 }
-        )
+        var newest: [String: Message] = [:]
+        try forEachRow(
+            inSequences: sequenceIDs, subscriptionID: subscriptionID,
+            fetching: [\.subscriptionID, \.sequenceID, \.ntfyID, \.time, \.originalTime, \.isRead]
+        ) { rows in
+            for row in rows {
+                if let held = newest[row.sequenceID], held.orderTime >= row.orderTime { continue }
+                newest[row.sequenceID] = row
+            }
+        }
+        return newest
     }
 
-    /// A subscription's messages in the given sequences. A sequence is
-    /// normally one row, since updates rewrite it in place.
-    private func fetchMessages(withSequenceIDs ids: [String], subscriptionID: UUID) throws -> [Message] {
-        var found: [Message] = []
+    /// The sequences of `rows` that hold other rows besides.
+    private func sharedSequences(of rows: [Message], subscriptionID: UUID) throws -> Set<String> {
+        var shared: Set<String> = []
+        for (sequenceID, group) in Dictionary(grouping: rows, by: \.sequenceID) {
+            let count = try modelContext.fetchCount(FetchDescriptor<Message>(
+                predicate: #Predicate { $0.subscriptionID == subscriptionID && $0.sequenceID == sequenceID }
+            ))
+            if count > group.count { shared.insert(sequenceID) }
+        }
+        return shared
+    }
+
+    /// Rows a lookup by sequence holds at a time (#124). Smaller than
+    /// `pageSize` because the extension does it for every push: over 10,000
+    /// rows in one sequence on macOS, one update took 12 MB with pages of
+    /// 1,000 and 7 to 8 MB with pages of 200, in the same quarter second.
+    private static let sequencePageSize = 200
+
+    /// Every row in these sequences, a page at a time (#124, F-4cf7161758). A
+    /// server once decided how many share one. `body` may change or delete
+    /// them, and each page is saved. Finished even if cancelled: an event half
+    /// applied would be worse.
+    private func forEachRow(
+        inSequences ids: [String],
+        subscriptionID: UUID,
+        unreadOnly: Bool = false,
+        fetching properties: [PartialKeyPath<Message>],
+        _ body: ([Message]) throws -> Void
+    ) throws {
+        largestSequencePage = 0
+        let anyReadState = !unreadOnly
         let unique = Array(Set(ids))
         for start in stride(from: 0, to: unique.count, by: Self.fetchBatchSize) {
             let batch = Array(unique[start..<min(start + Self.fetchBatchSize, unique.count)])
-            // fetch-rule: at most fetchBatchSize sequences, normally one row each
-            found += try modelContext.fetch(FetchDescriptor<Message>(predicate: #Predicate {
-                $0.subscriptionID == subscriptionID && batch.contains($0.sequenceID)
-            }))
+            let largest = try modelContext.forEachPage(
+                matching: #Predicate<Message> {
+                    $0.subscriptionID == subscriptionID && batch.contains($0.sequenceID)
+                        && (anyReadState || !$0.isRead)
+                },
+                fetching: properties, size: min(pageSize, Self.sequencePageSize), finishesIfCancelled: true, body
+            )
+            largestSequencePage = max(largestSequencePage, largest)
         }
-        return found
     }
 }
 

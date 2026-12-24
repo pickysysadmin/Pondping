@@ -42,7 +42,9 @@ and the server delete goes with the next drain.
 **Undo restores the row whole.** `DeletedMessages` carries every column, because a
 `MessageSnapshot` drops some of them: an unread row's `readAt` (#34), the raw actions JSON,
 and a nameless attachment. A record whose sequence has a row again by the time of the undo
-(an update arrived in between) is skipped, so the sequence doesn't become two rows.
+(an update arrived in between) is skipped, so the sequence doesn't become two rows. Since #124 a record
+whose sequence already held other rows when it was deleted goes back anyway, and such a delete isn't sent to
+the server (`80-shared-sequences.md`).
 
 **Keyboard on the Mac.** Message ▸ Delete has no key equivalent. ⌘⌫ would beat the search
 field's own ⌘⌫ (the same reason Unsubscribe has none), and a plain ⌫ in the menu would beat

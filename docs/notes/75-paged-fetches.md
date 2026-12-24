@@ -43,10 +43,11 @@ so after a restore every path is cleared at launch.
 - **Mark All as Read saves at least once a topic.** Small topics used to share a save (#83). One topic of
   5,000 and 49 of 5 take 1.3 s, and `mark 7,500 read` stayed under its baseline (1.9 s against 2.5 s).
 - **By hand, with a limit:** search and the download queue need the newest first, and V4's messages need
-  their order. The first two now break ties by the model id.
+  their order. The first two now break ties by the model id. Search has used no offset since #124
+  (`80-shared-sequences.md`).
 - **Whole:** `dropPassedTombstones` runs inside `upsert`, before its save, so pages would store half a
-  batch. It holds at most 10,000, and no longer reads tombstones from the future each time the marker
-  moves (left over from #116).
+  batch. It holds at most 10,000 (a `fetchLimit` since #124: there could briefly be more), and no longer
+  reads tombstones from the future each time the marker moves (left over from #116).
 - **`restore` was already bounded**: it fetches by id, 500 at a time.
 - **`MessageQuery.limit` can't be nil** and defaults to 10,000. The app always gave one; only tests didn't.
 

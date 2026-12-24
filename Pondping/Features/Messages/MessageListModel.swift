@@ -624,6 +624,10 @@ final class MessageListModel {
             scopeCutoffs = cutoffs
             groups = MessageGrouping.groups(for: rows, now: now(), calendar: calendar)
             failure = nil
+        } catch is CancellationError {
+            // A search the reader has typed past (#124). The one that replaces
+            // it may not have started yet, so this isn't a failure to show.
+            return
         } catch {
             guard token == loadToken else { return }
             failure = error.localizedDescription
