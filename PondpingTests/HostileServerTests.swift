@@ -324,7 +324,7 @@ struct HostileServerTests {
             for tapped in [false, true] {
                 _ = AttachmentPolicy.decide(
                     attachment, hasLocalCopy: false, origin: .server, preferences: AttachmentPreferences(),
-                    storage: .unlimited, now: TestDate.reference, isUserInitiated: tapped
+                    topic: message.subscriptionID, storage: .unlimited, now: TestDate.reference, isUserInitiated: tapped
                 )
             }
         }

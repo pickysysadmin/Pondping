@@ -42,6 +42,10 @@ nonisolated struct PushNotificationContent: Sendable, Equatable {
     /// registers the category before it hands the notification back.
     var categoryIdentifier: String
     var viewActionLabels: [String]
+    /// An earlier push for this message already got as far as its attachment,
+    /// so the extension doesn't download it again (#126). Not part of the
+    /// notification.
+    var isRepeatedPush = false
 
     /// - Parameters:
     ///   - badge: the unread count for the app icon (ntfy-ios PR 24), or nil

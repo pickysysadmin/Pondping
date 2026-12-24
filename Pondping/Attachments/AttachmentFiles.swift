@@ -191,15 +191,36 @@ nonisolated struct AttachmentFiles: Sendable {
         Self.allocatedSize(of: directory)
     }
 
-    /// The room automatic downloads have left (#71): this folder's size, and
-    /// what the volume can give to something nonessential.
+    /// The room automatic downloads have left (#71): this folder's size, each
+    /// topic's part of it (#126), and what the volume can give to something
+    /// nonessential.
     ///
     /// `@concurrent` because it walks every file, which can be thousands
     /// after a flood: the app's sweep calls it from the main actor, and the
     /// walk mustn't hold up the UI.
     @concurrent
     func measureStorage() async -> AttachmentStorage {
-        AttachmentStorage(usedBytes: totalSize(), availableBytes: availableCapacity())
+        let sizes = folderSizes()
+        return AttachmentStorage(usedBytes: sizes.total, availableBytes: availableCapacity(), usedByTopic: sizes.byTopic)
+    }
+
+    /// The total and each topic's part, in one walk: every file is read once,
+    /// a topic folder at a time, so knowing the parts costs the extension
+    /// nothing over knowing the total (#126).
+    private func folderSizes() -> (total: Int64, byTopic: [UUID: Int64]) {
+        guard let entries = try? FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.isDirectoryKey]
+        ) else { return (0, [:]) }
+        var total: Int64 = 0
+        var byTopic: [UUID: Int64] = [:]
+        for entry in entries {
+            let isFolder = (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+            let size = isFolder ? Self.allocatedSize(of: entry) : Self.allocatedSize(ofFile: entry)
+            total = total > .max - size ? .max : total + size
+            if isFolder, let id = UUID(uuidString: entry.lastPathComponent) { byTopic[id] = size }
+        }
+        return (total, byTopic)
     }
 
     /// The opportunistic capacity, which leaves room the system keeps for
@@ -226,16 +247,7 @@ nonisolated struct AttachmentFiles: Sendable {
     /// `@concurrent` like `measureStorage` (#105, X-9f4dd122ec).
     @concurrent
     func sizeBySubscription() async -> [UUID: Int64] {
-        guard let folders = try? FileManager.default.contentsOfDirectory(
-            at: directory,
-            includingPropertiesForKeys: [.isDirectoryKey]
-        ) else { return [:] }
-        var sizes: [UUID: Int64] = [:]
-        for folder in folders {
-            guard let id = UUID(uuidString: folder.lastPathComponent) else { continue }
-            sizes[id] = AttachmentFiles.allocatedSize(of: folder)
-        }
-        return sizes
+        folderSizes().byTopic
     }
 
     // MARK: - Helpers
@@ -320,20 +332,89 @@ nonisolated struct AttachmentFiles: Sendable {
     /// which `url(for:)` refuses, so a publisher could make every install
     /// fail. And a dot with a combining mark is one `Character` that isn't
     /// ".", but the file system still sees a name that starts with a dot.
+    ///
+    /// **Every name this returns can be installed** (#126, X-f55c727aee). A
+    /// publisher who found one that couldn't made each replayed push download
+    /// the file again. Measured on macOS 27.3, two things are refused: more
+    /// than 255 UTF-16 units, and 32 or more combining marks in a row. Both
+    /// count the name decomposed, as it's written: 86 Hangul syllables, three
+    /// units each, are too many, and so is "é" with 31 more accents. So the
+    /// name is decomposed here, a run of marks is cut at
+    /// `maxMarksInARow`, and the length is limited in UTF-8 bytes, which is
+    /// never fewer than the units.
     private static func safeFileName(_ name: String) -> String {
         let allowed = name.unicodeScalars.filter { scalar in
             CharacterSet.alphanumerics.contains(scalar) || " -_.".unicodeScalars.contains(scalar)
         }
-        var result = String(String.UnicodeScalarView(allowed.drop { $0 == "." || $0 == " " }))
-        result = result.trimmingCharacters(in: .whitespaces)
+        let decomposed = String(String.UnicodeScalarView(allowed)).decomposedStringWithCanonicalMapping
+
+        var kept = String.UnicodeScalarView()
+        var marks = 0
+        for scalar in decomposed.unicodeScalars {
+            let isMark = scalar.properties.canonicalCombiningClass != .notReordered
+            marks = isMark ? marks + 1 : 0
+            guard marks <= maxMarksInARow else { continue }
+            // A leading mark has no letter to sit on, and would swallow the
+            // "/" before it when the path is split.
+            if kept.isEmpty, scalar == "." || scalar == " " || isMark || isMarkCategory(scalar) { continue }
+            kept.append(scalar)
+        }
+        let result = String(kept).trimmingCharacters(in: .whitespaces)
+        if result.count <= maxNameCharacters, result.utf8.count <= maxNameBytes { return result }
+
         // Keep the extension when shortening a long name.
-        if result.count > 120 {
-            let ext = (result as NSString).pathExtension
-            let stem = (result as NSString).deletingPathExtension
-            result = String(stem.prefix(110)) + (ext.isEmpty ? "" : "." + ext.prefix(9))
+        let ext = prefix(of: (result as NSString).pathExtension, characters: 9, bytes: maxExtensionBytes)
+        let suffix = ext.isEmpty ? "" : "." + ext
+        var stem = prefix(
+            of: (result as NSString).deletingPathExtension,
+            characters: maxNameCharacters - 10,
+            bytes: maxNameBytes - suffix.utf8.count
+        )
+        // Never a bare ".png", which is a hidden file.
+        if stem.isEmpty { stem = "attachment" }
+        return stem + suffix
+    }
+
+    /// As many whole characters as fit both limits. A character too big by
+    /// itself (Hangul jamo join into one without end) is cut between scalars
+    /// rather than losing the name.
+    private static func prefix(of text: String, characters: Int, bytes: Int) -> String {
+        var result = ""
+        var used = 0
+        for character in text.prefix(characters) {
+            let size = String(character).utf8.count
+            if used + size > bytes {
+                if result.isEmpty {
+                    var scalars = String.UnicodeScalarView()
+                    for scalar in character.unicodeScalars {
+                        used += UTF8.width(scalar)
+                        guard used <= bytes else { break }
+                        scalars.append(scalar)
+                    }
+                    return String(scalars)
+                }
+                break
+            }
+            used += size
+            result.append(character)
         }
         return result
     }
+
+    private static func isMarkCategory(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .nonspacingMark, .spacingMark, .enclosingMark: true
+        default: false
+        }
+    }
+
+    /// Far above what writing uses, and half what the file system refuses.
+    private static let maxMarksInARow = 16
+    private static let maxNameCharacters = 120
+    /// Under the 255 the file system takes, leaving room for the extension
+    /// added from the MIME type and for what a share or a copy appends.
+    private static let maxNameBytes = 200
+    private static let maxExtensionBytes = 40
 
     private static func sanitized(_ text: String, limit: Int) -> String {
         let allowed = text.unicodeScalars.filter { scalar in

@@ -42,9 +42,9 @@ cleans up.
 failed. Dots and spaces now go together. It works on scalars, because a dot with a combining mark
 is one `Character` that isn't ".".
 
-A name can still fail to install: macOS 27.3 refuses one with over a hundred combining marks on a
-letter. The `defer` deletes the download, so nothing is left. Long names aren't a problem: the limit
-is 255 UTF-16 units, not bytes, and names are cut at 120 characters.
+A name could still fail to install. **Corrected by #126** (`82-attachment-shares.md`): macOS 27.3
+refuses 32 or more combining marks in a row (this said over a hundred), and more than 255 UTF-16
+units **decomposed**, which 120 characters can pass (86 Hangul syllables do). Both are limited now.
 
 ## Files an update replaced (X-5d5af58837)
 

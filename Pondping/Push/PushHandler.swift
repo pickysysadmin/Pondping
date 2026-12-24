@@ -165,7 +165,7 @@ nonisolated struct PushHandler: Sendable {
         let claim: AlertedMessages.Claim = maySound
             ? alerted?.claim(id.ntfyID, sent: sent, topic: topicKey) ?? .unknown
             : .repeated
-        let content = PushNotificationContent(
+        var content = PushNotificationContent(
             message: snapshot,
             subscription: subscription,
             badge: badge,
@@ -173,6 +173,11 @@ nonisolated struct PushHandler: Sendable {
             criticalVolume: criticalVolume(isFirstAlert: claim == .first),
             emojiTable: emojiTable
         )
+        // Not `claim`: a message that can't sound is never claimed, and a
+        // first push for one must still fetch its file (#126).
+        if snapshot.attachment != nil {
+            content.isRepeatedPush = alerted?.claimAttachment(id.ntfyID, topic: topicKey) == false
+        }
         return .rewritten(content, message: snapshot, server: target.server)
     }
 

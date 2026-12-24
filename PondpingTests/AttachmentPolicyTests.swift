@@ -36,6 +36,7 @@ struct AttachmentPolicyTests {
             hasLocalCopy: hasLocalCopy,
             origin: origin,
             preferences: AttachmentPreferences(policy: policy, sizeLimit: limit),
+            topic: UUID(),
             storage: storage,
             now: now,
             isUserInitiated: isUserInitiated

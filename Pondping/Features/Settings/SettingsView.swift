@@ -491,7 +491,7 @@ struct SettingsView: View {
         } header: {
             Text("Storage")
         } footer: {
-            Text("Attachments on your own servers download when a message arrives, and stay on this device after the server's copy expires, until retention removes them. Files linked from other sites download only when you tap them. Wi-Fi Only waits out cellular and Low Data Mode. Automatic downloads stop when attachments reach \(AttachmentStorage.totalLimit.formatted(.byteCount(style: .file))) or the device runs low on space; a tap still downloads.")
+            Text("Attachments on your own servers download when a message arrives, and stay on this device after the server's copy expires, until retention removes them. Files linked from other sites download only when you tap them. Wi-Fi Only waits out cellular and Low Data Mode. Automatic downloads stop when attachments reach \(AttachmentStorage.totalLimit.formatted(.byteCount(style: .file))) or the device runs low on space, and stop for one topic once it takes up more than \(AttachmentStorage.topicLimit.formatted(.byteCount(style: .file))). A tap still downloads.")
         }
         .onChange(of: settings.wrappedValue.attachmentPreferences) {
             Task { await environment.attachments.preferencesDidChange() }

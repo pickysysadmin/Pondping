@@ -40,6 +40,7 @@ hours.
   notification (`showsInNotification`). Other files are only kept, and the extension
   reports the outcome `rewritten.file`. The decision is a static `decide`, so it can be
   tested without a store.
+  Since #126 a repeated push downloads nothing (`82-attachment-shares.md`); the sweep still does.
 - **Background refresh awaits a sweep, as its last step (`AppEnvironment`).** This picks up
   what the extension left: files over 5 MB, files waiting for Wi-Fi, a download the
   extension's 30 seconds cut off, and topics with no push at all. It's last so that it can't

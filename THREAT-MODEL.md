@@ -305,10 +305,11 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   - I15 Credentials are attached only when the attachment is ntfy's file route on the server's origin (#68). A
     redirect to another origin is refused with credentials and for every automatic download; only a tap without
     credentials follows one (#50). The app's attachment session keeps no cookie store, cache (#82) or
-    credential storage (#97). Enforced:
+    credential storage (#97). Every attachment request sends a fixed `Accept-Language`, so a host outside the
+    reader's server isn't told the device's languages (#126). Enforced:
     `Pondping/Attachments/AttachmentDownloader.swift` `attempt`;
     `Pondping/Push/PushAttachmentLoader.swift` `load`; `Pondping/Attachments/AttachmentFetcher.swift`
-    `redirectPolicy`, `sharedSession`; `Pondping/Networking/SameOriginRedirect.swift`.
+    `redirectPolicy`, `sharedSession`, `acceptLanguage`; `Pondping/Networking/SameOriginRedirect.swift`.
   - I15a Two addresses are the same origin only through `WebOrigin`, which needs all three parts to be clear: `http`
     or `https`; a host of at most 253 characters with no empty label and no escape but an IPv6 zone's; and a port
     from 1 to 65535, or none. An address with an unclear part matches nothing, itself included. Attachments,
@@ -327,16 +328,20 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   - I16a An automatic download, in the app and the extension, is skipped unless its declared size (or one byte
     when none is declared) fits under `AttachmentStorage.totalLimit` for `Attachments/` and above
     `AttachmentStorage.freeSpaceFloor` on the volume, and its cap is lowered to the room left; only a tap
-    overrides it (#71). In the app, the cap of an automatic download under way counts as used, so servers
-    downloading side by side don't count on the same room (#114). Enforced: `Pondping/Attachments/AttachmentPolicy.swift` `AttachmentPolicy.decide`,
+    overrides it (#71). Nor does one start for a topic whose folder holds more than
+    `AttachmentStorage.topicLimit`, half of the total (#126). The cap of an automatic download under way counts as
+    used, for its topic too, so downloads side by side don't count on the same room, in the app (#114) and among
+    the pushes of one extension process (#126). The app and the extension don't see each other's downloads under
+    way. Enforced: `Pondping/Attachments/AttachmentPolicy.swift` `AttachmentPolicy.decide`,
     `AttachmentStorage`; `Pondping/Attachments/AttachmentDownloader.swift` `automaticDecision`, `startSweeps`;
-    `Pondping/Push/PushAttachmentLoader.swift` `load`.
+    `Pondping/Push/PushAttachmentLoader.swift` `load`, `AttachmentReservations`.
   - I16b An attachment image is decoded only when its header gives a width × height × bytes per channel
     (1, 2 or 4, from the header's depth; 4 when there is none) of at most `AttachmentImageLimits.maxPixels`
-    (64 million), and one decode runs at a time (#74, #87). One whose view has gone is skipped, and an image over
-    the limit isn't put on a notification either (#105). Enforced:
-    `Pondping/Attachments/AttachmentImageLimits.swift` `AttachmentImageLimits.isRefused`, `pixelCount`,
-    `bytesPerChannel`, `decodeWeight`; `Pondping/Features/Messages/AttachmentView.swift`
+    (64 million), and one decode runs at a time (#74, #87). One whose view has gone is skipped, and a file isn't
+    put on a notification if any image in it is over the limit, or it holds more than
+    `AttachmentImageLimits.maxNotificationImages` (#105, #126). Enforced:
+    `Pondping/Attachments/AttachmentImageLimits.swift` `AttachmentImageLimits.isRefused`, `isRefusedForNotification`,
+    `pixelCount`, `bytesPerChannel`, `decodeWeight`; `Pondping/Features/Messages/AttachmentView.swift`
     `AttachmentImageCache.image`, `decodeQueue`; `Pondping/Push/PushAttachmentLoader.swift` `attach`.
   - I16c An attachment file outside `Attachments/`, or one no message points to, doesn't stay (#101): a download's
     temporary file is deleted unless it was installed, and a notification image's copy unless the notification took
@@ -357,8 +362,15 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     `Pondping/Attachments/AttachmentFiles.swift` `removeOffMain`, `sweepOrphans`, `measureStorage`,
     `sizeBySubscription`, `removeFolderIfEmpty`; `Pondping/Attachments/AttachmentDownloader.swift` `removeFiles`,
     `removeOrphans`.
+  - I16f The extension tries a message's attachment on one push only, so posting its poll ID to the relay again
+    doesn't download it again, whether or not the message can sound (#126). The record is each topic's last 1,000
+    such messages; when it can't be read or written, the push downloads. The app's own sweep isn't affected.
+    Enforced: `Pondping/Push/AlertedMessages.swift` `claimAttachment`; `Pondping/Push/PushHandler.swift` `handle`;
+    `Pondping/Push/PushAttachmentLoader.swift` `load`; `PondpingNotificationService/NotificationService.swift`
+    `rewrite`.
   - I17 A file's path is built from the sanitised message ID and file name, and a stored relative path with an
-    empty, `.` or `..` segment resolves to nothing. Files get `completeUntilFirstUserAuthentication` protection and
+    empty, `.` or `..` segment resolves to nothing. A name is kept within what the file system installs, in length and
+    in combining marks, so no accepted name fails to save (#126). Files get `completeUntilFirstUserAuthentication` protection and
     are excluded from backup. Enforced: `Pondping/Attachments/AttachmentFiles.swift` `relativePath`,
     `safeFileName`, `sanitized`, `url(for:)`, `install`.
   - I17a Opening an attachment in Quick Look sends nothing off the device: an HTML or SVG file's remote
@@ -508,11 +520,13 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   alert record can't be written, both wait (#119).
   A topic keeps at most 10,000 queued read clears, the oldest going first, and a prune clears aged-out
   attachments in pages (#105).
-  A prune also deletes messages, queued clears and tombstones whose topic is gone (#103).
+  A prune also deletes messages, queued clears and tombstones whose topic is gone (#103). What the app remembers in
+  memory about a failed or waiting attachment download goes when its message does (#126).
   Enforced:
   `Pondping/Persistence/SwiftDataStore.swift` `trim`, `trimRows`, `prune`, `deleteOrphans`, `messages(matching:)`, `upsert`,
   `messagesAwaitingAttachment`, `tombstonesPerTopic`, `dropTombstonesOverLimit`, `markAllRead`, `dropClearsOverLimit`, `clearAgedOutPaths`;
-  `Pondping/Attachments/AttachmentDownloader.swift` `sweep`;
+  `Pondping/Attachments/AttachmentDownloader.swift` `sweep`,
+  `forgetGoneMessages`, `forgetIfGone`;
   `Pondping/Sync/SyncEngine.swift` `apply`; `Pondping/Persistence/Retention.swift`
   `RetentionRules.defaultMessagesPerTopic`; `Pondping/Persistence/Snapshots.swift` `Message.apply`,
   `StoredMessageLimits`.

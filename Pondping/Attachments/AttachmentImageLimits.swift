@@ -46,12 +46,43 @@ nonisolated enum AttachmentImageLimits {
         return !accepts(source, maxPixels: maxPixels)
     }
 
+    /// The most images a file may hold and still go on a notification (#126).
+    /// Each header read costs a little memory, about 4 MB for a thousand on
+    /// macOS 27.3, and the extension has about 24.
+    static let maxNotificationImages = 1_000
+
+    /// Whether the image at `url` stays off a notification (#126,
+    /// F-b18fd599c2): when **any** image in it is over `maxPixels` or has no
+    /// size that can be read, or it holds more than `maxImages`.
+    ///
+    /// The app draws image 0 and `isRefused` checks that one. The system
+    /// decodes a notification's file in its own way, and which image it picks
+    /// isn't documented: a HEIF's primary image needn't be the first. So
+    /// every one is checked, from its header, and nothing is decoded.
+    static func isRefusedForNotification(
+        _ url: URL,
+        maxPixels: Int = AttachmentImageLimits.maxPixels,
+        maxImages: Int = AttachmentImageLimits.maxNotificationImages
+    ) -> Bool {
+        guard let source = source(url) else { return true }
+        // The first header read parses the whole file, after which the count
+        // costs nothing more.
+        guard accepts(source, maxPixels: maxPixels) else { return true }
+        let count = CGImageSourceGetCount(source)
+        guard count <= maxImages else { return true }
+        for index in 1..<max(count, 1) {
+            let isAccepted = autoreleasepool { accepts(source, at: index, maxPixels: maxPixels) }
+            if !isAccepted { return true }
+        }
+        return false
+    }
+
     static func source(_ url: URL) -> CGImageSource? {
         CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
     }
 
-    static func accepts(_ source: CGImageSource, maxPixels: Int) -> Bool {
-        guard let weight = decodeWeight(of: source) else { return false }
+    static func accepts(_ source: CGImageSource, at index: Int = 0, maxPixels: Int) -> Bool {
+        guard let weight = decodeWeight(of: source, at: index) else { return false }
         return weight <= maxPixels
     }
 
@@ -59,9 +90,9 @@ nonisolated enum AttachmentImageLimits {
     /// twice and a 32-bit float one four times (#87). Nil, so no decode,
     /// when the size can't be read, the depth is past 32 bits or the product
     /// overflows.
-    static func decodeWeight(of source: CGImageSource) -> Int? {
-        guard let pixels = pixelCount(of: source),
-              let bytes = bytesPerChannel(of: source)
+    static func decodeWeight(of source: CGImageSource, at index: Int = 0) -> Int? {
+        guard let pixels = pixelCount(of: source, at: index),
+              let bytes = bytesPerChannel(of: source, at: index)
         else { return nil }
         let (weight, overflow) = pixels.multipliedReportingOverflow(by: bytes)
         return overflow ? nil : weight
@@ -75,8 +106,8 @@ nonisolated enum AttachmentImageLimits {
     /// costly one. Every common format reports it (JPEG, HEIC, GIF, BMP:
     /// 8). In-between depths round up to the channel CoreGraphics builds,
     /// and past 32 bits nothing is decoded.
-    static func bytesPerChannel(of source: CGImageSource) -> Int? {
-        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+    static func bytesPerChannel(of source: CGImageSource, at index: Int = 0) -> Int? {
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any],
               let depth = properties[kCGImagePropertyDepth] as? Int
         else { return 4 }
         switch depth {
@@ -87,11 +118,11 @@ nonisolated enum AttachmentImageLimits {
         }
     }
 
-    /// The first image's width times height, read from its header without
+    /// One image's width times height, read from its header without
     /// decoding it. Nil when the header doesn't say, isn't positive or
     /// overflows: an image whose size can't be read isn't decoded.
-    static func pixelCount(of source: CGImageSource) -> Int? {
-        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+    static func pixelCount(of source: CGImageSource, at index: Int = 0) -> Int? {
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
               let height = properties[kCGImagePropertyPixelHeight] as? Int,
               width > 0, height > 0

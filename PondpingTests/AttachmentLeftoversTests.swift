@@ -105,7 +105,7 @@ struct AttachmentLeftoversTests {
         try blockInstalls()
         let message = try await receive("a1", attachment())
 
-        #expect(await makeLoader().load(message, server: server, now: now) == nil)
+        #expect(await makeLoader().load(message, server: server, isRepeatedPush: false, now: now) == nil)
         #expect(fetcher.requests.count == 1)
         #expect(try leftovers() == [])
     }
@@ -283,19 +283,19 @@ struct AttachmentLeftoversTests {
     func x_87651d28a7_agedOut() async throws {
         let rules = RetentionRules(attachments: .oneDay)
         let old = try await receive("old", attachment(), at: TestDate.daysAgo(2))
-        #expect(await makeLoader(retention: rules).load(old, server: server, now: now) != nil, "unread is kept, as in the app")
+        #expect(await makeLoader(retention: rules).load(old, server: server, isRepeatedPush: false, now: now) != nil, "unread is kept, as in the app")
 
         try await store.setRead(old.id, true)
         let removed = try await store.prune(rules, now: now)
         files.remove(removed.attachmentLocalPaths)
         #expect(removed.attachmentLocalPaths.count == 1)
 
-        #expect(await makeLoader(retention: rules).load(try await stored("old"), server: server, now: now) == nil)
+        #expect(await makeLoader(retention: rules).load(try await stored("old"), server: server, isRepeatedPush: false, now: now) == nil)
         #expect(fetcher.requests.count == 1)
 
         // Read, but new enough to keep.
         let new = try await receive("new", attachment())
         try await store.setRead(new.id, true)
-        #expect(await makeLoader(retention: rules).load(try await stored("new"), server: server, now: now) != nil)
+        #expect(await makeLoader(retention: rules).load(try await stored("new"), server: server, isRepeatedPush: false, now: now) != nil)
     }
 }

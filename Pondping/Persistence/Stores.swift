@@ -255,6 +255,10 @@ nonisolated protocol MessageStore: Sendable {
     @discardableResult
     func setAttachmentLocalPath(_ path: String?, id: MessageID, attachmentURL: String) async throws -> Bool
 
+    /// Which of these messages are still stored (#126): the downloader drops
+    /// what it remembers about the rest.
+    func existingMessageIDs(_ ids: [MessageID]) async throws -> Set<MessageID>
+
     /// One page of the messages with an attachment that isn't downloaded and
     /// hasn't expired on the server, newest first: the queue for
     /// `AttachmentDownloader`. Read `limit` rows from `offset` (#82): the

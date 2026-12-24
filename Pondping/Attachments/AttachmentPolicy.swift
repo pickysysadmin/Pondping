@@ -88,6 +88,14 @@ nonisolated struct AttachmentStorage: Sendable, Equatable {
     /// more than an attachment nobody asked for.
     static let freeSpaceFloor: Int64 = 1_000_000_000
 
+    /// The most one topic holds and still starts an automatic download (#126,
+    /// X-2ce720848d): half of `totalLimit`. With one total and nothing else,
+    /// one publisher's files stopped every other topic's downloads, and a
+    /// server drops a file after three hours by default, so those were lost,
+    /// not merely left for a tap. It gates the start only, so a topic ends at
+    /// most one file over.
+    static let topicLimit: Int64 = totalLimit / 2
+
     /// What `Attachments/` takes up now, allocated bytes.
     var usedBytes: Int64
     /// The volume's capacity for opportunistic use: what the system is happy
@@ -95,6 +103,8 @@ nonisolated struct AttachmentStorage: Sendable, Equatable {
     /// which leaves `totalLimit` as the only check rather than blocking
     /// every download.
     var availableBytes: Int64?
+    /// What each topic's folder takes up of `usedBytes`, by subscription id.
+    var usedByTopic: [UUID: Int64] = [:]
 
     /// Room for anything: for a caller that has nothing to measure, and for
     /// tests of the other rules.
@@ -107,13 +117,18 @@ nonisolated struct AttachmentStorage: Sendable, Equatable {
     /// that isn't known.
     var roomAboveFloor: Int64? { availableBytes.map { $0 - Self.freeSpaceFloor } }
 
-    /// After a file of `bytes` is kept, so a sweep can go on without walking
-    /// the folder again for every file.
-    func adding(_ bytes: Int64) -> AttachmentStorage {
+    /// After a file of `bytes` is kept in `topic`'s folder, or while a
+    /// download under way may still write it, so a sweep can go on without
+    /// walking the folder again for every file.
+    func adding(_ bytes: Int64, topic: UUID) -> AttachmentStorage {
         let bytes = max(bytes, 0)
+        func sum(_ used: Int64) -> Int64 { used > .max - bytes ? .max : used + bytes }
+        var byTopic = usedByTopic
+        byTopic[topic] = sum(byTopic[topic] ?? 0)
         return AttachmentStorage(
-            usedBytes: usedBytes > .max - bytes ? .max : usedBytes + bytes,
-            availableBytes: availableBytes.map { $0 - bytes }
+            usedBytes: sum(usedBytes),
+            availableBytes: availableBytes.map { $0 - bytes },
+            usedByTopic: byTopic
         )
     }
 }
@@ -191,6 +206,9 @@ nonisolated enum AttachmentSkipReason: Sendable, Equatable {
     /// The device is down to `AttachmentStorage.freeSpaceFloor`, or this file
     /// would take it below (#71).
     case lowOnSpace
+    /// This topic holds more than `AttachmentStorage.topicLimit`, so it
+    /// starts nothing by itself while other topics still can (#126).
+    case topicLimitReached
 }
 
 nonisolated enum AttachmentDecision: Sendable, Equatable {
@@ -241,11 +259,14 @@ nonisolated enum AttachmentPolicy {
     ///     skipped when the declared size doesn't fit, and its cap is lowered
     ///     to the room left, so a file with no size or a lying one stops
     ///     there too. A tap ignores it.
+    ///   - topic: the subscription the file would be kept for, so its share
+    ///     of `storage` can be checked (#126). Required, like `storage`.
     static func decide(
         _ attachment: AttachmentSnapshot,
         hasLocalCopy: Bool,
         origin: AttachmentOrigin,
         preferences: AttachmentPreferences,
+        topic: UUID,
         storage: AttachmentStorage,
         now: Date,
         isUserInitiated: Bool = false,
@@ -276,6 +297,11 @@ nonisolated enum AttachmentPolicy {
             let needed = max(attachment.size ?? 1, 1)
             if needed > storage.roomUnderTotal { return .skip(.storageLimitReached) }
             if let room = storage.roomAboveFloor, needed > room { return .skip(.lowOnSpace) }
+            // After the two that stop every topic, so the reason named is the
+            // wider one.
+            if storage.usedByTopic[topic, default: 0] > AttachmentStorage.topicLimit {
+                return .skip(.topicLimitReached)
+            }
             let room = min(storage.roomUnderTotal, storage.roomAboveFloor ?? .max)
             return .download(allowsExpensiveNetwork: preferences.policy == .always, maxBytes: min(maxBytes, room))
         }

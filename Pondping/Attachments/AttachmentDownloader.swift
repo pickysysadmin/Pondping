@@ -98,8 +98,10 @@ final class AttachmentDownloader {
     /// Bumped by every install, so the orphan sweep can tell a file that
     /// arrived while it was reading the store's paths.
     private var installCount = 0
-    /// What this process has installed since it started.
-    private var installedBytes: Int64 = 0
+    /// What this process has installed since it started, by topic.
+    private var installedBytes: [UUID: Int64] = [:]
+    /// Drops what's remembered about messages that have gone (#126).
+    @ObservationIgnored private var forgetter: CoalescedReload?
 
     init(
         messages: any MessageStore,
@@ -130,6 +132,7 @@ final class AttachmentDownloader {
         self.lanes = lanes
         self.didChangeStore = didChangeStore
         self.starter = CoalescedReload { [weak self] in await self?.startSweeps() }
+        self.forgetter = CoalescedReload { [weak self] in await self?.forgetGoneMessages() }
     }
 
     // MARK: - Queries
@@ -150,6 +153,7 @@ final class AttachmentDownloader {
                 hasLocalCopy: local != nil,
                 origin: AttachmentOrigin.of(url, serverAddresses: server.serverAddresses),
                 preferences: preferences(),
+                topic: message.subscriptionID,
                 storage: storage,
                 now: now(),
                 isAgedOut: isAgedOut(message)
@@ -210,6 +214,8 @@ final class AttachmentDownloader {
     }
 
     private func startSweeps() async {
+        // An update takes a message's row without a removal to say so.
+        await forgetGoneMessages()
         guard files != nil,
               let servers = try? await subscriptions.servers(),
               let all = try? await subscriptions.subscriptions() else { return }
@@ -219,8 +225,11 @@ final class AttachmentDownloader {
         // without telling it, so this can overshoot by what the extension kept
         // meanwhile, at most 5 MB a push.
         let before = installedBytes
-        let measured = await measureStorage()
-        storage = measured.adding(installedBytes - before)
+        var measured = await measureStorage()
+        for (topic, bytes) in installedBytes {
+            measured = measured.adding(bytes - (before[topic] ?? 0), topic: topic)
+        }
+        storage = measured
         for server in servers where all.contains(where: { $0.serverID == server.id }) {
             startOrExtendSweep(server.id)
         }
@@ -322,8 +331,9 @@ final class AttachmentDownloader {
     ) -> AttachmentDecision? {
         let decision = decide(storage)
         guard !reservations.isEmpty, case .download = decision else { return decision }
-        // `adding` stops at the largest number instead of overflowing.
-        let afterOthers = reservations.values.reduce(storage) { $0.adding($1) }
+        // `adding` stops at the largest number instead of overflowing. Each
+        // counts towards its own topic's share too (#126).
+        let afterOthers = reservations.reduce(storage) { $0.adding($1.value, topic: $1.key.subscriptionID) }
         if decide(afterOthers) == decision { return decision }
         waitingForRoom.insert(serverID)
         return nil
@@ -356,6 +366,7 @@ final class AttachmentDownloader {
                 hasLocalCopy: files.existingFile(for: attachment.localPath) != nil,
                 origin: origin,
                 preferences: self.preferences(),
+                topic: message.id.subscriptionID,
                 storage: storage,
                 now: self.now(),
                 isUserInitiated: isUserInitiated,
@@ -427,8 +438,8 @@ final class AttachmentDownloader {
             // Counted before anything else can run, so the next decision
             // sees it even though the reservation is about to go.
             let kept = AttachmentFiles.allocatedSize(ofFile: installed)
-            installedBytes += kept
-            storage = storage.adding(kept)
+            installedBytes[id.subscriptionID, default: 0] += kept
+            storage = storage.adding(kept, topic: id.subscriptionID)
             let recorded = try await messages.setAttachmentLocalPath(path, id: id, attachmentURL: attachment.url)
             if !recorded {
                 // Deleted, or given a different attachment, while this ran.
@@ -441,6 +452,7 @@ final class AttachmentDownloader {
         } catch AttachmentFetchError.waitingForWiFi {
             activity[id] = .waitingForWiFi
             wakesOthers = false
+            await forgetIfGone(id)
         } catch is CancellationError {
             // iOS ended the refresh, or the reader removed the topic.
             activity[id] = nil
@@ -450,11 +462,49 @@ final class AttachmentDownloader {
             // translates its own.
             failedAutomatically.insert(id)
             activity[id] = .failed(Self.tooSlowDescription)
+            await forgetIfGone(id)
         } catch {
             if !isUserInitiated { failedAutomatically.insert(id) }
             activity[id] = .failed(Self.describe(error, isUserInitiated: isUserInitiated))
+            await forgetIfGone(id)
         }
         return false
+    }
+
+    // MARK: - Forgetting
+
+    /// How many messages something is remembered about, for tests.
+    var rememberedCount: Int { failedAutomatically.union(activity.keys).count }
+
+    /// Returns once nothing is remembered about a message that's gone.
+    func finishForgetting() async {
+        await forgetter?()
+    }
+
+    /// Drops the failure and the status of every message that's no longer in
+    /// the store, whatever took it (#126, F-f163a69a70): a server answering 404
+    /// for each new message's file grew both for as long as the app ran.
+    ///
+    /// Asks the store what's left instead of being told what went, so a new
+    /// way of deleting rows can't be left out. A message still there keeps
+    /// its failure, so its file isn't fetched again after every write.
+    private func forgetGoneMessages() async {
+        let remembered = failedAutomatically.union(activity.keys).filter { activity[$0] != .downloading }
+        guard !remembered.isEmpty,
+              let existing = try? await messages.existingMessageIDs(Array(remembered)) else { return }
+        for id in remembered.subtracting(existing) where activity[id] != .downloading {
+            failedAutomatically.remove(id)
+            activity[id] = nil
+        }
+    }
+
+    /// For a download that ends after its message went, when the removal has
+    /// been and gone.
+    private func forgetIfGone(_ id: MessageID) async {
+        guard let existing = try? await messages.existingMessageIDs([id]), existing.isEmpty,
+              activity[id] != .downloading else { return }
+        failedAutomatically.remove(id)
+        activity[id] = nil
     }
 
     /// An automatic download that ran past its deadline (#81). A tap has
@@ -471,6 +521,7 @@ final class AttachmentDownloader {
     /// can name thousands, and deleting them here froze the app. What a killed
     /// process didn't get to goes in the next launch's sweep.
     func removeFiles(_ result: RemovalResult) {
+        if !failedAutomatically.isEmpty || !activity.isEmpty { forgetter?.request() }
         guard let files, !result.attachmentLocalPaths.isEmpty else { return }
         let previous = removal
         removal = Task {

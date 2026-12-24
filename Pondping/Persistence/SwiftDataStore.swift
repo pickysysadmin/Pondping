@@ -935,6 +935,24 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         return true
     }
 
+    func existingMessageIDs(_ ids: [MessageID]) throws -> Set<MessageID> {
+        var existing: Set<MessageID> = []
+        for (subscriptionID, group) in Dictionary(grouping: ids, by: \.subscriptionID) {
+            let ntfyIDs = group.map(\.ntfyID)
+            for start in stride(from: 0, to: ntfyIDs.count, by: Self.fetchBatchSize) {
+                let chunk = Array(ntfyIDs[start..<min(start + Self.fetchBatchSize, ntfyIDs.count)])
+                var descriptor = FetchDescriptor<Message>(predicate: #Predicate {
+                    $0.subscriptionID == subscriptionID && chunk.contains($0.ntfyID)
+                })
+                // (subscriptionID, ntfyID) is unique.
+                descriptor.fetchLimit = chunk.count
+                descriptor.propertiesToFetch = [\.subscriptionID, \.ntfyID]
+                existing.formUnion(try modelContext.fetch(descriptor).map(\.messageID))
+            }
+        }
+        return existing
+    }
+
     func messagesAwaitingAttachment(
         in subscriptionIDs: Set<UUID>?, now: Date, offset: Int, limit: Int
     ) throws -> PendingAttachmentPage {

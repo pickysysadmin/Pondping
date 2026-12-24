@@ -84,6 +84,12 @@ nonisolated struct AttachmentFetcher: AttachmentFetching {
 
     static let resourceTimeout: TimeInterval = 30 * 60
 
+    /// Sent in place of the system's own, as on relay requests (#73). Left
+    /// unset, CFNetwork adds the device's preferred languages and region, and
+    /// a tapped download goes to a host the publisher chose, or wherever it
+    /// redirects (#126, F-b6845ad9a4).
+    static let acceptLanguage = "*"
+
     init(session: URLSession = AttachmentFetcher.sharedSession) {
         self.session = session
     }
@@ -103,6 +109,7 @@ nonisolated struct AttachmentFetcher: AttachmentFetching {
         request.allowsExpensiveNetworkAccess = allowsExpensiveNetwork
         request.allowsConstrainedNetworkAccess = allowsExpensiveNetwork
         request.setValue(NtfyClient.userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue(Self.acceptLanguage, forHTTPHeaderField: "Accept-Language")
         if let credentials {
             request.setValue(credentials.authorizationHeader, forHTTPHeaderField: "Authorization")
         }

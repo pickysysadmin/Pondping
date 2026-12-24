@@ -132,7 +132,8 @@ nonisolated final class NotificationService: UNNotificationServiceExtension {
         )
         // Every type is kept (#33), so the app has it after the server's copy
         // expires. Only an image goes on the notification.
-        guard let file = await loader.load(message, server: server) else { return }
+        let loaded = await loader.load(message, server: server, isRepeatedPush: rewritten.isRepeatedPush)
+        guard let file = loaded else { return }
         probe.mark("attachment")
         defer { StoreChangeSignal.post() }
         guard let kept = message.attachment, PushAttachmentLoader.showsInNotification(kept) else {

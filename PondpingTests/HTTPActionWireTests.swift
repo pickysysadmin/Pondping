@@ -81,7 +81,11 @@ struct HTTPActionWireTests {
 
 /// An HTTP server that records what each connection sent, byte for byte, on a
 /// loopback port the system picks.
-private nonisolated final class LoopbackRecorder: @unchecked Sendable {
+nonisolated final class LoopbackRecorder: @unchecked Sendable {
+
+    private static let ok = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    /// What every request is answered with.
+    private var response = LoopbackRecorder.ok
 
     private let listener: NWListener
     private let queue = DispatchQueue(label: "LoopbackRecorder")
@@ -98,8 +102,9 @@ private nonisolated final class LoopbackRecorder: @unchecked Sendable {
         listener = try NWListener(using: parameters)
     }
 
-    static func start() async throws -> LoopbackRecorder {
+    static func start(response: String? = nil) async throws -> LoopbackRecorder {
         let server = try LoopbackRecorder()
+        if let response { server.response = response }
         let states = AsyncStream<NWListener.State> { continuation in
             server.listener.stateUpdateHandler = { continuation.yield($0) }
         }
@@ -133,7 +138,6 @@ private nonisolated final class LoopbackRecorder: @unchecked Sendable {
             var answered = answered
             if !answered, received[id]?.range(of: Data("\r\n\r\n".utf8)) != nil {
                 answered = true
-                let response = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                 connection.send(content: Data(response.utf8), completion: .idempotent)
             }
             if done || error != nil {

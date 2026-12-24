@@ -117,6 +117,28 @@ nonisolated struct AlertedMessages: Sendable {
         } ?? .unknown
     }
 
+    /// Records that a push for this message is about to get its attachment,
+    /// and says whether it's the first (#126, X-f55c727aee).
+    ///
+    /// A list of its own, not `entries`: a muted or low-priority message never
+    /// alerts, and its pushes replay just as well. It changes nothing about
+    /// how anything sounds. Cut to `limit` like `entries`, with no
+    /// forgotten-through time, since forgetting one costs one more download.
+    /// True when the record can't be read or written: an extra download is
+    /// better than a file that's lost.
+    func claimAttachment(_ ntfyID: String, topic key: String) -> Bool {
+        locked {
+            var record = try read(key) ?? Record()
+            var tried = record.attachments ?? []
+            if tried.contains(ntfyID) { return false }
+            tried.append(ntfyID)
+            record.attachments = Array(tried.suffix(Self.limit))
+            record.removedAt = nil
+            try write(record, key)
+            return true
+        } ?? true
+    }
+
     // MARK: - The app's store
 
     /// Call before losing what's known about messages (that they were read,
@@ -188,6 +210,9 @@ nonisolated struct AlertedMessages: Sendable {
         var forgottenFutureThrough: Date?
         /// When the topic was removed. Nil while it's followed.
         var removedAt: Date?
+        /// Messages whose attachment a push has tried, oldest first (#126).
+        /// Optional, so a record from before it still decodes.
+        var attachments: [String]?
 
         mutating func forget(_ sent: Sent) {
             forgottenThrough = max(forgottenThrough ?? .distantPast, sent.time)

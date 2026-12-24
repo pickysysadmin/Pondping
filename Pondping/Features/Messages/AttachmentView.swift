@@ -181,6 +181,8 @@ struct AttachmentSection: View {
             "Removed from this device by your attachment retention setting. The server still has it."
         case .available(.storageLimitReached):
             "Attachments on this device have reached Pondping's \(AttachmentStorage.totalLimit.formatted(.byteCount(style: .file))) limit. A shorter attachment retention setting frees room."
+        case .available(.topicLimitReached):
+            "This topic's attachments take up more than \(AttachmentStorage.topicLimit.formatted(.byteCount(style: .file))), half of Pondping's limit, so its new files don't download by themselves. A shorter attachment retention setting frees room."
         case .available(.lowOnSpace):
             "This device is low on storage."
         case .available(.alreadyDownloaded), .available(.expired):

@@ -69,7 +69,7 @@ struct PushAttachmentLoaderTests {
     @Test("A text file is kept when it's pushed, so it outlives the server's copy")
     func keepsTextFile() async throws {
         let message = try await receive("t1", attachment("e9ce147a.txt", type: "text/plain; charset=utf-8"))
-        let file = try #require(await loader().load(message, server: server, now: TestDate.reference))
+        let file = try #require(await loader().load(message, server: server, isRepeatedPush: false, now: TestDate.reference))
 
         #expect(try Data(contentsOf: file) == Data("file".utf8))
         let kept = try await stored(message)
@@ -91,7 +91,7 @@ struct PushAttachmentLoaderTests {
         ]
         for (index, (name, type, showsInNotification)) in cases.enumerated() {
             let message = try await receive("m\(index)", attachment(name, type: type))
-            #expect(await loader().load(message, server: server, now: TestDate.reference) != nil, "\(name)")
+            #expect(await loader().load(message, server: server, isRepeatedPush: false, now: TestDate.reference) != nil, "\(name)")
             let kept = try #require(try await stored(message).attachment)
             #expect(kept.localPath != nil, "\(name)")
             #expect(PushAttachmentLoader.showsInNotification(kept) == showsInNotification, "\(name)")
@@ -104,7 +104,7 @@ struct PushAttachmentLoaderTests {
     @Test("The reader's credentials go with the request, on the policy's network terms")
     func credentialsAndNetwork() async throws {
         let message = try await receive("t1", attachment("a.txt", type: "text/plain"))
-        _ = await loader(AttachmentPreferences(policy: .wifiOnly, sizeLimit: .mb15)).load(message, server: server, now: TestDate.reference)
+        _ = await loader(AttachmentPreferences(policy: .wifiOnly, sizeLimit: .mb15)).load(message, server: server, isRepeatedPush: false, now: TestDate.reference)
 
         let request = try #require(fetcher.requests.first)
         #expect(request.credentials == .token("tk_reader"))
@@ -122,7 +122,7 @@ struct PushAttachmentLoaderTests {
         for limit in AttachmentSizeLimit.allCases {
             let decision = PushAttachmentLoader.decide(
                 file, origin: .server, preferences: AttachmentPreferences(policy: .always, sizeLimit: limit),
-                storage: .unlimited, now: TestDate.reference, isAgedOut: false
+                topic: UUID(), storage: .unlimited, now: TestDate.reference, isAgedOut: false
             )
             let expected = min(limit.bytes ?? .max, AttachmentSizeLimit.mb5.bytes ?? .max)
             #expect(decision == .download(allowsExpensiveNetwork: true, maxBytes: expected), "\(limit)")
@@ -138,10 +138,10 @@ struct PushAttachmentLoaderTests {
         let never = try await receive("nev", attachment("n.txt", type: "text/plain"))
 
         for message in [over, external, expired] {
-            #expect(await loader().load(message, server: server, now: TestDate.reference) == nil)
+            #expect(await loader().load(message, server: server, isRepeatedPush: false, now: TestDate.reference) == nil)
         }
         #expect(await loader(AttachmentPreferences(policy: .never, sizeLimit: .mb15))
-            .load(never, server: server, now: TestDate.reference) == nil)
+            .load(never, server: server, isRepeatedPush: false, now: TestDate.reference) == nil)
         #expect(fetcher.requests.isEmpty)
 
         // Over the extension's cap but under the reader's: still the app's,
@@ -159,7 +159,7 @@ struct PushAttachmentLoaderTests {
         )
         let message = try await receive("p1", publish)
 
-        #expect(await loader().load(message, server: server, now: TestDate.reference) == nil)
+        #expect(await loader().load(message, server: server, isRepeatedPush: false, now: TestDate.reference) == nil)
         #expect(fetcher.requests.isEmpty)
     }
 
@@ -167,7 +167,7 @@ struct PushAttachmentLoaderTests {
     @Test("X-bf05050bb9: the extension doesn't fetch a file on a port that can't be read (#121)")
     func x_bf05050bb9_unreadablePort() async throws {
         let message = try await receive("p1", attachment("x.txt", type: "text/plain", host: "ntfy.example.com:99999999999999999999"))
-        #expect(await loader().load(message, server: server, now: TestDate.reference) == nil)
+        #expect(await loader().load(message, server: server, isRepeatedPush: false, now: TestDate.reference) == nil)
         #expect(fetcher.requests.isEmpty)
     }
 
@@ -179,15 +179,15 @@ struct PushAttachmentLoaderTests {
         let hostile = try #require(try await store.server(id: server.id))
         let message = try await receive("t1", attachment("x.txt", type: "text/plain", host: "files.elsewhere.example"))
 
-        #expect(await loader().load(message, server: hostile, now: TestDate.reference) == nil)
+        #expect(await loader().load(message, server: hostile, isRepeatedPush: false, now: TestDate.reference) == nil)
         #expect(fetcher.requests.isEmpty)
     }
 
     @Test("A file that's already kept isn't fetched again")
     func alreadyKept() async throws {
         let message = try await receive("t1", attachment("a.txt", type: "text/plain"))
-        let first = try #require(await loader().load(message, server: server, now: TestDate.reference))
-        let again = try #require(await loader().load(try await stored(message), server: server, now: TestDate.reference))
+        let first = try #require(await loader().load(message, server: server, isRepeatedPush: false, now: TestDate.reference))
+        let again = try #require(await loader().load(try await stored(message), server: server, isRepeatedPush: false, now: TestDate.reference))
         #expect(again == first)
         #expect(fetcher.requests.count == 1)
     }
@@ -196,7 +196,7 @@ struct PushAttachmentLoaderTests {
     func failureLeavesItQueued() async throws {
         fetcher.respond { _ in throw AttachmentFetchError.httpFailure(status: 500) }
         let message = try await receive("t1", attachment("a.txt", type: "text/plain"))
-        #expect(await loader().load(message, server: server, now: TestDate.reference) == nil)
+        #expect(await loader().load(message, server: server, isRepeatedPush: false, now: TestDate.reference) == nil)
         #expect(try await store.allAwaitingAttachment(now: TestDate.reference).map(\.id) == [message.id])
     }
 }

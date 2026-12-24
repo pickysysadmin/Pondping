@@ -51,7 +51,8 @@ already silence any message with a clear (`67-replayed-pushes.md`).
 ## Which topic
 
 One file for each topic, `AlertRecord/<key>.json` in the App Group. Another topic can't fill it, and the
-extension reads one of about 60 KB at most.
+extension reads one of about 60 KB at most (about 80 KB since #126 added the list of attachments
+tried, which changes nothing about how anything sounds, `82-attachment-shares.md`).
 
 **The key isn't the relay's hash**, which the issue proposed. That hash follows the server's reported
 `base_url` as written (`29-reported-base-url.md`), so changing it from `https://host` to `https://host/`

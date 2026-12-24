@@ -102,6 +102,7 @@ outline is eric/Pondping#1.
 | `79-outbox-gate.md` | Queued read clears and server deletes wait until their topic is caught up (#123): closed unless opened, and every moment that closes it; why a topic and not a server; polls that failed tried again while the stream is up; a Mac that slept; which exact row is sent and finished, with no schema change; Mark as Read on a notification reaching other devices later |
 | `80-shared-sequences.md` | Rows that share a sequence, and two other unbounded reads (#124): a message keeps the sequence it was stored in, why rows that already share one are kept and paged, read states from two columns, and a search that can be cancelled and yields |
 | `81-relay-records.md` | One saved record of what each relay may hold, compared with what's wanted (#125): saved before the `PUT`, kept when the reader moves back, checked by a background launch; capacity waits saved too; the clock and the 60 days; reading the old format and a damaged one; another spelling of the same relay isn't a move |
+| `82-attachment-shares.md` | Fifth audit (#126): no topic starts a download once it holds half the total; the extension reserves room between pushes; a repeated push downloads nothing; names the file system installs; failures forgotten with their messages; fixed `Accept-Language`; every image checked before a notification |
 | `server-setup.md` | For ntfy server admins: `upstream-base-url`, why `base-url` must match the address users type, the trade-off with the official iOS app, privacy, load, and checking it works |
 
 ## Conventions

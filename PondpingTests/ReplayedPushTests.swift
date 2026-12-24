@@ -121,6 +121,42 @@ struct ReplayedPushTests {
         #expect(level(await push(alerted: record)) == .critical)
     }
 
+    // MARK: - X-f55c727aee (#126)
+
+    private func isRepeated(_ outcome: PushHandler.Outcome) -> Bool? {
+        guard case .rewritten(let content, _, _) = outcome else { return nil }
+        return content.isRepeatedPush
+    }
+
+    private nonisolated static func withFile(_ id: String, priority: Int) -> NtfyMessage {
+        NtfyMessage(
+            id: id, sequenceID: "abcDEF123456", time: TestDate.reference, topic: "alerts", message: "Log", priority: priority,
+            attachment: NtfyAttachment(name: "a.log", url: "https://ntfy.example.com/file/\(id).log")
+        )
+    }
+
+    // THREAT-MODEL I16f
+    @Test("X-f55c727aee: the second push for a file is marked a repeat, a message that can't sound included (#126)",
+          arguments: [5, 1])
+    func x_f55c727aee_marked(priority: Int) async {
+        defer { file.remove() }
+        let fetch: PushHandler.FetchMessage = { _, _, id, _ in Self.withFile(id, priority: priority) }
+        #expect(isRepeated(await push(alerted: record, fetch: fetch)) == false)
+        #expect(isRepeated(await push(alerted: record, fetch: fetch)) == true)
+        // An update is a new message, not a repeat.
+        #expect(isRepeated(await push("abcDEF123457", alerted: record, fetch: fetch)) == false)
+    }
+
+    // THREAT-MODEL I16f
+    @Test("X-f55c727aee: a message already stored and read still gets its file on the first push (#126)")
+    func x_f55c727aee_readIsNotRepeated() async throws {
+        defer { file.remove() }
+        try await app.upsert([Self.withFile(id.ntfyID, priority: 3)], subscriptionID: subscription.id, advancesSyncMarker: true)
+        try await app.setRead(id, true)
+        let fetch: PushHandler.FetchMessage = { _, _, id, _ in Self.withFile(id, priority: 3) }
+        #expect(isRepeated(await push(alerted: record, fetch: fetch)) == false)
+    }
+
     // THREAT-MODEL I10
     @Test("Without a working record a push keeps its priority's loudness but isn't critical")
     func noRecord() async throws {

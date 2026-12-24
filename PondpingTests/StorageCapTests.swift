@@ -68,7 +68,7 @@ struct StorageCapTests {
         AttachmentPolicy.decide(
             attachment, hasLocalCopy: false, origin: .server,
             preferences: AttachmentPreferences(policy: .always, sizeLimit: limit),
-            storage: storage, now: now, isUserInitiated: isUserInitiated
+            topic: subscription.id, storage: storage, now: now, isUserInitiated: isUserInitiated
         )
     }
 
@@ -181,9 +181,10 @@ struct StorageCapTests {
     @Test("F-2ac0667fd0: room is counted down as files land, without overflowing")
     func f_2ac0667fd0_adding() {
         let start = AttachmentStorage(usedBytes: 1_000, availableBytes: 5_000)
-        #expect(start.adding(500) == AttachmentStorage(usedBytes: 1_500, availableBytes: 4_500))
-        #expect(start.adding(-10) == start)
-        #expect(AttachmentStorage(usedBytes: .max - 1, availableBytes: nil).adding(10).usedBytes == .max)
+        #expect(start.adding(500, topic: subscription.id)
+                == AttachmentStorage(usedBytes: 1_500, availableBytes: 4_500, usedByTopic: [subscription.id: 500]))
+        #expect(start.adding(-10, topic: subscription.id).usedBytes == 1_000)
+        #expect(AttachmentStorage(usedBytes: .max - 1, availableBytes: nil).adding(10, topic: subscription.id).usedBytes == .max)
     }
 
     // MARK: - X-ce32bced31: the extension's downloads
@@ -198,7 +199,7 @@ struct StorageCapTests {
             let message = try #require(try await store.message(id: MessageID(subscriptionID: subscription.id, ntfyID: "p\(index)")))
             let loader = PushAttachmentLoader(files: files, fetcher: fetcher, credentials: credentials, messages: store,
                                               preferences: AttachmentPreferences(), retention: RetentionRules(), measureStorage: { storage })
-            #expect(await loader.load(message, server: server, now: now) == nil)
+            #expect(await loader.load(message, server: server, isRepeatedPush: false, now: now) == nil)
         }
         #expect(fetcher.requests.isEmpty)
 
@@ -208,14 +209,14 @@ struct StorageCapTests {
         let some = aboveFloor(room: 7_000)
         let loader = PushAttachmentLoader(files: files, fetcher: fetcher, credentials: credentials, messages: store,
                                           preferences: AttachmentPreferences(), retention: RetentionRules(), measureStorage: { some })
-        #expect(await loader.load(message, server: server, now: now) != nil)
+        #expect(await loader.load(message, server: server, isRepeatedPush: false, now: now) != nil)
         #expect(fetcher.requests.map(\.maxBytes) == [7_000])
     }
 
     @Test("X-ce32bced31: the extension's decision takes the room, and only measures for a file it would fetch")
     func x_ce32bced31_decide() async throws {
         #expect(PushAttachmentLoader.decide(snapshot(), origin: .server, preferences: AttachmentPreferences(),
-                                            storage: underTotal(room: 0), now: now, isAgedOut: false) == .skip(.storageLimitReached))
+                                            topic: subscription.id, storage: underTotal(room: 0), now: now, isAgedOut: false) == .skip(.storageLimitReached))
 
         let counter = Counter()
         let external = NtfyAttachment(name: "x.png", type: "image/png", size: 10,
@@ -225,7 +226,7 @@ struct StorageCapTests {
         let loader = PushAttachmentLoader(files: files, fetcher: fetcher, credentials: credentials, messages: store,
                                           preferences: AttachmentPreferences(), retention: RetentionRules(),
                                           measureStorage: { counter.bump(); return .unlimited })
-        #expect(await loader.load(message, server: server, now: now) == nil)
+        #expect(await loader.load(message, server: server, isRepeatedPush: false, now: now) == nil)
         #expect(counter.value == 0, "no walk of the folder for a file that waits for a tap anyway")
     }
 

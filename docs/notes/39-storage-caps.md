@@ -59,9 +59,11 @@ retention setting frees room." on the detail, and the Storage footer names the l
 that turns out to bite, a picker beside Size Limit is the next step; it would need
 mirroring to the extension through `ExtensionPreferences`.
 
-**Total, not per topic.** One noisy topic can use up the room and stop other topics'
-automatic downloads until retention frees some. That costs taps, not data, and a per-topic
-budget would need a second number to explain. Revisit if it happens.
+**A total, and since #126 a share of it for each topic** (`82-attachment-shares.md`). This first said a
+total was enough, because a full one "costs taps, not data". That was wrong: ntfy drops a file after
+three hours by default, and expiry is checked before a tap, so a file skipped for being over the
+total is usually lost. No topic starts an automatic download once it holds more than half
+(`AttachmentStorage.topicLimit`): one constant, no setting.
 
 **Measuring.**
 
@@ -73,8 +75,9 @@ budget would need a second number to explain. Revisit if it happens.
 - The extension decides first with room for anything, and walks the folder only for a
   file it would otherwise fetch. The walk drains an autorelease pool per file, so
   thousands of files after a flood don't grow the extension's memory (about 24 MB, #24).
-- The app and the extension don't tell each other what they kept, so a sweep pass can
-  overshoot by what the extension kept meanwhile: at most 5 MB a push.
+- The app and the extension don't tell each other what they kept or have under way, so each
+  can overshoot by the other's (`82-attachment-shares.md`). Since #126 the pushes of one
+  extension process do reserve room from each other.
 - The capacity is asked of the nearest folder that exists, since a missing path answers
   nothing and `Attachments/` isn't made until the first file. When the volume doesn't say,
   the total is the only check, rather than every download stopping.

@@ -18,7 +18,7 @@ findings held against the code except one, below.
 | F-79b0e788af: queued read clears had no limit | 10,000 a topic, the oldest messages' dropped first |
 | X-ff67ee3148: deleting files froze the app | Off the main actor, and no folder is listed |
 | X-9f4dd122ec: Settings and the launch sweep walked every file | Off the main actor |
-| F-3aae09789d, F-88c62a0034: images on notifications | Refused over the app's own pixel limit |
+| F-3aae09789d, F-88c62a0034: images on notifications | Refused over the app's own pixel limit (every image in the file since #126, `82-attachment-shares.md`) |
 
 ## Choices worth knowing
 
