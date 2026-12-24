@@ -220,10 +220,16 @@ nonisolated struct HTTPActionRequest: Sendable, Identifiable {
     /// three make some servers treat a confirmed `POST` as a `DELETE` (#129).
     /// An action can use `PUT`, `PATCH` or `DELETE` itself.
     ///
+    /// `Keep-Alive` and `Proxy-Connection` are here because over HTTP/2
+    /// CFNetwork leaves them out, says nothing and sends the rest (#133), and
+    /// the app can't know which protocol a request will use. `Upgrade` and
+    /// `TE` aren't: they're never left out.
+    ///
     /// **Known names only.** A server may obey an override under another name,
     /// or from a form's `_method` field, and neither is looked for.
     static let refusedHeaders: Set<String> = [
         "host", "content-length", "transfer-encoding", "connection",
+        "keep-alive", "proxy-connection",
         "x-http-method-override", "x-http-method", "x-method-override",
     ]
 

@@ -184,6 +184,28 @@ struct MessageTextTests {
         #expect(!action.isShown)
     }
 
+    /// Over HTTP/2 CFNetwork leaves these two out and still sends the request,
+    /// so what was sent wasn't what the reader confirmed.
+    // THREAT-MODEL I19
+    @Test("A header HTTP/2 would leave out refuses the action (#133)", arguments: [
+        "Keep-Alive", "Proxy-Connection", "keep-alive", "PROXY-CONNECTION", "Keep_Alive", "Proxy.Connection",
+    ])
+    func headersHTTP2LeavesOutAreRefused(name: String) {
+        #expect(HTTPActionRequest(NtfyAction(
+            kind: .http, label: "Go", url: "https://ntfy.example.com/", headers: [name: "1", "X-Token": "abc"]
+        )) == nil)
+    }
+
+    /// `Upgrade` and `TE` also describe one connection, but they go as
+    /// written over either protocol, or the request fails and says so (#133).
+    // THREAT-MODEL I19
+    @Test("Upgrade and TE are sent (#133)", arguments: [["Upgrade": "h2c"], ["TE": "trailers"], ["TE": "gzip"]])
+    func upgradeAndTEAreSent(headers: [String: String]) throws {
+        let request = try #require(HTTPActionRequest(NtfyAction(
+            kind: .http, label: "Go", url: "https://ntfy.example.com/", headers: headers)))
+        #expect(request.urlRequest.allHTTPHeaderFields == headers)
+    }
+
     // THREAT-MODEL I19
     @Test("A header that only resembles a method override is sent (#129)", arguments: [
         "X-HTTP-Method-Overrides", "XHTTPMethodOverride", "X-Method", "Method-Override", "X-HTTP-Method-Override-2",

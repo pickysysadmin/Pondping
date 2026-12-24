@@ -52,6 +52,7 @@ The whole action is now refused for:
 - `Host`, `Content-Length`, `Transfer-Encoding` or `Connection`. A publisher who
   set `Connection: close` loses the button. `Host` used to be dropped and the
   rest sent; #122 reverses that;
+- `Keep-Alive` or `Proxy-Connection`, which HTTP/2 leaves out (#133, below);
 - a method override header (#129, below).
 
 Every other header is sent, its value as UTF-8 (#130, below), the publisher's
@@ -84,9 +85,37 @@ Refused: `X-HTTP-Method-Override`, `X-HTTP-Method` and `X-Method-Override`.
 **Known names only.** A server can be set to obey any header. Some frameworks
 also take the method from a `_method` field: `Rack::MethodOverride`, which Rails
 uses, reads it from a `POST`'s form body, which the sheet doesn't show, before it
-looks at the header. Nothing looks for that. It would need Eric's decision:
-refusing every body with such a field means parsing bodies in several formats,
-and showing the body is what was decided against for headers.
+looks at the header. **Eric decided to leave it** (2026-12-24, #133): catching it
+would mean parsing every body format, and showing the body is what was decided
+against for headers. I19 says that only known header names are covered.
+
+## Headers about one connection (#133)
+
+`Connection`, `Keep-Alive`, `Proxy-Connection`, `Upgrade` and `TE` describe one
+HTTP/1.1 connection, and HTTP/2 forbids them (but `TE: trailers`). Measured on
+2026-12-24 on macOS 27.3 and the iOS 27.3 simulator, both identical, with a
+throwaway probe outside the app: a `POST` with and without a body, to a raw
+HTTP/1.1 listener, and over TLS to Node's HTTP/2 server and to a listener that
+logged the undecoded HTTP/2 frames.
+
+| Header | HTTP/1.1 | HTTP/2 |
+|---|---|---|
+| `Keep-Alive`, `Proxy-Connection` | sent | **left out, and the request goes without it** |
+| `Upgrade` (`websocket`, `h2c`, `foo/2`) | sent | never used: CFNetwork then offers the server only HTTP/1.1, and sends the header there. A server with HTTP/2 alone fails the connection (-1200) |
+| `TE: trailers`, in any case | sent | sent |
+| `TE` with another value | sent | sent. A strict server rejects it (Node does), and the reader sees an error (-1005) |
+
+So the first two refuse the action, as `Connection` does, over either protocol:
+the app can't know which one a request will use. `Upgrade` and `TE` are **not
+refused**, because nothing was ever sent without them. #130's probe saw them fail,
+most likely because its server took only HTTP/2 and was strict.
+
+`Keep_Alive` and `Proxy_Connection` do go out over HTTP/2. They're refused
+because the whole list is matched as in #129.
+
+Twenty-two other names were tried, `Trailer`, `Expect`, `HTTP2-Settings`, `Via` and
+`Proxy-Authorization` among them, and all arrived over both protocols. HTTP/3
+wasn't tried.
 
 ## Header values are UTF-8 (#130)
 
@@ -141,9 +170,8 @@ ntfy-android `294b76b`). None sends a character outside ASCII as UTF-8:
 `é` right from the web app or from Pondping before, now reads `Ã©`. UTF-8 is
 what the publisher wrote and what ntfy reads, so there's no setting for it.
 
-**Left alone:** over HTTP/2 CFNetwork doesn't send `Keep-Alive` or
-`Proxy-Connection`, which HTTP/2 forbids, and a request with `Upgrade` or `TE`
-failed in the probe. They aren't values, and #130 changes no header names.
+**Left to #133** (above): `Keep-Alive`, `Proxy-Connection`, `Upgrade` and `TE`
+over HTTP/2.
 
 **Diff review (2026-12-24)**, with the security-audit skill against run 5's
 baseline, by the session that wrote the change: no findings. The new refusal

@@ -43,6 +43,10 @@ struct HTTPActionWireTests {
         ["x-http-method": "DELETE"],
         ["X-METHOD-OVERRIDE": "DELETE"],
         ["X_HTTP_Method_Override": "DELETE"],
+        // #133: what HTTP/2 would leave out. This listener speaks HTTP/1.1,
+        // where they would arrive.
+        ["Keep-Alive": "timeout=5"],
+        ["proxy-connection": "keep-alive"],
     ]
 
     // THREAT-MODEL I19

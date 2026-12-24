@@ -427,7 +427,8 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     double-click interval has passed doesn't send either; iOS drops those touches itself (#129). The whole action is refused, with no button, for any other method, a header name that isn't
     an HTTP token, two names that differ only in case, a value holding a control byte other than a tab (CR, LF and
     NUL, #122; the rest and DEL, whose header HTTP/2 would leave out, #130), a `Host`,
-    `Content-Length`, `Transfer-Encoding` or `Connection` header (#122), or a method override header by a known
+    `Content-Length`, `Transfer-Encoding` or `Connection` header (#122), a `Keep-Alive` or `Proxy-Connection`
+    header, which HTTP/2 would leave out (#133), or a method override header by a known
     name, `X-HTTP-Method-Override`, `X-HTTP-Method` or `X-Method-Override`, in any case and with any other mark
     in place of a hyphen (#129). **Known names only:** a server that takes another method from a header by
     another name, from a `_method` field in the body (as Rails does for a form) or from the query can still do
