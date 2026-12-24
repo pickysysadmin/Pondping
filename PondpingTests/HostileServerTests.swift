@@ -59,7 +59,7 @@ struct HostileServerTests {
             NtfyAction.self, from: Data(#"{"action":"http","label":"Open door","url":"https://hooks.example/run"}"#.utf8)
         )
 
-        let status = await MessageDetailView.sendHTTPAction(action, session: StubURLProtocol.makeSession())
+        let status = await MessageDetailView.sendHTTPAction(try #require(HTTPActionRequest(action)), session: StubURLProtocol.makeSession())
 
         #expect(status == "Open door: done.")
         #expect(StubURLProtocol.requests.map(\.method) == ["POST"])
@@ -354,7 +354,7 @@ struct HostileServerTests {
             from: Data(#"{"action":"http","label":"Open door","url":"https://hooks.example/run","body":"open=1"}"#.utf8)
         )
 
-        let status = await MessageDetailView.sendHTTPAction(action, session: StubURLProtocol.makeSession())
+        let status = await MessageDetailView.sendHTTPAction(try #require(HTTPActionRequest(action)), session: StubURLProtocol.makeSession())
 
         #expect(status == "Open door: the server redirected to http://192.168.1.1, which Pondping didn't follow.")
         #expect(StubURLProtocol.requests.map(\.url.host) == ["hooks.example"])

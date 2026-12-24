@@ -11,7 +11,7 @@ These decisions were made on 2026-11-26 while replacing Pane 2's stand-in.
 | `Features/Messages/MessageDetailView.swift` | The detail: header, body, click URL, action buttons, the attachment slot, Copy and Mark as Read/Unread. `Clipboard` |
 | `Features/Messages/MarkdownDocument.swift` | The markdown parse: `MarkdownBlock`, `MarkdownListItem`, `MarkdownDocument.blocks(from:)` and `plainText(_:)` |
 | `Features/Messages/MarkdownView.swift` | Draws the block tree |
-| `Features/Messages/MessageText.swift` | `EmojiTags`, `PlainText.linkified`, `MessageRow` (what a row shows, computed once per load), and `NtfyAction.httpRequest()` / `isShown` |
+| `Features/Messages/MessageText.swift` | `EmojiTags`, `PlainText.linkified`, `MessageRow` (what a row shows, computed once per load), and `HTTPActionRequest` / `NtfyAction.isShown` |
 | `Resources/EmojiAliases.json` | gemoji's `alias → emoji` table (1,855 entries, 41 KB) |
 
 `MessageQuery` gained `searchText`, `ReadingSession` gained `openMessageID`, and
@@ -208,8 +208,8 @@ back from the detail keeps the view instance, so it still doesn't load twice.
 - **Actions:**
   - `view` opens its URL.
   - `copy` copies its value.
-  - `http` **asks first**, naming the method and host ("Sends a PUT request to
-    home.example."). It's sent with an ephemeral `URLSession`, with the publisher's
+  - `http` **asks first**, in the app's own sheet (#122, `56-http-action-confirmation.md`),
+    showing the path, the label, the method and where it goes. It's sent with an ephemeral `URLSession`, with the publisher's
     method (POST by default), headers and body, and **never the server's
     credentials**. Only `http` and `https` URLs are sent. The result shows under the
     buttons. This is the only new way the app sends anything off the device, and it

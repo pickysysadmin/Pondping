@@ -3,7 +3,8 @@
 Written 2026-12-22. The fourth audit's findings about addresses and text from links, servers,
 publishers and the relay.
 
-`boundedName` is now `ForeignName`, and the host rule is `URL.shownHost` (#115, `73-foreign-names.md`).
+`boundedName` is now `ForeignName` (#115, `73-foreign-names.md`), and the host rule is `WebOrigin.shown` (#121,
+#122).
 `NtfyServerURL.displayName` follows it too since #118. Since #121 `WebOrigin` does the check on a server
 address's host and shows where a link goes (`78-web-origin.md`).
 

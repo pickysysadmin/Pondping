@@ -170,50 +170,132 @@ nonisolated extension NtfyAction {
     var isShown: Bool {
         switch kind {
         case .view, .copy: true
-        // Whatever can't be sent gets no button, an odd method included (#95).
-        case .http: httpRequest() != nil
+        // Whatever can't be sent gets no button (#95, #122).
+        case .http: HTTPActionRequest(self) != nil
         case .broadcast, .unknown: false
         }
     }
+}
 
-    /// The request an `http` action sends, built the way ntfy documents it:
-    /// **POST** unless a method is given, the publisher's headers and body as
-    /// is, and nothing of Pondping's own. In particular the server's
-    /// credentials are never attached. The action's URL can be any host.
-    ///
-    /// Two of the publisher's fields could make the confirmation lie, so both
-    /// are held to what it says (#95). The method is shown in it, and
-    /// `URLRequest` takes any string, so "GET request to safe.example. Sends
-    /// a" put a host of the publisher's choosing in front of the real one: a
-    /// method that isn't in `httpMethods` is refused. A `Host` header would
-    /// reach another site on the confirmed server, so it's dropped.
-    func httpRequest() -> URLRequest? {
-        guard kind == .http, let string = url, let url = URL(string: string), url.isWebURL else { return nil }
-        var request = URLRequest(url: url)
-        let method = method?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() ?? ""
-        guard method.isEmpty || Self.httpMethods.contains(method) else { return nil }
-        request.httpMethod = method.isEmpty ? "POST" : method
-        for (field, value) in headers
-            where field.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != "host" {
-            request.setValue(value, forHTTPHeaderField: field)
-        }
-        if let body, !body.isEmpty {
-            request.httpBody = Data(body.utf8)
-        }
-        return request
-    }
+/// An `http` action's request, checked (#122). Built the way ntfy documents
+/// it: **POST** unless a method is given, the publisher's headers and body as
+/// is, and nothing of Pondping's own. In particular the server's credentials
+/// are never attached. The action's URL can be any host.
+///
+/// **One value for the confirmation and the send.** The reader is asked about
+/// this, and this is what goes, so the two can't disagree. It can only be made
+/// by checking, and it isn't made at all when any part is refused: a request
+/// with some of the publisher's parts left out isn't the one they asked for,
+/// and the action gets no button.
+///
+/// - The method is one of `methods` (#95). It's shown in the confirmation, and
+///   `URLRequest` takes any string, so "GET request to safe.example. Sends a"
+///   put a host of the publisher's choosing in front of the real one.
+/// - The URL has a `WebOrigin`: `http` or `https`, and a host and port that
+///   are clear (#121). That's what the confirmation shows.
+/// - The headers pass `allows(_:)`, so they're headers and nothing else.
+nonisolated struct HTTPActionRequest: Sendable, Identifiable {
+
+    /// One asking, for the sheet.
+    let id = UUID()
+    let label: ForeignName
+    let method: String
+    let url: URL
+    /// Where `url` goes, which is what the reader is asked about.
+    let origin: WebOrigin
+    /// The path and query as they go on the request line: printable ASCII,
+    /// with everything else percent-escaped.
+    let target: String
+    let headers: [String: String]
+    let body: Data?
 
     /// The methods an `http` action may use. A list rather than HTTP's token
     /// rule, because `SAFE.EXAMPLE` is a valid token. TRACE and CONNECT are
     /// left out: neither is something a button would do.
-    static let httpMethods: Set<String> = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
-}
+    static let methods: Set<String> = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 
-nonisolated extension URL {
-    /// `http` or `https`. A `view` action can open other schemes through the
-    /// system, but an `http` action is sent by Pondping itself.
-    var isWebURL: Bool {
-        guard let scheme = scheme?.lowercased() else { return false }
-        return scheme == "http" || scheme == "https"
+    /// Headers that say where a request goes or where it ends. `Host` reaches
+    /// another site on the confirmed server (#95), and the others change what
+    /// the server takes the request to be.
+    static let refusedHeaders: Set<String> = ["host", "content-length", "transfer-encoding", "connection"]
+
+    /// The most of a path that's shown. Room for a webhook's address, and
+    /// short enough to leave the buttons on an iPhone's screen.
+    static let maxShownPath = 64
+
+    /// Nil unless the action is an `http` one and every part of it passes.
+    init?(_ action: NtfyAction) {
+        guard action.kind == .http, let string = action.url, let url = URL(string: string),
+              let origin = WebOrigin(url),
+              let components = URLComponents(string: url.absoluteString) else { return nil }
+        let method = action.method?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() ?? ""
+        guard method.isEmpty || Self.methods.contains(method), Self.allows(action.headers) else { return nil }
+        var target = components.percentEncodedPath.isEmpty ? "/" : components.percentEncodedPath
+        if let query = components.percentEncodedQuery { target += "?" + query }
+        // `URL` escapes everything else already. Checked, so that the line the
+        // reader sees can't break or reorder itself whatever `URL` does.
+        guard target.utf8.allSatisfy({ (0x21...0x7E).contains($0) }) else { return nil }
+        label = action.label
+        self.method = method.isEmpty ? "POST" : method
+        self.url = url
+        self.origin = origin
+        self.target = target
+        headers = action.headers
+        body = action.body.flatMap { $0.isEmpty ? nil : Data($0.utf8) }
+    }
+
+    /// Whether every header is one, and none says where the request goes or
+    /// ends (#122, X-6836ee2aec).
+    ///
+    /// **CFNetwork writes a name as it's given**, so one holding CR LF added a
+    /// `Host` line, and one holding a blank line sent a second request (seen
+    /// on macOS 27.3). A name must be a token (RFC 9110, 5.6.2): no spaces
+    /// around it, no colon, ASCII only. A value may hold anything but CR, LF
+    /// and NUL (5.5), looked for in the bytes, because Swift reads CR LF as
+    /// one character that equals neither.
+    ///
+    /// Two names that differ only in case are one header to `URLRequest`, and
+    /// which value won would depend on the dictionary's order.
+    static func allows(_ headers: [String: String]) -> Bool {
+        var seen: Set<String> = []
+        return headers.allSatisfy { name, value in
+            !name.isEmpty && name.utf8.allSatisfy(isTokenByte)
+                && !refusedHeaders.contains(name.lowercased())
+                && seen.insert(name.lowercased()).inserted
+                && !value.utf8.contains { $0 == 0x0D || $0 == 0x0A || $0 == 0 }
+        }
+    }
+
+    /// RFC 9110's `tchar`.
+    private static func isTokenByte(_ byte: UInt8) -> Bool {
+        switch byte {
+        case UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "A")...UInt8(ascii: "Z"),
+             UInt8(ascii: "a")...UInt8(ascii: "z"): true
+        default: "!#$%&'*+-.^_`|~".utf8.contains(byte)
+        }
+    }
+
+    var urlRequest: URLRequest {
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        for (field, value) in headers {
+            request.setValue(value, forHTTPHeaderField: field)
+        }
+        request.httpBody = body
+        return request
+    }
+
+    // MARK: - The confirmation
+
+    /// The origin as `WebOrigin` shows it.
+    var destination: String { origin.shown }
+
+    /// `target`, cut in the middle when it's long: the beginning says what's
+    /// called, and the end often says what's done. `…` is only ever the app's,
+    /// since `target` is ASCII.
+    var shownPath: String {
+        guard target.count > Self.maxShownPath else { return target }
+        let tail = 23
+        return target.prefix(Self.maxShownPath - tail - 1) + "…" + target.suffix(tail)
     }
 }

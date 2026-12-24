@@ -31,7 +31,7 @@ struct MessageDetailView: View {
     @State private var message: MessageSnapshot?
     @State private var blocks: [MarkdownBlock] = []
     @State private var hasLoaded = false
-    @State private var pendingHTTPAction: NtfyAction?
+    @State private var pendingHTTPAction: HTTPActionRequest?
     @State private var actionStatus: String?
     /// Where Space pages to (#16).
     @State private var scrollPosition = ScrollPosition(edge: .top)
@@ -105,26 +105,9 @@ struct MessageDetailView: View {
         .onChange(of: environment.messageList.revision) {
             Task { await load(markingRead: false) }
         }
-        .confirmationDialog(
-            pendingHTTPAction.map(Self.confirmation) ?? "",
-            isPresented: Binding(
-                get: { pendingHTTPAction != nil },
-                set: { if !$0 { pendingHTTPAction = nil } }
-            ),
-            titleVisibility: .visible,
-            presenting: pendingHTTPAction
-        ) { action in
-            Button("Send Request") {
-                Task { await send(action) }
-            }
-            .accessibilityIdentifier("detail.action.confirm")
-            Button("Cancel", role: .cancel) {}
-        } message: { action in
-            // Below the host, never above it: as the title, a label with line
-            // breaks or a long one pushed the host out of the dialog and left
-            // Send Request in view. At the largest text size a cleaned one
-            // still did (#115).
-            Text(action.label.text)
+        // Never a system dialog: see `HTTPActionSheet`.
+        .sheet(item: $pendingHTTPAction) { request in
+            HTTPActionSheet(request: request) { confirm(request) }
         }
     }
 
@@ -343,39 +326,46 @@ struct MessageDetailView: View {
         case .http:
             // Never on the tap alone: the request goes to a host the
             // publisher chose, so the reader sees where before it's sent.
-            pendingHTTPAction = action
+            pendingHTTPAction = HTTPActionRequest(action)
         case .broadcast, .unknown:
             break
         }
     }
 
-    private func send(_ action: NtfyAction) async {
-        guard action.httpRequest() != nil else { return }
-        actionStatus = "Sending…"
-        // tap-rule: send runs only from the confirmation dialog's Send Request button.
-        actionStatus = await Self.sendHTTPAction(action)
+    /// Sends what the sheet showed, once: a second tap while the sheet is
+    /// leaving does nothing.
+    private func confirm(_ request: HTTPActionRequest) {
+        guard pendingHTTPAction?.id == request.id else { return }
+        pendingHTTPAction = nil
+        // tap-rule: confirm runs only from the confirmation sheet's Send Request button.
+        Task { await send(request) }
     }
 
-    /// Sends a confirmed `http` action and returns what the reader sees, or
-    /// nil for an action with no request. Out of the view and with the
-    /// session injectable, so the hostile-server tests drive the real path
-    /// through the stub (#55).
-    nonisolated static func sendHTTPAction(_ action: NtfyAction, session: URLSession = actionSession) async -> String? {
-        guard let request = action.httpRequest(), let url = request.url else { return nil }
+    private func send(_ request: HTTPActionRequest) async {
+        actionStatus = "Sending…"
+        // tap-rule: send runs only from confirm, the sheet's Send Request button.
+        actionStatus = await Self.sendHTTPAction(request)
+    }
+
+    /// Sends a confirmed `http` action and returns what the reader sees. It
+    /// takes the value the confirmation was made from (#122). Out of the view
+    /// and with the session injectable, so the hostile-server tests drive the
+    /// real path through the stub (#55).
+    nonisolated static func sendHTTPAction(_ request: HTTPActionRequest, session: URLSession = actionSession) async -> String {
         do {
             // Only the status is shown. The body is the publisher's to
             // choose, so a little is read and the rest dropped unread (#48).
             // The reader confirmed one host, so a redirect stays on it (#50).
             let (_, response, _) = try await session.boundedData(
-                for: request,
+                for: request.urlRequest,
                 limit: actionBodyLimit,
                 overflow: .truncate,
                 deadline: actionDeadline,
-                followsRedirect: { followsActionRedirect($0, confirmed: url) }
+                followsRedirect: { followsActionRedirect($0, confirmed: request.url) }
             )
-            return actionStatus(label: action.label, response: response)
+            return actionStatus(label: request.label, response: response)
         } catch {
-            return "\(action.label): \(error.localizedDescription)"
+            return "\(request.label): \(error.localizedDescription)"
         }
     }
 
@@ -429,14 +419,6 @@ struct MessageDetailView: View {
         default:
             return "\(label): the server answered \(status)."
         }
-    }
-
-    nonisolated static func confirmation(for action: NtfyAction) -> String {
-        let request = action.httpRequest()
-        let method = request?.httpMethod ?? "POST"
-        // origin-rule: only shown, until #122 shows its WebOrigin
-        let host = request?.url?.shownHost ?? "an unknown address"
-        return "Sends a \(method) request to \(host)."
     }
 
     /// The title and body, as plain text.

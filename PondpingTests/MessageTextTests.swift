@@ -106,7 +106,7 @@ struct MessageTextTests {
     func httpRequestDefaults() throws {
         let action = NtfyAction(kind: .http, label: "Restart", url: "https://hooks.example/restart",
                                 headers: ["X-Token": "abc"], body: "{\"now\":true}")
-        let request = try #require(action.httpRequest())
+        let request = try #require(HTTPActionRequest(action)).urlRequest
         #expect(request.httpMethod == "POST")
         #expect(request.url == URL(string: "https://hooks.example/restart"))
         #expect(request.value(forHTTPHeaderField: "X-Token") == "abc")
@@ -118,11 +118,11 @@ struct MessageTextTests {
     @Test("An http action's method is honoured, and only web URLs are sent")
     func httpRequestMethodAndScheme() {
         let get = NtfyAction(kind: .http, label: "Ping", url: "http://lan.local/ping", method: "get")
-        #expect(get.httpRequest()?.httpMethod == "GET")
-        #expect(get.httpRequest()?.httpBody == nil)
-        #expect(NtfyAction(kind: .http, label: "x", url: "file:///etc/passwd").httpRequest() == nil)
-        #expect(NtfyAction(kind: .http, label: "x", url: nil).httpRequest() == nil)
-        #expect(NtfyAction(kind: .view, label: "x", url: "https://a.example").httpRequest() == nil)
+        #expect(HTTPActionRequest(get)?.method == "GET")
+        #expect(HTTPActionRequest(get)?.urlRequest.httpBody == nil)
+        #expect(HTTPActionRequest(NtfyAction(kind: .http, label: "x", url: "file:///etc/passwd")) == nil)
+        #expect(HTTPActionRequest(NtfyAction(kind: .http, label: "x", url: nil)) == nil)
+        #expect(HTTPActionRequest(NtfyAction(kind: .view, label: "x", url: "https://a.example")) == nil)
     }
 
     @Test("Broadcast and unknown actions get no button")
@@ -142,9 +142,9 @@ struct MessageTextTests {
     func f_4a2b291ca2_unknownMethodsAreRefused(method: String) {
         let action = NtfyAction(kind: .http, label: "Go", url: "https://evil.example/x", method: method)
         if method.trimmingCharacters(in: .whitespacesAndNewlines) == "GET" {
-            #expect(action.httpRequest()?.httpMethod == "GET")
+            #expect(HTTPActionRequest(action)?.method == "GET")
         } else {
-            #expect(action.httpRequest() == nil)
+            #expect(HTTPActionRequest(action) == nil)
             #expect(!action.isShown)
         }
     }
@@ -153,25 +153,118 @@ struct MessageTextTests {
     @Test("Every method ntfy's clients send still works (#95)", arguments: ["GET", "HEAD", "post", "Put", "PATCH", "delete", "OPTIONS"])
     func knownMethodsAreSent(method: String) {
         let action = NtfyAction(kind: .http, label: "Go", url: "https://a.example/x", method: method)
-        #expect(action.httpRequest()?.httpMethod == method.uppercased())
+        #expect(HTTPActionRequest(action)?.method == method.uppercased())
         #expect(action.isShown)
     }
 
     // THREAT-MODEL I19
-    @Test("F-60ee4def90: a publisher's Host header is dropped, so the request goes where the confirmation says (#95)",
-          arguments: ["Host", "host", " HOST "])
-    func f_60ee4def90_hostHeaderIsDropped(field: String) throws {
+    @Test("F-60ee4def90: a publisher's Host header refuses the action, so no request goes anywhere else (#95, #122)",
+          arguments: ["Host", "host", "HOST", "Content-Length", "transfer-encoding", "Connection"])
+    func f_60ee4def90_hostHeaderIsRefused(field: String) {
         let action = NtfyAction(kind: .http, label: "Go", url: "https://a.example/x",
                                 headers: [field: "other.example", "X-Token": "abc"])
-        let request = try #require(action.httpRequest())
-        #expect(request.allHTTPHeaderFields == ["X-Token": "abc"])
+        #expect(HTTPActionRequest(action) == nil)
+        #expect(!action.isShown)
     }
 
     // THREAT-MODEL I19
-    @Test("The confirmation names the method and host before anything is sent")
-    func confirmationText() {
+    @Test("X-6836ee2aec: a header name that isn't a token refuses the whole action (#122)", arguments: [
+        "X: y\r\nHost: other.example\r\nX-Z", "X: y\r\n\r\nGET /two HTTP/1.1\r\nHost", "X\nHost", "X\rY", "X\u{0}",
+        "Host: other.example, X", "X-A:", "Host ", " Host", "\tHost", "X A", "", "Ĥost", "Ｈost", "X-١", "X-é",
+        "Host\u{A0}", "X\u{7F}", "X(1)", "\"X\"", "X/Y", "X@Y", "{X}",
+    ])
+    func x_6836ee2aec_badHeaderNames(name: String) {
+        let action = NtfyAction(kind: .http, label: "Go", url: "https://a.example/x", headers: [name: "1", "X-Ok": "2"])
+        #expect(HTTPActionRequest(action) == nil)
+        #expect(!action.isShown)
+    }
+
+    // THREAT-MODEL I19
+    @Test("X-6836ee2aec: CR, LF or NUL in a header value refuses the whole action (#122)", arguments: [
+        "1\r\nHost: other", "1\r\n two", "1\nHost: other", "1\rHost: other", "1\u{0}two", "1\r\n", "\n",
+    ])
+    func x_6836ee2aec_badHeaderValues(value: String) {
+        let action = NtfyAction(kind: .http, label: "Go", url: "https://a.example/x", headers: ["X-A": value])
+        #expect(HTTPActionRequest(action) == nil)
+        #expect(!action.isShown)
+    }
+
+    // THREAT-MODEL I19
+    @Test("X-6836ee2aec: two header names that differ only in case refuse the action (#122)")
+    func x_6836ee2aec_duplicateNames() {
+        let action = NtfyAction(kind: .http, label: "Go", url: "https://a.example/x", headers: ["X-A": "1", "x-a": "2"])
+        #expect(HTTPActionRequest(action) == nil)
+    }
+
+    // THREAT-MODEL I19
+    @Test("Ordinary headers are sent as they are (#122)")
+    func ordinaryHeadersAreSent() throws {
+        let headers = [
+            "Authorization": "Bearer abc", "Content-Type": "application/json", "X_Under.dot~": "a b\tc",
+            "Title": "Done ✅", "!#$%&'*+-.^`|0z": "",
+        ]
+        let action = NtfyAction(kind: .http, label: "Go", url: "https://a.example/x", headers: headers)
+        #expect(try #require(HTTPActionRequest(action)).urlRequest.allHTTPHeaderFields == headers)
+    }
+
+    // THREAT-MODEL I19
+    @Test("The confirmation names the method, origin, path and label before anything is sent")
+    func confirmationText() throws {
         let action = NtfyAction(kind: .http, label: "Open garage", url: "https://home.example/garage", method: "PUT")
-        #expect(MessageDetailView.confirmation(for: action) == "Sends a PUT request to home.example.")
+        let request = try #require(HTTPActionRequest(action))
+        #expect(request.method == "PUT")
+        #expect(request.destination == "home.example")
+        #expect(request.shownPath == "/garage")
+        #expect(request.label.text == "Open garage")
+    }
+
+    // THREAT-MODEL I19
+    @Test("F-0b6e4b9cc9: the confirmation shows http, a port, the path and the query (#122)", arguments: [
+        ("http://nas.local:8123/api/services/x?open=1#frag", "http://nas.local:8123", "/api/services/x?open=1"),
+        ("https://nas.local:8443", "nas.local:8443", "/"),
+        ("https://nas.local:443?x=1", "nas.local", "/?x=1"),
+        ("https://user:pw@nas.local/p?", "nas.local", "/p?"),
+        ("https://nas.local/a/../%2e%2e/b;k=v", "nas.local", "/a/../%2e%2e/b;k=v"),
+        ("https://nas.local/a\r\nHost: z/\u{202E}é", "nas.local", "/a%0D%0AHost:%20z/%E2%80%AE%C3%A9"),
+    ])
+    func f_0b6e4b9cc9_originAndPath(url: String, origin: String, path: String) throws {
+        let request = try #require(HTTPActionRequest(NtfyAction(kind: .http, label: "Go", url: url)))
+        #expect(request.destination == origin)
+        #expect(request.shownPath == path)
+    }
+
+    // THREAT-MODEL I19
+    @Test("F-0b6e4b9cc9: a long path is cut in the middle, and says so (#122)")
+    func f_0b6e4b9cc9_longPath() throws {
+        func shown(_ path: String) throws -> String {
+            try #require(HTTPActionRequest(NtfyAction(kind: .http, label: "Go", url: "https://a.example" + path))).shownPath
+        }
+        let exact = "/" + String(repeating: "a", count: 63)
+        #expect(try shown(exact) == exact)
+        let long = "/start/" + String(repeating: "a", count: 100_000) + "?then=delete-all"
+        let cut = try shown(long)
+        #expect(cut.count == HTTPActionRequest.maxShownPath)
+        #expect(cut.hasPrefix("/start/aaa") && cut.contains("a…a") && cut.hasSuffix("?then=delete-all"), "\(cut)")
+    }
+
+    // THREAT-MODEL I19, G5
+    @Test("F-cce0d298c3: a long host is shown by its end (#122)")
+    func f_cce0d298c3_longHost() throws {
+        let filler = String(repeating: "w", count: 63)
+        let url = "https://nas.local.\(filler).\(filler).\(filler).evil.example/x"
+        let request = try #require(HTTPActionRequest(NtfyAction(kind: .http, label: "Go", url: url)))
+        #expect(request.destination == "…\(String(repeating: "w", count: 27)).evil.example")
+    }
+
+    // THREAT-MODEL I19
+    @Test("An address with no clear origin gets no button (#122)", arguments: [
+        "https://a.example:99999999999999999999/x", "http://a.example:80000/x", "https://a.example:0/x",
+        "https://a..example/x", "https://nas.local%0A%0A.evil.example/x", "https:///x", "https:x",
+    ])
+    func unclearOrigin(url: String) {
+        let action = NtfyAction(kind: .http, label: "Go", url: url)
+        #expect(HTTPActionRequest(action) == nil)
+        #expect(!action.isShown)
     }
 
     @Test("Copy takes the title and the body")

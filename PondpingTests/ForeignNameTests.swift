@@ -91,13 +91,13 @@ struct ForeignNameTests {
     // THREAT-MODEL G5
     /// Decoded, or with only some of it escaped, the first host reads as the
     /// one the request goes to.
-    @Test("The confirmation and a refused redirect show a host with its escapes")
+    @Test("The confirmation shows no decoded host, and a refused redirect shows one with its escapes")
     func hosts() throws {
-        let url = "https://nas.local%0A%0A.evil.example/x"
-        let action = NtfyAction(kind: .http, label: "Go", url: url)
-        #expect(MessageDetailView.confirmation(for: action) == "Sends a POST request to nas.local%0A%0A.evil.example.")
+        // Since #122 an escaped host is no origin, so there's no button at all.
+        let escaped = NtfyAction(kind: .http, label: "Go", url: "https://nas.local%0A%0A.evil.example/x")
+        #expect(HTTPActionRequest(escaped) == nil)
         let international = NtfyAction(kind: .http, label: "Go", url: "https://bücher.example/x")
-        #expect(MessageDetailView.confirmation(for: international) == "Sends a POST request to xn--bcher-kva.example.")
+        #expect(HTTPActionRequest(international)?.destination == "xn--bcher-kva.example")
 
         let sent = try #require(URL(string: "https://pond.example/x"))
         let redirect = try #require(HTTPURLResponse(
@@ -106,6 +106,5 @@ struct ForeignNameTests {
         ))
         #expect(MessageDetailView.actionStatus(label: "Go", response: redirect)
                 == "Go: the server redirected to xn--bcher-kva.example, which Pondping didn't follow.")
-        #expect(URL(string: "mailto:a@b.example")?.shownHost == nil)
     }
 }

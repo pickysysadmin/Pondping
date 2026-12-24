@@ -384,7 +384,14 @@ enum UITestFixture {
             // confirmation (#115).
             let breaks = String(repeating: #"\n"#, count: 60)
             let restart = #",{"action":"http","label":"Restart\#(breaks)the pond","url":"https://pond.example/restart"}"#
-            fields.append(#""actions":[\#(open)\#(id == httpActionID ? restart : "")]"#)
+            // And the longest confirmation there is (#122): the longest
+            // method, `http`, a port, a host far past what's shown, whose end
+            // is someone else's, and a long path.
+            let filler = String(repeating: "w", count: 50)
+            let longHost = "pond.example.\(filler).\(filler).\(filler).evil.example"
+            let longURL = "http://\(longHost):65535/api/\(filler)/\(filler)?then=open-the-garage"
+            let garage = #",{"action":"http","label":"Garage","url":"\#(longURL)","method":"OPTIONS"}"#
+            fields.append(#""actions":[\#(open)\#(id == httpActionID ? restart + garage : "")]"#)
         case 3:
             // No real host: nothing in a UI-test run may reach the network.
             if id == externalAttachmentID {

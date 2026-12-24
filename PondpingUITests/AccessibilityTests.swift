@@ -144,6 +144,22 @@ nonisolated final class AccessibilityTests: XCTestCase {
         audit("message detail", in: app, into: &issues)
         XCTAssertTrue(UITest.goBack(in: app))
 
+        // The app's own confirmation for an `http` action (#122), which is
+        // then cancelled. The one with an ordinary host: the audit calls the
+        // fixture's long run of letters unreadable.
+        XCTAssertTrue(UITest.scrollTo("messages.row.\(UITest.Fixture.httpActionMessage)", in: app))
+        let row = UITest.element("messages.row.\(UITest.Fixture.httpActionMessage)", in: app)
+        // At the largest size its middle can be under the iPad's bottom bar.
+        if row.frame.midY > app.windows.firstMatch.frame.maxY * 0.85 { UITest.scroll(app, towardsEnd: true) }
+        row.tapOrClick()
+        XCTAssertTrue(UITest.scrollTo("detail.action.1", in: app))
+        UITest.element("detail.action.1", in: app).tapOrClick()
+        let cancel = UITest.element("detail.action.cancel", in: app)
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        audit("http confirmation", in: app, sheet: "Confirm Request", into: &issues)
+        cancel.tapOrClick()
+        XCTAssertTrue(UITest.goBack(in: app))
+
         XCTAssertTrue(UITest.openSettings(in: app))
         audit("settings", in: app, sheet: "Settings", into: &issues)
         // Its own page since #63, so the Settings audit no longer reaches it.
@@ -341,6 +357,14 @@ nonisolated final class AccessibilityTests: XCTestCase {
             if let sheet, let top = sheetTop(sheet, in: app), frame.minY < top {
                 return "behind the sheet"
             }
+            #if os(macOS)
+            // The same on the Mac, where a sheet has no navigation bar to
+            // find its top by: the sidebar row beside the `http`
+            // confirmation (#122).
+            if sheet != nil, app.sheets.firstMatch.exists, !app.sheets.firstMatch.frame.intersects(frame) {
+                return "behind the sheet"
+            }
+            #endif
             // The Mac's Settings is its own window, which can open over the
             // main one. The audit reads the screenshot's pixels, so text the
             // window covers is measured against the window on top of it: the
@@ -445,6 +469,9 @@ nonisolated final class AccessibilityTests: XCTestCase {
         // (38, 38, 38). Without the button it passed; a safe-area inset in
         // place of the VStack left the row where it was and still failed.
         "settings.usage.topic.quiet-topic",
+        // #122's two boxes of the publisher's words: in the audit's
+        // screenshot the name above each is 5.9:1 and the words 12:1.
+        "httpAction.path", "httpAction.label",
     ]
 
     /// Text the audit calls clipped that the screen shows whole (#17).

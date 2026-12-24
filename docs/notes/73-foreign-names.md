@@ -15,8 +15,22 @@ confirmation and the host in its message:
 | 128 wide characters | Host visible, under 16 lines of label | **Host out of view, Send Request in view** |
 | 1,000 combining marks on one letter | Host visible, nothing drawn over it | Not looked at |
 
-So a clean, bounded label could still hide the host. **The dialog's texts were swapped**: the app's own
-sentence, with the host, is the title, and the label is the message below it. Don't swap them back.
+So a clean, bounded label could still hide the host. #115 swapped the dialog's texts: the app's own
+sentence, with the host, became the title, and the label the message below it.
+
+**Replaced on 2026-12-23 (#122), with Eric's agreement: there is no system dialog any more.** A title that
+holds the host still doesn't keep its end in view: at the largest text size the popover showed a long host's
+beginning, above a pinned **Send Request**. The confirmation is the app's own sheet (`HTTPActionSheet`), one
+scroll view holding, in order:
+
+1. the path, and the button's label, each under the app's name for it and in a box of its own;
+2. "Sends a *METHOD* request to", and the destination;
+3. **Send Request**.
+
+**The order is the rule.** The button is the last thing and the destination is directly above it, so whenever
+it can be tapped, the end of the destination is on screen, whatever the text size or orientation. A label can
+be as long as it likes above them. Don't pin the button in a bar or safe area, don't put anything between the
+two, and don't move the publisher's words below the destination.
 
 ## The type
 
@@ -52,12 +66,11 @@ must be declared as a `ForeignName`.
 
 ## Hosts
 
-**Changed by #121** (`78-web-origin.md`): `WebOrigin.shown` and `URL.shownDestination` show a host, with its
-port and `http`, and a long one loses its beginning. Only the `http` confirmation still uses `shownHost`.
+**Changed by #121 and #122** (`78-web-origin.md`): `WebOrigin.shown` and `URL.shownDestination` show a host,
+with its port and `http`, and a long one loses its beginning. `URL.shownHost` is gone.
 
-`URL.shownHost` is the one way to show a host from a URL: escapes stay visible, an international name is
-in its `xn--` form, and nothing is removed. It's now also used for the `http` confirmation, the
-refused redirect and the click button. `scripts/check-decisions.sh` fails on any other `.host(` call.
+A host from a URL keeps its escapes and shows an international name in its `xn--` form, with nothing
+removed but a long one's beginning. `scripts/check-decisions.sh` fails on a `.host(` call.
 
 A server's own address goes through `NtfyServerURL.displayName`, which follows the same rule since #118.
 It used to decode, so `ntfу.sh` with a Cyrillic letter looked like ntfy.sh in the sidebar, Settings,
@@ -66,5 +79,6 @@ Usage by Topic and Subscribe. Eric chose `xn--` everywhere (2026-12-22), knowing
 
 ## Tests
 
-`ForeignNameTests`, `ReorderedTextTests`, and `MessageFlowTests.testALabelCannotHideTheHostInTheConfirmation`,
-which runs at the largest text size with 60 line breaks in the fixture's label.
+`ForeignNameTests`, `ReorderedTextTests`, and in `MessageFlowTests`
+`testALabelCannotHideTheHostInTheConfirmation`, which runs at the largest text size with 60 line breaks in the
+fixture's label, and `testALongHostInTheConfirmationShowsItsEnd`.

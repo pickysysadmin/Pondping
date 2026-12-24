@@ -192,7 +192,11 @@ it stays current across Xcode updates. Don't export or copy skills by hand, and 
   - **`SameOriginRedirect`** for a request that carries credentials or that the reader
     confirmed;
   - **the added origin** for anything that decides where credentials go, never a
-    reported `base_url` except through `NtfyServer.acceptedBaseURL`.
+    reported `base_url` except through `NtfyServer.acceptedBaseURL`;
+  - **`WebOrigin`** to compare two addresses or show where one goes (#121,
+    `docs/notes/78-web-origin.md`), never `URL.port` or `URL.host`.
+    `scripts/check-origin-rules.sh` fails on one without
+    `// origin-rule: <why it decides nothing>`.
 
   `scripts/check-network-rules.sh` (run by `run-tests.sh unit`) fails on a URLSession
   read, `contentsOf:` or non-literal `Duration` without `// network-rule: <reason>` on or

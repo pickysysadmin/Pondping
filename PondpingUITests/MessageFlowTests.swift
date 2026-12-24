@@ -34,35 +34,188 @@ nonisolated final class MessageFlowTests: XCTestCase {
         XCTAssertTrue(UITest.element("detail.action.confirm", in: app).waitForExistence(timeout: 5),
                       "the action should ask first")
         XCTAssertFalse(status.exists)
+
+        #if os(macOS)
+        // Return isn't Send, and Escape is Cancel.
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertFalse(status.waitForExistence(timeout: 2), "Return sent the request")
+        attach(app, "http-confirmation-mac")
+        app.typeKey(.escape, modifierFlags: [])
+        #else
+        UITest.element("detail.action.cancel", in: app).tapOrClick()
+        #endif
+        XCTAssertTrue(UITest.element("detail.action.confirm", in: app).waitForNonExistence(timeout: 5))
+        XCTAssertFalse(status.waitForExistence(timeout: 2), "cancelling sends nothing")
     }
 
-    /// The fixture's label has 60 line breaks in it. As the dialog's title,
-    /// with only its bidi characters removed, it pushed the host out of view
-    /// and left Send Request on screen (#115). At the largest text size, where
-    /// even a cleaned label of full length did.
+    /// The fixture's label has 60 line breaks in it. As a system dialog's
+    /// title, with only its bidi characters removed, it pushed the host out of
+    /// view and left Send Request on screen (#115). At the largest text size,
+    /// where even a cleaned label of full length did.
     @MainActor
     func testALabelCannotHideTheHostInTheConfirmation() {
-        let app = UITest.launch(extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        let app = confirmation(of: 1, size: UITest.largestTextSize)
+
+        let label = UITest.element("httpAction.label", in: app)
+        XCTAssertTrue(label.waitForExistence(timeout: 5), "the confirmation should show the label")
+        XCTAssertTrue(label.text.contains("Restart") && label.text.hasSuffix("the pond"), label.text)
+        let destination = UITest.element("httpAction.destination", in: app)
+        XCTAssertTrue(destination.waitForExistence(timeout: 5))
+        XCTAssertTrue(destination.text.hasSuffix("request to, pond.example"), destination.text)
+        XCTAssertLessThan(label.frame.minY, destination.frame.minY, "the publisher's words come first")
+        assertTheDestinationShowsWithTheButton(in: app)
+        attach(app, "http-confirmation-hostile-label")
+    }
+
+    // THREAT-MODEL I19
+    /// F-cce0d298c3, F-0b6e4b9cc9: a host that begins like the reader's and
+    /// ends in someone else's, with `http`, a port and a long path (#122). At
+    /// the default size and the largest, upright and on its side, the end of
+    /// the destination is on screen whenever Send Request can be tapped.
+    @MainActor
+    func testALongHostInTheConfirmationShowsItsEnd() {
+        for size in [[], UITest.largestTextSize] {
+            let app = confirmation(of: 2, size: size)
+            let name = size.isEmpty ? "http-confirmation-long-host" : "http-confirmation-long-host-largest-text"
+
+            let destination = UITest.element("httpAction.destination", in: app)
+            XCTAssertTrue(destination.waitForExistence(timeout: 5))
+            XCTAssertTrue(destination.text.contains("request to, http://…") && destination.text.hasSuffix(".evil.example:65535"),
+                          "the confirmation should end the host and give the port: \(destination.text)")
+            let path = UITest.element("httpAction.path", in: app)
+            XCTAssertTrue(path.text.contains("/api/") && path.text.contains("…") && path.text.contains("?then=open-the-garage"),
+                          "the confirmation should show the path, cut in the middle: \(path.text)")
+            attach(app, name)
+            assertTheDestinationShowsWithTheButton(in: app)
+            assertAScrollFromTheButtonSendsNothing(in: app)
+            attach(app, name + "-at-the-button")
+
+            #if os(iOS)
+            XCUIDevice.shared.orientation = .landscapeLeft
+            defer { XCUIDevice.shared.orientation = .portrait }
+            // Back to the top, so the scroll is walked again on its side.
+            let window = app.windows.firstMatch
+            // By frame: asking whether a label that's scrolled away is
+            // hittable can fail the test by itself.
+            let bar = UITest.element("detail.action.cancel", in: app)
+            for _ in 0..<8 where path.frame.minY < bar.frame.maxY { window.swipeDown(velocity: .slow) }
+            XCTAssertGreaterThanOrEqual(path.frame.minY, bar.frame.maxY, "the sheet should still be up and at its top")
+            assertTheDestinationShowsWithTheButton(in: app)
+            assertAScrollFromTheButtonSendsNothing(in: app)
+            attach(app, name + "-landscape")
+            XCUIDevice.shared.orientation = .portrait
+            #endif
+
+            // And a still tap does send. `.example` never resolves, and
+            // this one is plain http, so nothing leaves the device.
+            UITest.element("detail.action.confirm", in: app).tapOrClick()
+            XCTAssertTrue(UITest.element("detail.action.confirm", in: app).waitForNonExistence(timeout: 5))
+            XCTAssertTrue(UITest.element("detail.action.status", in: app).waitForExistence(timeout: 10))
+            app.terminate()
+        }
+    }
+
+    /// A finger that rests on Send Request, slides to scroll and lifts isn't
+    /// a tap, though it counted as one before the sheet looked at its own
+    /// scroll (#122). On the Mac a drag doesn't scroll, so there's nothing to
+    /// check.
+    @MainActor
+    private func assertAScrollFromTheButtonSendsNothing(
+        in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        #if os(iOS)
+        let send = UITest.element("detail.action.confirm", in: app)
+        for (hold, slide) in [(0.1, -60.0), (0.5, -30.0), (0.5, -100.0)] {
+            let start = send.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: hold, thenDragTo: start.withOffset(CGVector(dx: 0, dy: slide)),
+                        withVelocity: .slow, thenHoldForDuration: 0.2)
+            XCTAssertFalse(send.waitForNonExistence(timeout: 1.5),
+                           "a \(slide) pt slide after \(hold) s sent the request", file: file, line: line)
+        }
+        #endif
+    }
+
+    /// Scrolls the sheet in small steps down to its end, and at every stop
+    /// where Send Request can be tapped, checks that the last lines of the
+    /// destination are on screen, above the button.
+    @MainActor
+    private func assertTheDestinationShowsWithTheButton(
+        in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let send = UITest.element("detail.action.confirm", in: app)
+        let destination = UITest.element("httpAction.destination", in: app)
+        let cancel = UITest.element("detail.action.cancel", in: app)
+        XCTAssertTrue(send.waitForExistence(timeout: 5), file: file, line: line)
+        var tappableStops = 0
+        var lastFrame = CGRect.null
+        for _ in 0..<40 {
+            if send.isHittable {
+                tappableStops += 1
+                let window = app.windows.firstMatch.frame
+                // Where the sheet's scroll starts: under the bar with Cancel,
+                // which the Mac puts at the bottom instead.
+                #if os(macOS)
+                let top = app.sheets.firstMatch.scrollViews.firstMatch.frame.minY
+                #else
+                let top = cancel.frame.maxY
+                #endif
+                let button = send.frame
+                let frame = destination.frame
+                XCTAssertTrue(cancel.isHittable, "Cancel stays in reach", file: file, line: line)
+                // The last two lines: the host's end, and a port that may
+                // have wrapped below it. A line is shorter than the button.
+                let lines = min(frame.height, 2 * button.height)
+                XCTAssertGreaterThanOrEqual(frame.maxY - lines, top, "\(frame) under \(top), button \(button)", file: file, line: line)
+                XCTAssertLessThanOrEqual(frame.maxY, button.minY, "it's above the button", file: file, line: line)
+                XCTAssertLessThanOrEqual(frame.maxY, window.maxY, file: file, line: line)
+                XCTAssertGreaterThanOrEqual(frame.minX, window.minX, file: file, line: line)
+                XCTAssertLessThanOrEqual(frame.maxX, window.maxX, file: file, line: line)
+            }
+            // At the end once a drag no longer moves it.
+            if send.frame == lastFrame { break }
+            lastFrame = send.frame
+            #if os(macOS)
+            app.sheets.firstMatch.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -60)
+            #else
+            let window = app.windows.firstMatch
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+                .press(forDuration: 0.1, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)),
+                       withVelocity: .slow, thenHoldForDuration: 0.2)
+            #endif
+        }
+        XCTAssertGreaterThan(tappableStops, 0, "Send Request should be reachable by scrolling", file: file, line: line)
+        XCTAssertTrue(send.isHittable, "and tappable at the end", file: file, line: line)
+    }
+
+    /// Launches, opens the fixture's message with `http` actions, and taps
+    /// the action at `index`.
+    @MainActor
+    private func confirmation(of index: Int, size: [String]) -> XCUIApplication {
+        let app = UITest.launch(extra: size)
         XCTAssertTrue(UITest.select("sidebar.topic.\(UITest.Fixture.renamedTopic)", expectingTitle: UITest.Fixture.renamedTitle, in: app))
         XCTAssertTrue(UITest.scrollTo("messages.row.\(UITest.Fixture.httpActionMessage)", in: app))
         let row = UITest.element("messages.row.\(UITest.Fixture.httpActionMessage)", in: app)
-        // At this size its middle can be under the iPad's bottom bar, which
-        // takes the tap.
+        // At the largest size its middle can be under the iPad's bottom bar,
+        // which takes the tap.
         if row.frame.midY > app.windows.firstMatch.frame.maxY * 0.85 { UITest.scroll(app, towardsEnd: true) }
         row.tapOrClick()
         XCTAssertTrue(UITest.element("detail.root", in: app).waitForExistence(timeout: 10), "the detail should open")
-        XCTAssertTrue(UITest.scrollTo("detail.action.1", in: app), "the http action should be in the detail")
-        UITest.element("detail.action.1", in: app).tapOrClick()
-        XCTAssertTrue(UITest.element("detail.action.confirm", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(UITest.scrollTo("detail.action.\(index)", in: app), "the http action should be in the detail")
+        UITest.element("detail.action.\(index)", in: app).tapOrClick()
+        XCTAssertTrue(UITest.element("detail.action.cancel", in: app).waitForExistence(timeout: 5))
+        return app
+    }
 
-        let host = app.staticTexts["Sends a POST request to pond.example."]
-        XCTAssertTrue(host.waitForExistence(timeout: 5), "the confirmation should name the host")
-        let label = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Restart' AND label ENDSWITH 'the pond'")).firstMatch
-        XCTAssertTrue(label.exists, "the confirmation should show the label")
-        XCTAssertLessThan(host.frame.minY, label.frame.minY, "the host comes before the publisher's label")
-        XCTAssertTrue(app.windows.firstMatch.frame.contains(host.frame), "the host should be on screen: \(host.frame)")
+    @MainActor
+    private func attach(_ app: XCUIApplication, _ name: String) {
+        // The whole screen on iOS: the app's own screenshot is cropped in
+        // landscape. Not on the Mac, where it'd hold everything else open.
+        #if os(macOS)
         let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = "http-confirmation-hostile-label"
+        #else
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        #endif
+        shot.name = name
         shot.lifetime = .keepAlways
         add(shot)
     }

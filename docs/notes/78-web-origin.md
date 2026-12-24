@@ -73,17 +73,20 @@ iPhone's screen. This replaces the "nothing is removed" rule in `73-foreign-name
 - **Add Server** has a "Connects to" line under the address field, above the sign-in: always for a link, and
   for a typed address when it's over 24 characters or doesn't say where it goes, such as an international
   name. The field is one line and shows only the beginning; seen on an iPhone simulator.
-  At the largest text size iOS adds a hyphen where the host wraps (`evil.ex-ample`). That's still open, and
-  #122 is told.
+  At the largest text size iOS adds a hyphen where the host wraps (`evil.ex-ample`). That's still open: #122
+  tried typesetting the line as no language (`zxx`), and the hyphen stayed.
 - **Its base-url warning** shows the parsed address in both branches (F-390dbb8574). The accepted one used
   the raw text, which is only for hashing.
 - **An attachment's host, the click button and a refused redirect** use `shownDestination`, so they now say
   the port and `http`.
-- **The `http` confirmation** still uses `URL.shownHost`. #122 changes it, and `shownHost` can go then.
+- **The `http` confirmation** shows `WebOrigin.shown` in the app's own sheet since #122, and `URL.shownHost`
+  is gone (`56-http-action-confirmation.md`).
 - **A server's name in lists** (`displayName`) is unchanged: the reader has already added it.
 
 ## Tests
 
 `WebOriginTests`, and tests named after the findings in the attachment, Add Server and
 `SubscriptionManager` suites. `LinkTests.testALongHostInALinkShowsItsEnd` runs at the default and the largest
-text size. Each was run against the old code, or with its fix undone, and failed.
+text size. Each was run against the old code, or with its fix undone, and failed. For that UI test and the
+sign-in clean-up of a refused server that's only true since #122, which ran each with only its own fix undone
+(2026-12-23).

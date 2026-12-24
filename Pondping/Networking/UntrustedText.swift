@@ -81,18 +81,3 @@ nonisolated extension ForeignName: ExpressibleByStringLiteral {
 
     private init(empty: Void) { text = "" }
 }
-
-nonisolated extension URL {
-    /// The host as the reader is asked about it, or nil without one: escapes
-    /// stay visible, and an international name is in its `xn--…` form (#98,
-    /// X-28eae8b5fc, X-8557839191).
-    ///
-    /// Only for the `http` action's confirmation, until #122 shows its
-    /// `WebOrigin`. Everything else uses `shownDestination`.
-    var shownHost: String? {
-        // origin-rule: only shown
-        guard let host = URLComponents(url: self, resolvingAgainstBaseURL: true)?.encodedHost ?? host(),
-              !host.isEmpty else { return nil }
-        return host
-    }
-}

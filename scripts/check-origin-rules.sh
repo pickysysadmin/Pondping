@@ -15,7 +15,8 @@
 #   - `==` or `!=` beside something named host, or beside a shown origin, and
 #     `hasPrefix`, `hasSuffix` or `contains` on a host. Use
 #     `WebOrigin.isSame(as:)`;
-#   - `URL.shownHost`, which leaves out the scheme and the port.
+#   - `.shownHost`, a spelling #122 removed, which left out the scheme and the
+#     port.
 #
 # A line with a reason to do one of these says so, on it or on the line above:
 #

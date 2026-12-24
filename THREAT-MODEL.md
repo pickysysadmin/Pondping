@@ -378,12 +378,23 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     `rowCache`; `scripts/check-decisions.sh`; `Pondping/Features/Messages/LinkAccessibilityActions.swift`
     `offered`; `Pondping/Features/Messages/MarkdownDocument.swift` `drawnBlocks`, `drawable`;
     `Pondping/Features/Messages/AlignedText.swift` `plainBlocks`.
-  - I19 An `http` action is sent only after the reader confirms it, only to an `http`/`https` URL, on an
-    ephemeral session without the reader's credentials and with no cookie store, cache (#73) or credential
-    storage (#97), and a redirect is followed only on the confirmed scheme, host and port (#50). Enforced: `Pondping/Features/Messages/MessageDetailView.swift`
+  - I19 An `http` action is sent only after the reader confirms it, only to a URL with a clear `WebOrigin`
+    (I15a), on an ephemeral session without the reader's credentials and with no cookie store, cache (#73) or
+    credential storage (#97), and a redirect is followed only on the confirmed scheme, host and port (#50). The
+    confirmation and the request come from one checked value: it shows the method (one of GET, HEAD, POST, PUT,
+    PATCH, DELETE and OPTIONS, #95), the origin as `WebOrigin.shown` gives it (G5), and the path and query as sent,
+    percent-escaped, on one line of at most 64 characters, cut in the middle with `…`. The publisher's headers and
+    body aren't shown. The confirmation is the app's own sheet: the path and the action's label, then the
+    destination, then Send Request, which isn't pinned, isn't the default button and has nothing between it and
+    the destination, so the destination's end is on screen whenever the button can be tapped, and a press that
+    moves the sheet doesn't send. The whole action is refused, with no button, for any other method, a header name that isn't
+    an HTTP token, two names that differ only in case, a value holding CR, LF or NUL, or a `Host`,
+    `Content-Length`, `Transfer-Encoding` or `Connection` header (#122). Enforced:
+    `Pondping/Features/Messages/MessageDetailView.swift`
     `perform` (`pendingHTTPAction`), `sendHTTPAction`, `actionSession`, `followsActionRedirect`;
     `Pondping/Networking/BoundedRead.swift` `boundedData`; `Pondping/Features/Messages/MessageText.swift`
-    `NtfyAction.httpRequest`, `URL.isWebURL`;
+    `HTTPActionRequest.init`, `allows`, `refusedHeaders`, `destination`, `shownPath`, `urlRequest`;
+    `Pondping/Features/Messages/HTTPActionSheet.swift` `HTTPActionSheet`;
     `scripts/check-threat-model.sh` fails on a `sendHTTPAction` call without a `// tap-rule:` reason.
   - I20 `view` and `click` URLs (any scheme, by design: a tap is the reader's
     consent, as in ntfy's own clients) open through the system only on a reader's tap, and a notification's
@@ -500,19 +511,20 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   aren't names (N11). Where a URL goes is shown only by `WebOrigin.shown` or `URL.shownDestination`: `http` and the
   port when they aren't the usual ones, the host with its percent escapes, an international name in its `xn--`
   form, and only the last 40 characters of a longer host, so its end is always there (#98, #121). The `http`
-  confirmation still shows the whole host alone, by `URL.shownHost`, above the action's label (#115; #122 changes
-  it). Add Server says where a link's address goes above the sign-in fields, and a typed one's when the field might
+  confirmation shows it so, below the path and the action's label and directly above Send Request (#115, #122).
+  Add Server says where a link's address goes above the sign-in fields, and a typed one's when the field might
   not show it (#121). A server's own address is in its `xn--` form in lists too (#118). A server's
   reported `base_url` is shown only as a parsed address, accepted or not (#98, #121), and a relay's error only as a
   short code (#98).
-  Enforced: `Pondping/Networking/UntrustedText.swift` `ForeignName`, `shownHost`;
+  Enforced: `Pondping/Networking/UntrustedText.swift` `ForeignName`;
   `Pondping/Networking/WebOrigin.swift` `shown`, `shownAddress`, `shownDestination`, `maxShownHost`;
   `Pondping/Features/Subscriptions/AddServerForm.swift` `destination`;
   `Pondping/Features/Subscriptions/AddServerView.swift` `destination`;
   `Pondping/Persistence/Snapshots.swift` `AttachmentSnapshot`, `customDisplayName`;
   `Pondping/Networking/NtfyMessage.swift` `NtfyAction`, `NtfyAttachment`;
   `Pondping/Networking/NtfyServer.swift` `ForeignName`, `displayName`; `Pondping/Networking/NtfyLink.swift` `ForeignName`;
-  `Pondping/Features/Messages/MessageDetailView.swift` `confirmation`;
+  `Pondping/Features/Messages/MessageText.swift` `destination`;
+  `Pondping/Features/Messages/HTTPActionSheet.swift` `destination`;
   `Pondping/Attachments/AttachmentPolicy.swift` `shownDestination`; `scripts/check-decisions.sh`;
   `scripts/check-origin-rules.sh`;
   `Pondping/Features/Subscriptions/SubscriptionManager.swift` `pushWarning`; `Pondping/Push/RelayClient.swift`
