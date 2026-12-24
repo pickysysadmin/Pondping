@@ -82,6 +82,18 @@ enum UITestFixture {
         return min(max(lines, 0), 100)
     }
 
+    /// Followed by a link. The message with the `http` actions then has one
+    /// `view` action instead, which opens it, with a label long enough to
+    /// reach under the button bar of a sheet: the publisher chooses the label,
+    /// and so where a double click lands (#135).
+    static let viewActionArgument = "-PondpingUITestFixtureViewAction"
+
+    static var viewActionLink: String? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let flag = arguments.firstIndex(of: viewActionArgument), flag + 1 < arguments.count else { return nil }
+        return arguments[flag + 1]
+    }
+
     /// Followed by a number of seconds after the last midnight. The corpus is
     /// then dated back from that moment instead of from launch (#128), so the
     /// day headings land on the same rows whatever time the suite runs. Only
@@ -434,7 +446,12 @@ enum UITestFixture {
             let longHost = "pond.example.\(filler).\(filler).\(filler).evil.example"
             let longURL = "http://\(longHost):65535/api/\(filler)/\(filler)?then=open-the-garage"
             let garage = #",{"action":"http","label":"Garage","url":"\#(longURL)","method":"OPTIONS"}"#
-            fields.append(#""actions":[\#(open)\#(id == httpActionID ? restart + garage : "")]"#)
+            if id == httpActionID, let link = viewActionLink {
+                let label = "Open the report on the pond, its pump, the reeds and every goose seen there since spring"
+                fields.append(#""actions":[{"action":"view","label":"\#(label)","url":"\#(link)"}]"#)
+            } else {
+                fields.append(#""actions":[\#(open)\#(id == httpActionID ? restart + garage : "")]"#)
+            }
         case 3:
             // No real host: nothing in a UI-test run may reach the network.
             if id == externalAttachmentID {

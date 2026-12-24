@@ -4,6 +4,9 @@
 //
 
 import XCTest
+#if os(macOS)
+import AppKit
+#endif
 #if os(iOS)
 import UIKit
 #endif
@@ -38,6 +41,105 @@ nonisolated final class LinkTests: XCTestCase {
         XCTAssertTrue(UITest.element("sidebar.topic.linked-9q", in: app).waitForExistence(timeout: 10),
                       "Subscribe adds the topic")
     }
+
+    #if os(macOS)
+    // THREAT-MODEL I22
+    /// A message's own link opens Subscribe over it, and the second click of
+    /// a double click on the link mustn't press **Subscribe** (#135).
+    @MainActor
+    func testAQuickDoubleClickOnALinkSubscribesToNothing() throws {
+        try doubleClick(link: "ntfy://ntfy.pond.example:8443/linked-9q", under: "subscribe.submit",
+                        cancel: "subscribe.cancel", pressed: "sidebar.topic.linked-9q")
+    }
+
+    // THREAT-MODEL I22
+    /// The same for **Add**, which contacts a server the publisher chose
+    /// (#135). Add goes on to Subscribe, so its topic field shows it ran.
+    @MainActor
+    func testAQuickDoubleClickOnALinkAddsNoServer() throws {
+        try doubleClick(link: "ntfy://ntfy.example.com/fresh-7k", under: "addServer.add",
+                        cancel: "addServer.cancel", pressed: "subscribe.topic")
+    }
+
+    /// Double clicks a message's action that opens `link`, moved under where
+    /// the sheet's `button` comes to rest, with several gaps. `pressed` is
+    /// what shows only once the button has run.
+    ///
+    /// The clicks are real, as in
+    /// `MessageFlowTests.testAQuickDoubleClickOnAnActionSendsNothing`, so it
+    /// needs someone at the Mac and Accessibility permission. The link goes
+    /// through Launch Services, as a reader's does.
+    @MainActor
+    private func doubleClick(link: String, under button: String, cancel: String, pressed: String) throws {
+        var app = try linkDetail(link, lines: 0)
+        let first = UITest.element("detail.action.0", in: app).frame
+        UITest.element("detail.action.0", in: app).click()
+        XCTAssertTrue(UITest.element(button, in: app).waitForExistence(timeout: 10))
+        sleep(1)
+        let target = UITest.element(button, in: app).frame
+        app.terminate()
+        app = try linkDetail(link, lines: 10)
+        let lineHeight = (UITest.element("detail.action.0", in: app).frame.minY - first.minY) / 10
+        XCTAssertGreaterThan(lineHeight, 0, "the lines should move the action down")
+        app.terminate()
+
+        let lines = max(0, Int(((target.midY - first.midY) / lineHeight).rounded()))
+        app = try linkDetail(link, lines: lines)
+        let action = UITest.element("detail.action.0", in: app).frame
+        let overlap = action.intersection(target)
+        XCTAssertTrue(overlap.width > 4 && overlap.height > 4, "the action \(action) should be under \(button) \(target)")
+        let point = CGPoint(x: overlap.midX, y: overlap.midY)
+
+        var ran: [Double] = []
+        for gap in [0, 0.03, 0.08, 0.12, 0.16, 0.2, 0.25, 0.3, 0.4, 0.5] {
+            UITest.click(at: point, state: 1)
+            usleep(useconds_t(gap * 1_000_000))
+            UITest.click(at: point, state: 2)
+            if UITest.element(pressed, in: app).waitForExistence(timeout: 3) {
+                ran.append(gap)
+                app.terminate()
+                app = try linkDetail(link, lines: lines)
+                continue
+            }
+            XCTAssertTrue(UITest.element(cancel, in: app).waitForExistence(timeout: 5),
+                          "no sheet: give PondpingUITests-Runner Accessibility permission in System Settings")
+            UITest.element(cancel, in: app).click()
+            XCTAssertTrue(UITest.element(button, in: app).waitForNonExistence(timeout: 5))
+        }
+        XCTAssertEqual(ran, [], "double clicks with these gaps, in seconds, pressed \(button)")
+
+        // The control: the same click, once the sheet has settled, does press it.
+        UITest.click(at: point, state: 1)
+        XCTAssertTrue(UITest.element(button, in: app).waitForExistence(timeout: 5))
+        sleep(2)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "link-sheet-over-its-action-\(button)"
+        shot.lifetime = .keepAlways
+        add(shot)
+        UITest.click(at: point, state: 1)
+        XCTAssertTrue(UITest.element(pressed, in: app).waitForExistence(timeout: 5),
+                      "the click at \(point) doesn't reach \(button)")
+    }
+
+    /// The message whose only action opens `link`, open, with `lines` blank
+    /// lines above it. Fails unless the link would come back to this build: a
+    /// Mac used for development knows many copies (#36), and another one would
+    /// run on the reader's own data.
+    @MainActor
+    private func linkDetail(_ link: String, lines: Int) throws -> XCUIApplication {
+        let app = UITest.launch(extra: [UITest.actionLines, String(lines), UITest.viewAction, link])
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: UITest.bundleIdentifier)
+        let opener = NSWorkspace.shared.urlForApplication(toOpen: try XCTUnwrap(URL(string: link)))
+        XCTAssertEqual(running.map { $0.bundleURL?.resolvingSymlinksInPath().path },
+                       [opener?.resolvingSymlinksInPath().path], "ntfy:// links should open in the one running Pondping")
+        XCTAssertTrue(UITest.select("sidebar.topic.\(UITest.Fixture.renamedTopic)", expectingTitle: UITest.Fixture.renamedTitle, in: app))
+        let row = UITest.element("messages.row.\(UITest.Fixture.httpActionMessage)", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.click()
+        XCTAssertTrue(UITest.element("detail.action.0", in: app).waitForExistence(timeout: 10))
+        return app
+    }
+    #endif
 
     /// A topic already in the sidebar opens, with no sheet.
     @MainActor

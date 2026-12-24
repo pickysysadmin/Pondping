@@ -29,6 +29,9 @@ enum UITest {
     /// Followed by blank lines to put above the `http` action's buttons (#129,
     /// `UITestFixture.actionLinesArgument`).
     static let actionLines = "-PondpingUITestFixtureActionLines"
+    /// Followed by a link, which the `http` actions' message then opens with
+    /// its only action (#135, `UITestFixture.viewActionArgument`).
+    static let viewAction = "-PondpingUITestFixtureViewAction"
     /// Gives every offline server's account saved topics (#79,
     /// `OfflineNtfyAPI.accountArgument`).
     static let account = "-PondpingUITestAccount"
@@ -150,6 +153,18 @@ enum UITest {
     static let bundleIdentifier = "ca.pickysysadmin.Pondping"
 
     #if os(macOS)
+    /// One real click, in screen points from the top left. `state` is 2 for
+    /// the second click of a double click.
+    @MainActor
+    static func click(at point: CGPoint, state: Int64) {
+        for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+            let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
+            event?.setIntegerValueField(.mouseEventClickState, value: state)
+            event?.post(tap: .cghidEventTap)
+            usleep(20_000)
+        }
+    }
+
     /// Makes sure Pondping is the active app before a test clicks anything
     /// (#36). macOS 27 activates apps cooperatively, so `launch()` and
     /// `open(_:)` can leave the window up but the app in the background.

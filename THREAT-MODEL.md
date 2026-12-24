@@ -454,8 +454,14 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     `http`, with no user info or fragment; its display name is put on one line and cut to 128 characters and
     1,024 Unicode scalars (#86). Enforced: `Pondping/Networking/NtfyLink.swift` `NtfyLink.init(parsing:)`;
     `Pondping/Networking/UntrustedText.swift` `ForeignName`.
-  - I22 Opening a link only records `linkRequest`; nothing is added or contacted until the reader taps. Enforced:
-    `Pondping/App/AppEnvironment.swift` `openLink`; `Pondping/App/RootView.swift` (`onOpenURL`).
+  - I22 Opening a link only records `linkRequest`; nothing is added or contacted until the reader taps. On the Mac
+    Subscribe, Add and Test Connection take no click that starts before the sheet has settled and the reader's
+    double-click interval has passed, so the double click that opened the link isn't that tap; iOS drops those
+    touches itself (#135). Enforced:
+    `Pondping/App/AppEnvironment.swift` `openLink`; `Pondping/App/RootView.swift` (`onOpenURL`);
+    `Pondping/Features/Messages/HTTPActionSheet.swift` `ignoresArrivingClicks`, `ArrivingClicksIgnored`;
+    `Pondping/Features/Subscriptions/SubscribeView.swift` `form`;
+    `Pondping/Features/Subscriptions/AddServerView.swift` `body`.
   - I28 Topics from the server's account (`GET /v1/account`) are offered only when their `base_url` has the
     added address's scheme, host and port; at most 500 entries are read, each topic passes I2, a display name
     is cut to 128 characters, nothing in an entry creates a server or chooses a host, and none is subscribed

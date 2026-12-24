@@ -68,9 +68,7 @@ struct HTTPActionSheet: View {
                         }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.large)
-                        #if os(macOS)
-                        .modifier(ArrivingClicksIgnored())
-                        #endif
+                        .ignoresArrivingClicks()
                         .accessibilityIdentifier("detail.action.confirm")
                     }
                 }
@@ -117,9 +115,24 @@ struct HTTPActionSheet: View {
     }
 }
 
+extension View {
+    /// For a button that does something the reader hasn't agreed to yet, on a
+    /// sheet that a message can open: Send Request (#129), and what adds or
+    /// contacts a server or subscribes on the sheets a link opens (#135). Mac
+    /// only: iOS drops those touches itself.
+    func ignoresArrivingClicks() -> some View {
+        #if os(macOS)
+        modifier(ArrivingClicksIgnored())
+        #else
+        self
+        #endif
+    }
+}
+
 #if os(macOS)
-/// Keeps **Send Request** from taking a click until the sheet has settled and
-/// a double click that began on the action's button must be over (#129).
+/// Keeps a button from taking a click until its sheet has settled and a double
+/// click that began on what opened the sheet must be over (#129). Applied
+/// through `ignoresArrivingClicks`.
 ///
 /// The Mac holds a click made while a sheet arrives and delivers it once it's
 /// there, so an ordinary double click, 0.12 s from press to press, sent the

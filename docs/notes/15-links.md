@@ -61,6 +61,9 @@ I21 in `THREAT-MODEL.md` states the bound (approved by Eric), and the link test 
   wall shouldn't be able to add a topic, or make the app reach out to a server, just by
   being scanned. That's also why opening a link has no privacy cost: parsing is local,
   and the requests that follow are the ones Test, Add and Subscribe always made.
+- **On the Mac, Subscribe, Add and Test Connection ignore clicks while the sheet
+  arrives** (#135). A double click on a link in a message pressed them
+  (`56-http-action-confirmation.md`).
 - **A link that doesn't parse is ignored**, as Android ignores it. There's no sheet to
   explain it in. Paste does explain, inline under the button (`NtfyLinkError.message`).
 - **It replaces any sheet that's up, the welcome included.** The reader

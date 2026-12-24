@@ -146,6 +146,8 @@ struct SubscribeView: View {
                 } else {
                     Button("Subscribe") { work = Task { await subscribe() } }
                         .disabled(!canSubmit)
+                        // A message's link can open this under the pointer (#135).
+                        .ignoresArrivingClicks()
                         .accessibilityIdentifier("subscribe.submit")
                 }
             }

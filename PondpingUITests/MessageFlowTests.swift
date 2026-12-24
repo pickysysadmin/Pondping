@@ -91,9 +91,9 @@ nonisolated final class MessageFlowTests: XCTestCase {
         // looked for before the sheet, which has closed if a click sent.
         var sent: [Double] = []
         for gap in [0, 0.03, 0.08, 0.12, 0.16, 0.2, 0.25, 0.3, 0.4, 0.5] {
-            click(at: point, state: 1)
+            UITest.click(at: point, state: 1)
             usleep(useconds_t(gap * 1_000_000))
-            click(at: point, state: 2)
+            UITest.click(at: point, state: 2)
             if status.waitForExistence(timeout: 2) {
                 sent.append(gap)
                 // The status stays, so the next gap needs a fresh page.
@@ -111,10 +111,10 @@ nonisolated final class MessageFlowTests: XCTestCase {
 
         // The control: the same click, once the sheet has arrived, does send.
         // Without this, clicks that miss would pass everything above.
-        click(at: point, state: 1)
+        UITest.click(at: point, state: 1)
         XCTAssertTrue(send.waitForExistence(timeout: 5))
         sleep(2)
-        click(at: point, state: 1)
+        UITest.click(at: point, state: 1)
         XCTAssertTrue(status.waitForExistence(timeout: 5), "the click at \(point) doesn't reach Send Request")
     }
 
@@ -129,18 +129,6 @@ nonisolated final class MessageFlowTests: XCTestCase {
         row.click()
         XCTAssertTrue(UITest.element("detail.action.1", in: app).waitForExistence(timeout: 10))
         return app
-    }
-
-    /// One real click, in screen points from the top left. `state` is 2 for
-    /// the second click of a double click.
-    @MainActor
-    private func click(at point: CGPoint, state: Int64) {
-        for type in [CGEventType.leftMouseDown, .leftMouseUp] {
-            let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
-            event?.setIntegerValueField(.mouseEventClickState, value: state)
-            event?.post(tap: .cghidEventTap)
-            usleep(20_000)
-        }
     }
     #endif
 

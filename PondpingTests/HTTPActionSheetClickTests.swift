@@ -75,7 +75,7 @@ struct HTTPActionSheetClickTests {
         let shown = ContinuousClock.now
 
         try await Task.sleep(for: .milliseconds(150))
-        let button = try #require(element("detail.action.confirm", under: window, depth: 0))
+        let button = try #require(Self.element("detail.action.confirm", under: window))
         let press = #selector(NSAccessibilityProtocol.accessibilityPerformPress)
         typealias Press = @convention(c) (NSObject, Selector) -> Bool
         #expect(unsafeBitCast(button.method(for: press), to: Press.self)(button, press))
@@ -87,7 +87,7 @@ struct HTTPActionSheetClickTests {
 
     /// By selector: SwiftUI's elements answer these without declaring
     /// `NSAccessibilityProtocol`, so a cast to it finds nothing.
-    private func element(_ identifier: String, under parent: NSObject, depth: Int) -> NSObject? {
+    static func element(_ identifier: String, under parent: NSObject, depth: Int = 0) -> NSObject? {
         let name = #selector(NSAccessibilityProtocol.accessibilityIdentifier)
         let children = #selector(NSAccessibilityProtocol.accessibilityChildren)
         if parent.responds(to: name),

@@ -172,6 +172,8 @@ struct AddServerView: View {
                         }
                     }
                     .disabled(!canSubmit)
+                    // It contacts the server too, so it's guarded like Add.
+                    .ignoresArrivingClicks()
                     .accessibilityIdentifier("addServer.test")
 
                     status
@@ -193,6 +195,9 @@ struct AddServerView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Add") { work = Task { await add() } }
                         .disabled(!canSubmit)
+                        // A message's link can open this under the pointer,
+                        // with the form already filled in (#135).
+                        .ignoresArrivingClicks()
                         .accessibilityIdentifier("addServer.add")
                 }
             }

@@ -276,14 +276,42 @@ gap in one run. It needs someone at the Mac, and the test runner needs
 Accessibility permission. `HTTPActionSheetClickTests` needs neither: it posts
 clicks inside the app, on the same view in a plain window.
 
-**Other places a second click could land** (read in the code, not tried):
+**Other places a second click could land:**
 
 - The system's alerts and confirmation dialogs follow the reader's own controls
   (delete read messages, remove a server or topic, mark all read, critical
-  alerts). A publisher can't move those controls.
-- **A `view` action or link to `ntfy://` can open Subscribe or Add Server** over
-  the message, and the publisher influences where that button sits. Not
-  tried yet: #135.
+  alerts). A publisher can't move those controls. Read in the code, not tried.
+- **A `view` action or link to `ntfy://` opens Subscribe or Add Server** over
+  the message, and the second click did land there: below.
+
+### Subscribe and Add Server, opened by a message's link (#135)
+
+Tested 2026-12-24 on macOS 27.3 with real clicks, on a `view` action moved under
+the sheet's button, one run of the same ten pauses for each:
+
+| Button | Pauses that pressed it, without the guard | With it |
+|---|---|---|
+| **Add** | 0.16, 0.25, 0.3, 0.4 and 0.5 s | none |
+| **Subscribe** | 0.5 s | none |
+
+The trip through Launch Services comes first, so a quick second click lands on
+the message and only opens the link again, and which pauses get through varies.
+Subscribe is disabled until it has read the servers; Add is filled in from the
+start. Add contacted a server of the publisher's choice.
+
+**The same guard is on Subscribe, Add and Test Connection**, through
+`ignoresArrivingClicks()`. Test Connection wasn't in the issue: it's in the same
+sheet and contacts the server too. Hit testing can be turned off on a toolbar
+button, so the guard needed no change.
+
+- It applies however the sheet was opened, by the reader's own ⌘N too. The sheet
+  can't tell a link from a message from one opened elsewhere.
+- Subscribe as the step after Add has its own wait, so a double click on **Add**
+  shouldn't press it (read in the code, not tried).
+- Subscribe's button is replaced by a spinner while it works, so after a failure
+  it comes back with a new wait of 0.9 s.
+- Paste, the sign-in choice and Suggest a Random Name aren't guarded: they change
+  only the form.
 
 **Diff review (2026-12-24)**, with the security-audit skill against run 5's
 baseline, by the session that wrote the change: no findings.
@@ -307,6 +335,11 @@ baseline, by the session that wrote the change: no findings.
   on the Mac Return and Escape.
 - `HTTPActionSheetClickTests`, Mac only, tagged I19: a click as the sheet arrives,
   a press let go of late, a click after that, and an accessibility press.
+- `LinkSheetClickTests`, Mac only, tagged I22: Subscribe, Add and Test Connection
+  in a real sheet, a click as it arrives and one after. It fails for all three
+  without the guard. `LinkTests.testAQuickDoubleClickOnALink…` does the first two
+  with real clicks. It refuses to click unless `ntfy://` links open in the build
+  under test: another copy would run on the reader's own data.
 - `AccessibilityTests` audits the sheet with the main screens. On the Mac the
   audit fails the contrast of the two boxes, which measure 5.9:1 and 12:1 in its
   own screenshot, so they're listed as pixel-checked.
