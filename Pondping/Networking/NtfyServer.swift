@@ -28,6 +28,9 @@ nonisolated struct NtfyServerURL: Sendable, Hashable, Codable, CustomStringConve
 
     /// The canonical form, for example `https://ntfy.example.com`.
     let string: String
+    /// Where requests to it go. An address without a clear one is refused, so
+    /// it can't be stored (#121).
+    let origin: WebOrigin
 
     /// Parses what a user typed. A bare host gets `https://`.
     init(_ input: String) throws(NtfyError) {
@@ -36,7 +39,6 @@ nonisolated struct NtfyServerURL: Sendable, Hashable, Codable, CustomStringConve
         guard var components = URLComponents(string: withScheme),
               let scheme = components.scheme?.lowercased(),
               scheme == "https" || scheme == "http",
-              let host = components.host, !host.isEmpty,
               components.user == nil, components.password == nil,
               components.query == nil, components.fragment == nil,
               components.path.isEmpty || components.path == "/"
@@ -46,60 +48,38 @@ nonisolated struct NtfyServerURL: Sendable, Hashable, Codable, CustomStringConve
         components.scheme = scheme
         // `percentEncodedHost` keeps an IPv6 literal's brackets, which the
         // decoded `host` setter would reject.
+        // origin-rule: normalised here, and read by WebOrigin below
         components.percentEncodedHost = components.percentEncodedHost?.lowercased()
         components.path = ""
         // Setting the host above also decodes and normalises it on OS 27:
         // `ntfy%2Esh` becomes `ntfy.sh`, and a host that decodes to a newline
         // or a bidi override leaves no `string`. That isn't documented, and
-        // an IPv6 zone skips it, so the result is checked (#98).
-        guard let canonical = components.string,
-              let canonicalHost = URLComponents(string: canonical)?.encodedHost,
-              Self.isPlainHost(canonicalHost)
+        // an IPv6 zone skips it, so `WebOrigin` checks the result (#98).
+        guard let canonical = components.string, let origin = WebOrigin(canonical)
         else { throw .invalidServerURL(input) }
         self.string = canonical
+        self.origin = origin
     }
 
-    /// Whether a host has no percent escape left, apart from the `%25` before
-    /// a link-local IPv6 address's zone (`[fe80::1%25en0]`), which must be a
-    /// plain interface name (#98, X-486c11c426). An escape would let one host
-    /// have two spellings, so `isNtfySH` could miss ntfy.sh, and
-    /// `displayName` would show it decoded, line breaks and all.
-    ///
-    /// Pass it `encodedHost`, not `percentEncodedHost`, which escapes every
-    /// international name, even one written as `xn--…`.
-    private static func isPlainHost(_ host: String) -> Bool {
-        guard host.contains("%") else { return true }
-        guard host.hasPrefix("["), host.hasSuffix("]"), let mark = host.range(of: "%25") else { return false }
-        let zone = host[mark.upperBound...].dropLast()
-        return !host[..<mark.lowerBound].contains("%") && !zone.isEmpty && zone.utf8.allSatisfy { byte in
-            (byte >= 0x30 && byte <= 0x39) || (byte >= 0x61 && byte <= 0x7A)  // 0-9, a-z
-                || byte == 0x2D || byte == 0x2E || byte == 0x5F                // - . _
-        }
-    }
+    /// By the address as written, not the origin: `https://host:443` hashes
+    /// differently from `https://host`, so they're two servers.
+    static func == (a: Self, b: Self) -> Bool { a.string == b.string }
+
+    func hash(into hasher: inout Hasher) { hasher.combine(string) }
 
     var url: URL { URL(string: string)! }
 
     var description: String { string }
 
-    /// Whether the two name the same scheme, host and port, with default
-    /// ports filled in and a rooted name's trailing dot ignored, the rule
-    /// `AttachmentOrigin` uses. `https://host` and `https://host:443` are the
-    /// same origin even though they hash differently.
+    /// Whether the two name the same scheme, host and port. `https://host` and
+    /// `https://host:443` do, even though they hash differently.
     func hasSameOrigin(as other: NtfyServerURL) -> Bool {
-        Origin(self) == Origin(other)
+        origin.isSame(as: other.origin)
     }
 
     /// The origin in one spelling, for naming what belongs to this server
     /// whichever way its address was typed (#119). Never for a request.
-    ///
-    /// The address as it is when its port can't be read: `port` is nil then
-    /// too, and that server would share the default port's name.
-    var originString: String {
-        let origin = Origin(self)
-        let components = URLComponents(string: string)
-        if components?.port == nil, components?.rangeOfPort != nil { return string }
-        return "\(origin.scheme ?? "")://\(origin.host ?? ""):\(origin.port ?? 0)"
-    }
+    var originString: String { origin.recordName }
 
     /// Whether this is ntfy.sh in any spelling: by host, ignoring the scheme,
     /// the port and a rooted name's trailing dot (#85, F-60e4618721). An exact
@@ -109,36 +89,20 @@ nonisolated struct NtfyServerURL: Sendable, Hashable, Codable, CustomStringConve
     /// `hasSameOrigin`, so `http://ntfy.sh` and an odd port count too: ntfy.sh
     /// never forwards to the relay on any of them, so their hashes would only
     /// tell it which topics the device follows.
-    var isNtfySH: Bool {
-        guard var host = URLComponents(string: string)?.percentEncodedHost else { return false }
-        if host.hasSuffix(".") { host.removeLast() }
-        return host == "ntfy.sh"
-    }
+    var isNtfySH: Bool { origin.isNtfySH }
 
-    private struct Origin: Equatable {
-        let scheme: String?
-        let host: String?
-        let port: Int?
-
-        init(_ address: NtfyServerURL) {
-            let components = URLComponents(string: address.string)
-            scheme = components?.scheme
-            var host = components?.percentEncodedHost
-            if host?.hasSuffix(".") == true { host?.removeLast() }
-            self.host = host
-            port = components?.port ?? (scheme == "https" ? 443 : 80)
-        }
-    }
-
-    /// For display: the host, plus the port when one was given.
+    /// The server's name in lists: the host, plus the port when one was given.
     ///
-    /// By `URL.shownHost`'s rule, so an international name is in its `xn--…`
-    /// form (#118). `URLComponents.host` decodes it, and a link to `ntfу.sh`,
-    /// with a Cyrillic letter, gave a server that looked like ntfy.sh. A real
-    /// international server reads worse for it, which Eric accepted.
+    /// An international name is in its `xn--…` form (#118). Decoded, a link to
+    /// `ntfу.sh`, with a Cyrillic letter, gave a server that looked like
+    /// ntfy.sh. A real international server reads worse for it, which Eric
+    /// accepted.
+    ///
+    /// Where the reader decides whether to contact it, show `origin` instead,
+    /// which says `http` and keeps a long host's end in view (#121).
     var displayName: String {
-        guard let host = url.shownHost else { return string }
-        return url.port.map { "\(host):\($0)" } ?? host
+        // All there is after the scheme.
+        String(string.dropFirst(origin.scheme.rawValue.count + "://".count))
     }
 
     /// `<base>/<topics>`, or `<base>/<topics>/<suffix>`. Topics are validated

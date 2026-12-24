@@ -134,7 +134,10 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
 - input: NDJSON poll and stream bodies, `/v1/config`, status codes; publisher fields inside each message
 - invariants:
   - I1 A server address is `http` or `https` with a host and no user info, query, fragment or path, and is
-    normalised before it is stored or hashed. Enforced: `Pondping/Networking/NtfyServer.swift` `NtfyServerURL.init`.
+    normalised before it is stored or hashed. One without a clear origin (I15a) is refused, as is a link to one; a
+    server stored before that rule isn't contacted, and keeps its messages until the reader removes it (#121).
+    Enforced: `Pondping/Networking/NtfyServer.swift` `NtfyServerURL.init`; `Pondping/Networking/NtfyLink.swift`
+    `NtfyLink.init(parsing:)`; `Pondping/Sync/SyncEngine.swift` `unusableAddress`.
   - I2 Topics and sequence IDs match `[A-Za-z0-9_-]{1,64}` before they go into a URL path. Enforced:
     `Pondping/Networking/NtfyServer.swift` `NtfyTopic.isValid`, `NtfyServerURL.url(topics:suffix:)`;
     `Pondping/Networking/NtfyClient.swift` `clear`, `delete`.
@@ -292,6 +295,16 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     `Pondping/Attachments/AttachmentDownloader.swift` `attempt`;
     `Pondping/Push/PushAttachmentLoader.swift` `load`; `Pondping/Attachments/AttachmentFetcher.swift`
     `redirectPolicy`, `sharedSession`; `Pondping/Networking/SameOriginRedirect.swift`.
+  - I15a Two addresses are the same origin only through `WebOrigin`, which needs all three parts to be clear: `http`
+    or `https`; a host of at most 253 characters with no empty label and no escape but an IPv6 zone's; and a port
+    from 1 to 65535, or none. An address with an unclear part matches nothing, itself included. Attachments,
+    redirects, a reported `base_url`, ntfy.sh and Add Server's sign-in all compare this way (#121). Enforced:
+    `Pondping/Networking/WebOrigin.swift` `WebOrigin.init`, `isSame`, `isUpgraded`, `isNtfySH`;
+    `Pondping/Attachments/AttachmentPolicy.swift` `AttachmentOrigin.of`;
+    `Pondping/Networking/SameOriginRedirect.swift` `allows`; `Pondping/Networking/NtfyServer.swift`
+    `hasSameOrigin`; `Pondping/Features/Subscriptions/AddServerForm.swift` `use`;
+    `scripts/check-origin-rules.sh` (run by scripts/run-tests.sh before every unit run) fails on a port read or a
+    host compared anywhere else without an `// origin-rule:` reason.
   - I16 Only `http`/`https` attachment URLs are fetched, and the size cap is checked against `Content-Length` and
     again while streaming to disk in 256 KB chunks; the NSE's cap is never above its own `sizeLimit`. Enforced:
     `Pondping/Attachments/AttachmentDownloader.swift` `attempt` (the scheme, a tap included);
@@ -484,16 +497,24 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
 - G5 A short name somebody else chose is a `ForeignName`, which is made only by cleaning: one line, without
   control characters or the ones that reorder the text around it (U+202A–202E, U+2066–2069), and at most 128
   characters (256 for a file's name) and 1,024 Unicode scalars (#93, #115). A message's title, body and tags
-  aren't names (N11). A host from a URL is shown only by `URL.shownHost`, with its percent escapes and
-  nothing removed, and the `http` confirmation shows it above the action's label (#98, #115). A server's own
-  address follows the same rule, an international name in its `xn--` form (#118). A server's
-  reported `base_url` is shown only as a parsed address, and a relay's error only as a short code (#98).
+  aren't names (N11). Where a URL goes is shown only by `WebOrigin.shown` or `URL.shownDestination`: `http` and the
+  port when they aren't the usual ones, the host with its percent escapes, an international name in its `xn--`
+  form, and only the last 40 characters of a longer host, so its end is always there (#98, #121). The `http`
+  confirmation still shows the whole host alone, by `URL.shownHost`, above the action's label (#115; #122 changes
+  it). Add Server says where a link's address goes above the sign-in fields, and a typed one's when the field might
+  not show it (#121). A server's own address is in its `xn--` form in lists too (#118). A server's
+  reported `base_url` is shown only as a parsed address, accepted or not (#98, #121), and a relay's error only as a
+  short code (#98).
   Enforced: `Pondping/Networking/UntrustedText.swift` `ForeignName`, `shownHost`;
+  `Pondping/Networking/WebOrigin.swift` `shown`, `shownAddress`, `shownDestination`, `maxShownHost`;
+  `Pondping/Features/Subscriptions/AddServerForm.swift` `destination`;
+  `Pondping/Features/Subscriptions/AddServerView.swift` `destination`;
   `Pondping/Persistence/Snapshots.swift` `AttachmentSnapshot`, `customDisplayName`;
   `Pondping/Networking/NtfyMessage.swift` `NtfyAction`, `NtfyAttachment`;
   `Pondping/Networking/NtfyServer.swift` `ForeignName`, `displayName`; `Pondping/Networking/NtfyLink.swift` `ForeignName`;
   `Pondping/Features/Messages/MessageDetailView.swift` `confirmation`;
-  `Pondping/Attachments/AttachmentPolicy.swift` `shownHost`; `scripts/check-decisions.sh`;
+  `Pondping/Attachments/AttachmentPolicy.swift` `shownDestination`; `scripts/check-decisions.sh`;
+  `scripts/check-origin-rules.sh`;
   `Pondping/Features/Subscriptions/SubscriptionManager.swift` `pushWarning`; `Pondping/Push/RelayClient.swift`
   `errorCode`.
 - G6 No fetch from the store loads a number of rows that a server decides (#117): it has a limit, goes through

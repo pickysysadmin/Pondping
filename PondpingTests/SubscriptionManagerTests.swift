@@ -109,6 +109,25 @@ struct SubscriptionManagerTests {
         #expect(try warning("https://ntfy.example.com:443\n\n").hasPrefix("This server calls itself https://ntfy.example.com:443. "))
     }
 
+    // THREAT-MODEL G5
+    @Test("F-390dbb8574: an accepted base-url is shown as it's parsed, so a look-alike letter shows (#121)")
+    func f_390dbb8574_acceptedBaseURLIsShownParsed() throws {
+        func check(_ reported: String) throws -> ConnectionCheck {
+            ConnectionCheck(url: try NtfyServerURL("https://xn--ntf-ffd.sh"), auth: .none, reportedBaseURL: reported, isNtfySH: false)
+        }
+        for reported in ["https://ntf\u{443}.sh", "https://ntf%D1%83.sh"] {
+            let warning = try #require(try check(reported).pushWarning)
+            #expect(warning.hasPrefix("This server calls itself https://xn--ntf-ffd.sh. "))
+            #expect(!warning.contains("\u{443}") && !warning.contains("%"))
+            // The hash still uses it as sent, as ntfy does.
+            #expect(try check(reported).acceptedBaseURL == reported)
+        }
+        #expect(try #require(try check("http://xn--ntf-ffd.sh").pushWarning).contains("http://xn--ntf-ffd.sh, which isn't"))
+        // A foreign one keeps the end of its host.
+        let long = "https://ntfy.example.com." + String(repeating: String(repeating: "w", count: 50) + ".", count: 3) + "evil.example"
+        #expect(try #require(try check(long).pushWarning).contains("w.evil.example, which isn't"))
+    }
+
     // MARK: Servers
 
     @Test("Adding a server saves its credentials and base-url; ntfy.sh gets no relay")
@@ -351,5 +370,5 @@ nonisolated private struct FailingSaveCredentialStore: NtfyCredentialStoring {
     func save(_ credentials: NtfyCredentials, for server: NtfyServerURL) throws {
         throw CredentialStoreError.keychain(errSecInteractionNotAllowed)
     }
-    func clear(for server: NtfyServerURL) throws {}
+    func clear(address: String) throws {}
 }

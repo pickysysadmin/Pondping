@@ -345,7 +345,7 @@ final class SyncEngine {
     /// else (a 401, an unreachable server) would fail every topic the same
     /// way, so it stops.
     private func catchUp(_ server: ServerSnapshot, _ topics: [SubscriptionSnapshot]) async -> SyncProblem? {
-        guard let api = api(for: server) else { return .other("The server's address is invalid.") }
+        guard let api = api(for: server) else { return Self.unusableAddress }
         for subscription in topics {
             do {
                 try await lanes.run(server.id, topic: subscription.id) {
@@ -565,8 +565,10 @@ final class SyncEngine {
     private func openStream(_ server: ServerSnapshot, _ topics: [SubscriptionSnapshot]) {
         streamTasks.removeValue(forKey: server.id)?.cancel()
         let streamed = topics.filter { topicProblems[$0.id] != .forbidden }
-        guard !streamed.isEmpty, let api = api(for: server) else {
-            serverStates[server.id] = .idle
+        let api = streamed.isEmpty ? nil : api(for: server)
+        guard let api else {
+            // Said, not left looking idle: nothing would ever arrive (#121).
+            serverStates[server.id] = streamed.isEmpty ? .idle : .failed(Self.unusableAddress)
             // Nothing left to catch up, so nothing would replace it (#111).
             slowCatchUps[server.id] = nil
             finishCatchUp(server.id)
@@ -796,6 +798,12 @@ final class SyncEngine {
         missedMessages.retain(Set(all.map(\.id)))
         return (servers, all)
     }
+
+    /// For a server stored before `NtfyServerURL` refused its address (#121).
+    /// It isn't contacted, and nothing of it is removed.
+    static let unusableAddress = SyncProblem.other(
+        "Pondping can't use this server's address, so its topics no longer update. The messages already here are kept. To get new ones, add the server again with the right address."
+    )
 
     private func api(for server: ServerSnapshot) -> (any NtfyAPI)? {
         guard let url = try? NtfyServerURL(server.baseURL) else { return nil }

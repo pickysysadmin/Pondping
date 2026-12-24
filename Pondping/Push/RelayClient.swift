@@ -178,6 +178,7 @@ nonisolated struct RelayClient: Sendable {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard var components = URLComponents(string: trimmed),
               let scheme = components.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              // origin-rule: only checks that there is one
               let host = components.host, !host.isEmpty,
               components.query == nil, components.fragment == nil,
               components.user == nil, components.password == nil

@@ -32,7 +32,13 @@ nonisolated enum NtfyCredentials: Sendable, Hashable, Codable {
 nonisolated protocol NtfyCredentialStoring: Sendable {
     func load(for server: NtfyServerURL) throws -> NtfyCredentials?
     func save(_ credentials: NtfyCredentials, for server: NtfyServerURL) throws
-    func clear(for server: NtfyServerURL) throws
+    /// By the address as stored, so a server whose address `NtfyServerURL` now
+    /// refuses doesn't leave its sign-in behind when it's removed (#121).
+    func clear(address: String) throws
+}
+
+nonisolated extension NtfyCredentialStoring {
+    func clear(for server: NtfyServerURL) throws { try clear(address: server.string) }
 }
 
 nonisolated enum CredentialStoreError: Error, Equatable {
@@ -49,20 +55,20 @@ nonisolated enum CredentialStoreError: Error, Equatable {
 nonisolated final class EphemeralCredentialStore: NtfyCredentialStoring, @unchecked Sendable {
 
     private let lock = NSLock()
-    private var stored: [NtfyServerURL: NtfyCredentials] = [:]
+    private var stored: [String: NtfyCredentials] = [:]
 
     init() {}
 
     func load(for server: NtfyServerURL) throws -> NtfyCredentials? {
-        lock.withLock { stored[server] }
+        lock.withLock { stored[server.string] }
     }
 
     func save(_ credentials: NtfyCredentials, for server: NtfyServerURL) throws {
-        lock.withLock { stored[server] = credentials }
+        lock.withLock { stored[server.string] = credentials }
     }
 
-    func clear(for server: NtfyServerURL) throws {
-        lock.withLock { stored[server] = nil }
+    func clear(address: String) throws {
+        lock.withLock { stored[address] = nil }
     }
 }
 
@@ -107,11 +113,13 @@ nonisolated struct KeychainCredentialStore: NtfyCredentialStoring {
         self.accessGroup = accessGroup
     }
 
-    private func baseQuery(for server: NtfyServerURL) -> [String: Any] {
+    private func baseQuery(for server: NtfyServerURL) -> [String: Any] { baseQuery(address: server.string) }
+
+    private func baseQuery(address: String) -> [String: Any] {
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: server.string,
+            kSecAttrAccount as String: address,
             kSecUseDataProtectionKeychain as String: true,
         ]
         if let accessGroup {
@@ -160,8 +168,8 @@ nonisolated struct KeychainCredentialStore: NtfyCredentialStoring {
         }
     }
 
-    func clear(for server: NtfyServerURL) throws {
-        let status = SecItemDelete(baseQuery(for: server) as CFDictionary)
+    func clear(address: String) throws {
+        let status = SecItemDelete(baseQuery(address: address) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw CredentialStoreError.keychain(status)
         }

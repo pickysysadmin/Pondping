@@ -4,7 +4,8 @@ Written 2026-12-22. The fourth audit's findings about addresses and text from li
 publishers and the relay.
 
 `boundedName` is now `ForeignName`, and the host rule is `URL.shownHost` (#115, `73-foreign-names.md`).
-`NtfyServerURL.displayName` follows it too since #118.
+`NtfyServerURL.displayName` follows it too since #118. Since #121 `WebOrigin` does the check on a server
+address's host and shows where a link goes (`78-web-origin.md`).
 
 ## Escaped hosts in a server address
 
@@ -28,7 +29,8 @@ The check reads `encodedHost`, which gives the `xn--` form.
 ## What's shown
 
 - **An external attachment's host** (X-28eae8b5fc, X-8557839191) keeps its escapes, and an
-  international name is in its `xn--` form. `AttachmentOrigin` still compares decoded hosts.
+  international name is in its `xn--` form. Since #121 an escaped host never
+  counts as the server's.
 - **An aged-out external attachment** (F-1e24cda169) names its host and no longer says the server
   has it. Every state with a Download button now names an external host.
 - **A reported `base_url`** (F-959b5fae68) is quoted in Add Server only when it parses as a server

@@ -356,7 +356,7 @@ struct HostileServerTests {
 
         let status = await MessageDetailView.sendHTTPAction(action, session: StubURLProtocol.makeSession())
 
-        #expect(status == "Open door: the server redirected to 192.168.1.1, which Pondping didn't follow.")
+        #expect(status == "Open door: the server redirected to http://192.168.1.1, which Pondping didn't follow.")
         #expect(StubURLProtocol.requests.map(\.url.host) == ["hooks.example"])
     }
 

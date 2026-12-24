@@ -19,7 +19,7 @@ A reported `base_url` counts only when it is a well-formed server address
 (`NtfyServerURL`: `http` or `https`, a host, no user info, path, query or fragment), **with
 its scheme written out**, and has the **same scheme, host and port** as the address the
 reader added. Default ports are filled in and a trailing dot and case are ignored, the same
-comparison `AttachmentOrigin` makes. Anything else is ignored and the added address is used
+comparison `AttachmentOrigin` makes (`WebOrigin` since #121, `78-web-origin.md`). Anything else is ignored and the added address is used
 for everything. `NtfyServer.acceptedBaseURL(_:addedAs:)` is the one place that decides.
 
 What's left is the case the field exists for: the server's `base-url` is the same origin

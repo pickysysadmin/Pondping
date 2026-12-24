@@ -403,8 +403,6 @@ struct ReplayedPushTests {
             #expect(try Self.key(other) != Self.key())
         }
         #expect(try Self.key(topic: "other") != Self.key())
-        // `port` is nil for this one, as if it weren't there. It isn't 443.
-        #expect(try Self.key("https://ntfy.example.com:99999999999999999999") != Self.key())
     }
 
     @Test("A removed topic's record goes after 30 days, and a followed one's never does")

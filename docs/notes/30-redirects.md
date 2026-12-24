@@ -17,7 +17,8 @@ attachments, and F-c4924de193 for `http` actions.
 
 `SameOriginRedirect` (`Pondping/Networking/SameOriginRedirect.swift`) is the one rule: a
 redirect is followed only on the first URL's scheme, host and port, compared as
-`AttachmentOrigin` compares them (case, trailing dot, default ports filled in). Refusing hands
+`WebOrigin` compares them since #121 (case, trailing dot, default ports filled in; never when either
+address has a part that can't be read, `78-web-origin.md`). Refusing hands
 the 3xx back to the caller. It's shared by the app and the extension.
 
 | Request | Redirect off the origin |

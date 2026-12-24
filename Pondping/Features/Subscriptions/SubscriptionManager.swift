@@ -59,19 +59,22 @@ nonisolated struct ConnectionCheck: Sendable, Equatable {
     /// The reported value is quoted only when it parses as a server address,
     /// and then normalised and bounded (#98, F-959b5fae68). Quoting it as sent
     /// let a server put any text, of any length, in the app's own voice above
-    /// the sign-in fields.
+    /// the sign-in fields. An accepted one too (#121, F-390dbb8574): it's the
+    /// raw text, for hashing, and a `ntfу.sh` with a Cyrillic letter read as
+    /// ntfy.sh there.
     var pushWarning: String? {
         guard !isNtfySH else { return nil }
         guard let reportedBaseURL else {
             return "For instant push, this address must match base-url in the server's server.yml exactly, including any port."
         }
         guard let acceptedBaseURL else {
-            let name = ForeignName((try? NtfyServerURL(reportedBaseURL))?.string)
+            // With its scheme, which may be all that's different.
+            let name = (try? NtfyServerURL(reportedBaseURL))?.origin.shownAddress
             let claim = name.map { "This server calls itself \($0), which" } ?? "This server reports an address that"
             return "\(claim) isn't the address you added, so Pondping ignores it. For instant push, add the server at the address that base-url gives in its server.yml."
         }
         guard acceptedBaseURL.trimmingTrailingSlashes == url.string else {
-            return "This server calls itself \(ForeignName(acceptedBaseURL)?.text ?? url.string). Pondping will use that address for push, so make sure it's right."
+            return "This server calls itself \(((try? NtfyServerURL(acceptedBaseURL)) ?? url).string). Pondping will use that address for push, so make sure it's right."
         }
         return nil
     }
@@ -212,9 +215,8 @@ final class SubscriptionManager {
         // First, before anything else can run: its sign-in is about to go.
         lanes.close(id)
         didRemove(removed)
-        if let url = try? NtfyServerURL(server.baseURL) {
-            try? credentials.clear(for: url)
-        }
+        // As stored when it's an address Pondping no longer accepts (#121).
+        try? credentials.clear(address: (try? NtfyServerURL(server.baseURL))?.string ?? server.baseURL)
         await sync.reconnect(serverID: id)
         await didChangeStore()
     }

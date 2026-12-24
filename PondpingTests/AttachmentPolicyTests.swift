@@ -244,7 +244,7 @@ struct AttachmentPolicyTests {
         ("https://a%E2%80%AEb.evil.example/a.png", "a%E2%80%AEb.evil.example"),
         ("https://xn--bcher-kva.example/a.png", "xn--bcher-kva.example"),
         ("https://b\u{FC}cher.example/a.png", "xn--bcher-kva.example"),
-        ("https://CDN.example:8443/a.png", "CDN.example"),
+        ("https://CDN.example:8443/a.png", "cdn.example:8443"),
     ])
     func x_28eae8b5fc_externalHostKeepsEscapes(url: String, shown: String) throws {
         let origin = AttachmentOrigin.of(try #require(URL(string: url)), serverAddresses: ["https://ntfy.example.com"])

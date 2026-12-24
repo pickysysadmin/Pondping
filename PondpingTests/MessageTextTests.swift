@@ -240,7 +240,7 @@ struct MessageTextTests {
         let url = URL(string: "https://hooks.example/run")!
         let redirect = try #require(HTTPURLResponse(url: url, statusCode: 307, httpVersion: nil, headerFields: ["Location": "http://192.168.1.1/apply.cgi"]))
         #expect(MessageDetailView.actionStatus(label: "Open door", response: redirect)
-                == "Open door: the server redirected to 192.168.1.1, which Pondping didn't follow.")
+                == "Open door: the server redirected to http://192.168.1.1, which Pondping didn't follow.")
         let ok = try #require(HTTPURLResponse(url: url, statusCode: 204, httpVersion: nil, headerFields: nil))
         #expect(MessageDetailView.actionStatus(label: "Open door", response: ok) == "Open door: done.")
     }

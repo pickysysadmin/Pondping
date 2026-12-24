@@ -13,7 +13,7 @@ couldn't read the response, but the write is the harm.
 
 `AttachmentOrigin.of` returns `.server` only when both of these hold:
 
-- the URL is on the server's origin (`isSameOrigin(_:as:)`, against
+- the URL is on the server's origin (`WebOrigin` since #121, against
   `ServerSnapshot.serverAddresses`, unchanged since #49);
 - the path is exactly `/file/<one segment>` with no query, fragment or userinfo.
 
@@ -39,7 +39,7 @@ host, which is accurate: it's the reader's server, but not a file the server sto
 
 `SameOriginRedirect` used to call `AttachmentOrigin.of(...) == .server` to compare
 origins. With the path check in `of`, that would have refused a same-origin redirect
-from `/file/a` to anywhere else on the server. It now calls `isSameOrigin` directly, so
+from `/file/a` to anywhere else on the server. It compares origins directly (`WebOrigin` since #121), so
 the redirect rule (#50) is about origins, as before. A redirect from `/file/a` to
 another path on the same server is still followed, with credentials. That gives the
 server no new power: it already holds those credentials and decides what its own

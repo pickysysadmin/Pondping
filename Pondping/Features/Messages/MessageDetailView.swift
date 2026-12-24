@@ -199,11 +199,13 @@ struct MessageDetailView: View {
         Button {
             openURL(url) // tap-rule: a button
         } label: {
-            Label(url.shownHost ?? url.absoluteString, systemImage: "arrow.up.right.square")
+            Label(url.shownDestination ?? url.absoluteString, systemImage: "arrow.up.right.square")
                 .lineLimit(1)
+                // Keeps the end, which says whose host it is (#121).
+                .truncationMode(.middle)
         }
         .buttonStyle(.bordered)
-        .accessibilityLabel("Open link, \(url.shownHost ?? url.absoluteString)")
+        .accessibilityLabel("Open link, \(url.shownDestination ?? url.absoluteString)")
         .accessibilityIdentifier("detail.click")
     }
 
@@ -420,7 +422,7 @@ struct MessageDetailView: View {
             return "\(label): done."
         case 300..<400:
             let location = (http?.value(forHTTPHeaderField: "Location")).flatMap { URL(string: $0, relativeTo: http?.url) }
-            if let host = location?.shownHost {
+            if let host = location?.shownDestination {
                 return "\(label): the server redirected to \(host), which Pondping didn't follow."
             }
             return "\(label): the server answered \(status)."
@@ -432,6 +434,7 @@ struct MessageDetailView: View {
     nonisolated static func confirmation(for action: NtfyAction) -> String {
         let request = action.httpRequest()
         let method = request?.httpMethod ?? "POST"
+        // origin-rule: only shown, until #122 shows its WebOrigin
         let host = request?.url?.shownHost ?? "an unknown address"
         return "Sends a \(method) request to \(host)."
     }

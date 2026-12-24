@@ -48,4 +48,31 @@ struct AddServerFormTests {
         #expect(form.auth == .basic(username: "eric", password: "secret"))
         #expect(form.link?.topic == "t")
     }
+
+    // THREAT-MODEL G5
+    @Test("X-fbc5a0268c: a link's server is always spelled out, with the end of a long host (#121)")
+    func x_fbc5a0268c_linkShowsWhereItGoes() throws {
+        let host = "ntfy.example.com." + String(repeating: String(repeating: "w", count: 50) + ".", count: 3) + "evil.example"
+        let opened = AddServerForm(link: try NtfyLink(parsing: "ntfy://\(host)/t"))
+        #expect(opened.destination?.shown.hasSuffix("w.evil.example") == true)
+
+        var pasted = AddServerForm()
+        pasted.use(try NtfyLink(parsing: "ntfy://home.example:8080/t?secure=false"))
+        #expect(pasted.destination?.shown == "http://home.example:8080")
+        // The address the test goes to, not the link's.
+        pasted.address = "ntf\u{443}.sh"
+        #expect(pasted.destination?.shown == "xn--ntf-ffd.sh")
+    }
+
+    @Test("A typed address is spelled out only when the field might not show where it goes (#121)", arguments: [
+        ("ntfy.example.com", nil), (" https://NTFY.example.com/ ", nil), ("http://ntfy.lan:8080", nil),
+        ("", nil), ("not a host", nil), ("https://home.example:80000", nil),
+        ("ntf\u{443}.sh", "xn--ntf-ffd.sh"),
+        ("a-long-name-for-a-server.example.com", "a-long-name-for-a-server.example.com"),
+    ] as [(String, String?)])
+    func typedAddress(address: String, shown: String?) {
+        var form = AddServerForm()
+        form.address = address
+        #expect(form.destination?.shown == shown)
+    }
 }

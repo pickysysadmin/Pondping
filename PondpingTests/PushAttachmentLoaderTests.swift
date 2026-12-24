@@ -163,6 +163,14 @@ struct PushAttachmentLoaderTests {
         #expect(fetcher.requests.isEmpty)
     }
 
+    // THREAT-MODEL I14, I15
+    @Test("X-bf05050bb9: the extension doesn't fetch a file on a port that can't be read (#121)")
+    func x_bf05050bb9_unreadablePort() async throws {
+        let message = try await receive("p1", attachment("x.txt", type: "text/plain", host: "ntfy.example.com:99999999999999999999"))
+        #expect(await loader().load(message, server: server, now: TestDate.reference) == nil)
+        #expect(fetcher.requests.isEmpty)
+    }
+
     // THREAT-MODEL I15
     @Test("F-00248ae3c6: the extension doesn't fetch from, or send credentials to, a host only the reported base-url names")
     func f_00248ae3c6_reportedBaseURLIsNotACredentialOrigin() async throws {

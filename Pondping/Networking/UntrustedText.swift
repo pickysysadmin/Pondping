@@ -18,7 +18,7 @@ import Foundation
 /// bounded in characters and in Unicode scalars.
 ///
 /// Not for message titles, bodies and tags, which are the publisher's own text
-/// and shown as sent, nor for a host: see `URL.shownHost`.
+/// and shown as sent, nor for a host: see `WebOrigin.shown`.
 nonisolated struct ForeignName: Sendable, Hashable, CustomStringConvertible {
 
     /// Shown on one or two lines, so nothing past this would be read anyway.
@@ -87,11 +87,10 @@ nonisolated extension URL {
     /// stay visible, and an international name is in its `xn--…` form (#98,
     /// X-28eae8b5fc, X-8557839191).
     ///
-    /// The one way to show a host (`scripts/check-decisions.sh`). The reader
-    /// decides by it, so unlike a `ForeignName` nothing is removed or cut.
-    /// Decoded, a publisher's `nas.local%0A%0A.evil.example` showed a host the
-    /// reader knows and pushed the real one out of view.
+    /// Only for the `http` action's confirmation, until #122 shows its
+    /// `WebOrigin`. Everything else uses `shownDestination`.
     var shownHost: String? {
+        // origin-rule: only shown
         guard let host = URLComponents(url: self, resolvingAgainstBaseURL: true)?.encodedHost ?? host(),
               !host.isEmpty else { return nil }
         return host

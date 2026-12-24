@@ -40,6 +40,7 @@
             "Networking/PrivateSession.swift",
             "Networking/SameOriginRedirect.swift",
             "Networking/UntrustedText.swift",
+            "Networking/WebOrigin.swift",
             "Persistence/Models.swift",
             "Persistence/PagedFetch.swift",
             "Persistence/Retention.swift",

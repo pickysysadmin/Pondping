@@ -52,6 +52,9 @@ must be declared as a `ForeignName`.
 
 ## Hosts
 
+**Changed by #121** (`78-web-origin.md`): `WebOrigin.shown` and `URL.shownDestination` show a host, with its
+port and `http`, and a long one loses its beginning. Only the `http` confirmation still uses `shownHost`.
+
 `URL.shownHost` is the one way to show a host from a URL: escapes stay visible, an international name is
 in its `xn--` form, and nothing is removed. It's now also used for the `http` confirmation, the
 refused redirect and the click button. `scripts/check-decisions.sh` fails on any other `.host(` call.

@@ -297,6 +297,8 @@ if [[ "$TARGETS" != "ui" ]]; then
   scripts/check-decisions.sh || exit 1
   # Every store fetch has a limit, pages, or says why it's bounded (#117).
   scripts/check-fetch-rules.sh || exit 1
+  # Only WebOrigin reads a port or compares a host (#121).
+  scripts/check-origin-rules.sh || exit 1
 fi
 
 # Devices outermost, so a sweep boots each simulator once rather than once per

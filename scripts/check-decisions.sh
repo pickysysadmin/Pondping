@@ -81,9 +81,9 @@ hits="$(code '\bAsyncImage\b')"
 
 # --- A host is shown one way (#98, #115, docs/notes/73-foreign-names.md)
 # `host()` and `host(percentEncoded:)` don't agree on an escaped or
-# international one. AttachmentPolicy compares origins and shows nothing.
-hits="$(code '\.host\(' | grep -vE '\bSelf\.host\(|^Pondping/Attachments/AttachmentPolicy\.swift:[0-9]+: *var host = url\.host\(percentEncoded: false\)')"
-[[ -z "$hits" ]] || fail "Show a host with URL.shownHost (#115):\n$hits"
+# international one. check-origin-rules.sh covers the other spellings (#121).
+hits="$(code '\.host\(' | grep -vE '\bSelf\.host\(')"
+[[ -z "$hits" ]] || fail "Show a host with WebOrigin.shown or URL.shownDestination (#115, #121):\n$hits"
 
 # --- A row is built off the main actor (#104, #120,
 # docs/notes/77-markdown-columns.md). Building one can parse markdown, and a

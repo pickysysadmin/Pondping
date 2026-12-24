@@ -102,6 +102,16 @@ struct AddServerView: View {
                         .accessibilityLabel("Server address")
                         .disabled(isWorking)
                         .accessibilityIdentifier("addServer.address")
+                    if let destination = form.destination {
+                        // Above the sign-in fields, and never cut short: the
+                        // end of the host says whose server it is (#121).
+                        Label("Connects to \(destination.shown)", systemImage: "network")
+                            .font(.callout)
+                            .foregroundStyle(Palette.secondaryText)
+                            .lineLimit(nil)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("addServer.destination")
+                    }
                 } header: {
                     Text("Server")
                 } footer: {

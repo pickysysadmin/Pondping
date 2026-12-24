@@ -56,8 +56,7 @@ extension reads one of about 60 KB at most.
 **The key isn't the relay's hash**, which the issue proposed. That hash follows the server's reported
 `base_url` as written (`29-reported-base-url.md`), so changing it from `https://host` to `https://host/`
 or `https://host:443` would have started an empty record. The key hashes the added address's origin, with
-the port filled in and no trailing dot. An address whose port can't be read keeps its own spelling, or it
-would share the default port's record. **Changing how `NtfyServerURL.originString` is written forgets
+the port filled in and no trailing dot. An address whose port can't be read is refused since #121. **Changing how `NtfyServerURL.originString` (`WebOrigin.recordName`) is written forgets
 every record.**
 
 ## Which time

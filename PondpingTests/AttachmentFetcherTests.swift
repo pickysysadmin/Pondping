@@ -116,6 +116,19 @@ struct AttachmentFetcherTests {
         #expect(StubURLProtocol.requests.count == 1)
     }
 
+    // THREAT-MODEL I15
+    @Test("X-bf05050bb9: with credentials, a redirect to or from a port that can't be read is refused (#121)")
+    func x_bf05050bb9_unreadablePort() async throws {
+        let odd = try #require(URL(string: "https://ntfy.example.com:99999999999999999999/file/b.png"))
+        for (from, to) in [(url, odd), (odd, url)] {
+            StubURLProtocol.installSequence([.redirect(to: to), .ok("elsewhere")])
+            await #expect(throws: AttachmentFetchError.redirectRefused) {
+                try await fetcher.fetch(from, credentials: .token("tk_abc"), followsRedirectsOffOrigin: false, allowsExpensiveNetwork: true, maxBytes: nil)
+            }
+            #expect(StubURLProtocol.requests.count == 1)
+        }
+    }
+
     @Test("F-a5c5535d99: a redirect on the file's own origin is still followed")
     func f_a5c5535d99_sameOriginFollowed() async throws {
         StubURLProtocol.installSequence([.redirect(to: URL(string: "https://NTFY.example.com:443/file/moved.png")!), .ok("moved")])

@@ -20,16 +20,14 @@ import Foundation
 ///   included (F-c4924de193).
 ///
 /// So a redirect is followed only on the first URL's scheme, host and port,
-/// compared as `AttachmentOrigin` compares them (case, trailing dot, default
-/// ports). Refusing hands the 3xx back to the caller, which reports it.
+/// compared by `WebOrigin` (#121), and never when either can't be read. Refusing hands the 3xx back to the caller, which reports it.
 nonisolated enum SameOriginRedirect {
 
     /// Whether a redirect from `origin` to `target` stays on its origin.
     static func allows(_ target: URL?, from origin: URL) -> Bool {
-        guard let target else { return false }
         // The origin alone, not `AttachmentOrigin.of`, which since #68 also
         // requires ntfy's file route.
-        return AttachmentOrigin.isSameOrigin(target, as: origin.absoluteString)
+        WebOrigin(origin)?.isSame(as: target.flatMap(WebOrigin.init)) ?? false
     }
 
     /// `allows`, or, when `upgradingToHTTPS`, an `http` origin moved to
@@ -45,14 +43,7 @@ nonisolated enum SameOriginRedirect {
     /// default (80 to 443), which is what an upgrade looks like.
     static func allows(_ target: URL?, from origin: URL, upgradingToHTTPS: Bool) -> Bool {
         if allows(target, from: origin) { return true }
-        guard upgradingToHTTPS, let target,
-              origin.scheme?.lowercased() == "http", target.scheme?.lowercased() == "https",
-              var downgraded = URLComponents(url: target, resolvingAgainstBaseURL: false)
-        else { return false }
-        downgraded.scheme = "http"
-        if downgraded.port == 443 { downgraded.port = nil }
-        guard let compared = downgraded.url else { return false }
-        return allows(compared, from: origin)
+        return upgradingToHTTPS && WebOrigin(origin)?.isUpgraded(to: target.flatMap(WebOrigin.init)) ?? false
     }
 }
 

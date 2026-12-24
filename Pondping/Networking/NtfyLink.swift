@@ -64,6 +64,7 @@ nonisolated struct NtfyLink: Sendable, Hashable, Identifiable {
         // Credentials in a link would end up in the Keychain without the
         // reader typing them, and a fragment means it's a page, not a topic.
         guard components.user == nil, components.password == nil, components.fragment == nil,
+              // origin-rule: only passed on to NtfyServerURL
               let host = components.percentEncodedHost, !host.isEmpty
         else { throw .notALink }
 
@@ -79,17 +80,18 @@ nonisolated struct NtfyLink: Sendable, Hashable, Identifiable {
 
         let query = Self.queryValues(components)
         let baseScheme: String
-        var port = components.port
         if scheme == "ntfy" {
             let secure = query["secure"].map { !["false", "0"].contains($0.lowercased()) } ?? true
             baseScheme = secure ? "https" : "http"
-            if port == (secure ? 443 : 80) { port = nil }
         } else {
             baseScheme = scheme
         }
 
-        let address = baseScheme + "://" + host + (port.map { ":\($0)" } ?? "")
-        guard let server = try? NtfyServerURL(address) else { throw .notALink }
+        // The port as written, so one that can't be read refuses the link.
+        // Left out, the link opened the default port's server (#121).
+        let address = baseScheme + "://" + host
+        guard var server = try? NtfyServerURL(address + (components.portText.map { ":" + $0 } ?? "")) else { throw .notALink }
+        if scheme == "ntfy", server.origin.hasDefaultPort, let portless = try? NtfyServerURL(address) { server = portless }
 
         // Bounded here, not when it's stored, so the name in the sheet's
         // field is the one the reader confirms (#86).

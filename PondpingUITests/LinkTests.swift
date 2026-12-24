@@ -81,6 +81,43 @@ nonisolated final class LinkTests: XCTestCase {
                       "the topic appears under its new server")
     }
 
+    // THREAT-MODEL G5
+    /// X-fbc5a0268c: a link's host that begins like the reader's server and
+    /// ends in someone else's domain (#121). The address field shows only its
+    /// beginning, so the end must be on screen above the sign-in, at the
+    /// largest text size too.
+    @MainActor
+    func testALongHostInALinkShowsItsEnd() throws {
+        let filler = String(repeating: "w", count: 50)
+        let host = "ntfy.pond.example.\(filler).\(filler).\(filler).evil.example"
+        for size in [[], UITest.largestTextSize] {
+            let app = UITest.launch(extra: size)
+            XCTAssertTrue(UITest.element("sidebar.root", in: app).waitForExistence(timeout: 10))
+            UITest.open(try XCTUnwrap(URL(string: "ntfy://\(host)/fresh-7k")), in: app)
+
+            XCTAssertTrue(UITest.element("addServer.linkNote", in: app).waitForExistence(timeout: 10))
+            let destination = UITest.element("addServer.destination", in: app)
+            XCTAssertTrue(UITest.scrollTo("addServer.destination", in: app), "Add Server says where the link goes")
+            XCTAssertTrue(destination.text.hasPrefix("Connects to …w") && destination.text.hasSuffix(".evil.example"), destination.text)
+            // Whole, on one screen, however it was scrolled to.
+            let screen = app.windows.firstMatch.frame
+            for _ in 0..<3 where destination.frame.maxY > screen.maxY { UITest.scroll(app, towardsEnd: true) }
+            XCTAssertTrue(screen.contains(destination.frame), "\(destination.frame) in \(screen)")
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = size.isEmpty ? "add-server-long-host" : "add-server-long-host-largest-text"
+            shot.lifetime = .keepAlways
+            add(shot)
+            // A lazy form drops a row that's scrolled away, so its place is
+            // compared only while both are there.
+            let signIn = UITest.element("addServer.auth", in: app)
+            XCTAssertTrue(UITest.scrollTo("addServer.auth", in: app))
+            if destination.exists {
+                XCTAssertLessThanOrEqual(destination.frame.maxY, signIn.frame.minY, "it's read before the sign-in")
+            }
+            app.terminate()
+        }
+    }
+
     #if os(iOS)
     /// Paste in Subscribe fills in a topic on a server that's added, and
     /// explains a link it can't use.

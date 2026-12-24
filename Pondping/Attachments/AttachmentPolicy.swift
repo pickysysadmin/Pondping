@@ -130,8 +130,11 @@ nonisolated enum AttachmentOrigin: Sendable, Equatable {
 
     /// `.server` only for ntfy's attachment route on the server's own origin.
     ///
-    /// The origin is checked by `isSameOrigin(_:as:)`, against
-    /// `ServerSnapshot.serverAddresses`. The path must also be
+    /// The origin is `WebOrigin`'s, so a URL whose port can't be read is never
+    /// the server's (#121, X-bf05050bb9). It's compared with
+    /// `ServerSnapshot.serverAddresses`: the added address, and the `base-url`
+    /// the server reported if it's on the same origin (#49), since ntfy builds
+    /// file URLs from that. The path must also be
     /// `/file/<one segment>` with no query or fragment (#68, F-454885ee7b).
     /// The origin alone let a publisher set `X-Attach` to
     /// `https://<server>/<private-topic>/publish?message=…`: that downloaded
@@ -142,22 +145,11 @@ nonisolated enum AttachmentOrigin: Sendable, Equatable {
     /// (`NtfyServerURL`), so nothing real fails this check. Anything that does
     /// is still one tap away, without credentials.
     static func of(_ url: URL, serverAddresses: [String]) -> AttachmentOrigin {
-        if isFileRoute(url), serverAddresses.contains(where: { isSameOrigin(url, as: $0) }) {
+        if isFileRoute(url), let origin = WebOrigin(url),
+           serverAddresses.contains(where: { origin.isSame(as: WebOrigin($0)) }) {
             return .server
         }
-        return .external(host: url.shownHost ?? url.absoluteString)
-    }
-
-    /// Whether `url` has the scheme, host and port of `address`: the address
-    /// the server was added under, or the `base-url` it reported, since ntfy
-    /// builds file URLs from `base-url`. Callers pass addresses from
-    /// `ServerSnapshot.serverAddresses`, which drops a reported `base-url` on
-    /// another origin (#49). Exact, not a suffix match:
-    /// `files.ntfy.example` isn't `ntfy.example`. Also the comparison
-    /// `SameOriginRedirect` uses, which is about origins and not paths.
-    static func isSameOrigin(_ url: URL, as address: String) -> Bool {
-        guard let server = URL(string: address).map(Authority.init), server.host != nil else { return false }
-        return server == Authority(url)
+        return .external(host: url.shownDestination ?? url.absoluteString)
     }
 
     /// `/file/<segment>` exactly, as ntfy's router matches it (case-sensitive),
@@ -175,22 +167,6 @@ nonisolated enum AttachmentOrigin: Sendable, Equatable {
         guard !segment.isEmpty, !segment.contains("/"), !segment.contains("%"),
               segment != ".", segment != ".." else { return false }
         return true
-    }
-
-    private struct Authority: Equatable {
-        let scheme: String?
-        let host: String?
-        let port: Int?
-
-        init(_ url: URL) {
-            scheme = url.scheme?.lowercased()
-            // Case-insensitive, and a rooted FQDN's trailing dot is the same
-            // name (Pondscroll's `FaviconLoader.matches`).
-            var host = url.host(percentEncoded: false)?.lowercased()
-            if host?.hasSuffix(".") == true { host?.removeLast() }
-            self.host = host
-            port = url.port ?? (scheme == "https" ? 443 : scheme == "http" ? 80 : nil)
-        }
     }
 }
 

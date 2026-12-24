@@ -51,6 +51,28 @@ nonisolated struct AddServerForm: Equatable, Sendable {
         }
     }
 
+    /// What a typed address may have before `destination` spells it out: about
+    /// what the field shows on an iPhone at the usual text sizes.
+    static let plainAddressLength = 24
+
+    /// Where Test Connection and Add send the sign-in, when the address field
+    /// alone might not show it, otherwise nil (#121).
+    ///
+    /// The field is one line and shows only a long address's beginning, so a
+    /// link to `ntfy.example.com.….evil.example` looked like the reader's own
+    /// server above the sign-in fields (X-fbc5a0268c). Always there for a
+    /// link, since its sender chose the address. For one typed or pasted into
+    /// the field, only when it's long or goes somewhere it doesn't say, such
+    /// as an international name.
+    var destination: WebOrigin? {
+        guard let origin = (try? NtfyServerURL(address))?.origin else { return nil }
+        var typed = address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if typed.hasPrefix("https://") { typed.removeFirst("https://".count) }
+        if typed.hasSuffix("/") { typed.removeLast() }
+        // origin-rule: whether the field already says it, not whose server it is
+        return link == nil && typed == origin.shown && typed.count <= Self.plainAddressLength ? nil : origin
+    }
+
     /// Takes a pasted link's server and topic (#14).
     ///
     /// A sign-in belongs to the address it was typed for, so a link to any
