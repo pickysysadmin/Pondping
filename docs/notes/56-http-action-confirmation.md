@@ -203,7 +203,8 @@ own sheet (2026-12-23), at every size and on every platform
 
 Could the second tap of a quick double tap on an action's button press **Send
 Request** as the sheet arrives? The button ignores a press while the sheet
-scrolls, and nothing in the app ignores one while the sheet is presented.
+scrolls. Until the Mac's guard (below), nothing in the app ignored one while the
+sheet was presented.
 
 **On iOS and iPadOS the system does.** No code was changed. Measured on the iOS
 27.3 simulators, iPhone 17 and iPad Pro 11-inch. The sheet was in place
@@ -241,10 +242,51 @@ than the system does would be a new rule.
 
 Not measured: a physical device, and Reduce Motion's cross-fade.
 
-**The Mac is not tested yet** (#129 stays open for it).
-`testAQuickDoubleClickOnAnActionSendsNothing` moves the action under **Send
-Request** with blank lines in the fixture and posts real clicks. It needs
-someone at the Mac, and the test runner needs Accessibility permission.
+### On the Mac it could, and a guard stops it
+
+Tested 2026-12-24 on macOS 27.3 with real clicks, in one run
+of ten pauses between them:
+
+| Pause | Without the guard | With it |
+|---|---|---|
+| 0 and 0.03 s | nothing sent | nothing sent |
+| 0.08 to 0.5 s, all eight | **sent** | nothing sent |
+| the control, 2 s after the sheet | | sent, as it should |
+
+A pause of 0.08 s is about 0.12 s from press to press, an ordinary double click.
+
+**Why.** A sheet takes about 0.34 s to be in place. The app handles no events
+meanwhile, and the Mac holds a click and delivers it once the sheet is there
+(measured with a small app outside the project).
+
+**The guard** (`ArrivingClicksIgnored` in `HTTPActionSheet.swift`, Mac only):
+**Send Request** takes no click until 0.4 s plus the reader's
+`NSEvent.doubleClickInterval` after the sheet appears, 0.9 s at the usual
+setting. Both, because the interval can be set shorter than the animation.
+
+- **Hit testing is off, rather than the button disabled.** A press that starts
+  too early never reaches the button, so letting go of it later sends nothing.
+  A press through accessibility, as VoiceOver makes, still works at once.
+- **It's dimmed meanwhile**, so a reader with a slow double-click setting sees
+  why a click does nothing.
+- **iOS is left as it is**, because the system already drops those touches.
+
+`testAQuickDoubleClickOnAnActionSendsNothing` does it with real clicks, at every
+gap in one run. It needs someone at the Mac, and the test runner needs
+Accessibility permission. `HTTPActionSheetClickTests` needs neither: it posts
+clicks inside the app, on the same view in a plain window.
+
+**Other places a second click could land** (read in the code, not tried):
+
+- The system's alerts and confirmation dialogs follow the reader's own controls
+  (delete read messages, remove a server or topic, mark all read, critical
+  alerts). A publisher can't move those controls.
+- **A `view` action or link to `ntfy://` can open Subscribe or Add Server** over
+  the message, and the publisher influences where that button sits. Not
+  tried yet: #135.
+
+**Diff review (2026-12-24)**, with the security-audit skill against run 5's
+baseline, by the session that wrote the change: no findings.
 
 ## Tests
 
@@ -263,6 +305,8 @@ someone at the Mac, and the test runner needs Accessibility permission.
   side, wherever it scrolls the sheet to, a button that can be tapped has the
   destination's end above it; a slide from the button sends nothing; Cancel, and
   on the Mac Return and Escape.
+- `HTTPActionSheetClickTests`, Mac only, tagged I19: a click as the sheet arrives,
+  a press let go of late, a click after that, and an accessibility press.
 - `AccessibilityTests` audits the sheet with the main screens. On the Mac the
   audit fails the contrast of the two boxes, which measure 5.9:1 and 12:1 in its
   own screenshot, so they're listed as pixel-checked.

@@ -23,6 +23,9 @@ import SwiftUI
 /// reader scrolls, and a finger that rests on it for a tenth of a second,
 /// slides and lifts counted as a tap, though the sheet moved under it (seen on
 /// iOS 27.3). The system cancels that only where the sheet can still scroll.
+///
+/// **On the Mac, the second click of a double click isn't one either** (#129):
+/// see `ArrivingClicksIgnored`.
 struct HTTPActionSheet: View {
 
     let request: HTTPActionRequest
@@ -65,6 +68,9 @@ struct HTTPActionSheet: View {
                         }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.large)
+                        #if os(macOS)
+                        .modifier(ArrivingClicksIgnored())
+                        #endif
                         .accessibilityIdentifier("detail.action.confirm")
                     }
                 }
@@ -110,3 +116,40 @@ struct HTTPActionSheet: View {
         .accessibilityElement(children: .combine)
     }
 }
+
+#if os(macOS)
+/// Keeps **Send Request** from taking a click until the sheet has settled and
+/// a double click that began on the action's button must be over (#129).
+///
+/// The Mac holds a click made while a sheet arrives and delivers it once it's
+/// there, so an ordinary double click, 0.12 s from press to press, sent the
+/// request. iOS drops those touches itself
+/// (`docs/notes/56-http-action-confirmation.md`).
+///
+/// **Hit testing, not `disabled` or a check in the action.** A press that
+/// starts too early never reaches the button, so letting go of it later does
+/// nothing. VoiceOver, Switch Control and the keyboard don't click, so they
+/// aren't held up. The button is dimmed meanwhile, because the reader can set
+/// a double-click interval of several seconds.
+struct ArrivingClicksIgnored: ViewModifier {
+
+    /// Longer than the sheet takes to arrive: 0.34 s on macOS 27.3. Added to
+    /// the interval, which can be set shorter than the animation.
+    static let arrival: TimeInterval = 0.4
+
+    @State private var takesClicks = false
+
+    func body(content: Content) -> some View {
+        content
+            .allowsHitTesting(takesClicks)
+            .opacity(takesClicks ? 1 : 0.5)
+            .task {
+                // network-rule: the reader's own system setting and a constant, nothing from a server.
+                let wait = Duration.seconds(Self.arrival + NSEvent.doubleClickInterval)
+                // Cancelled only when the sheet has gone.
+                guard (try? await Task.sleep(for: wait)) != nil else { return }
+                takesClicks = true
+            }
+    }
+}
+#endif

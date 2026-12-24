@@ -422,7 +422,8 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     never cut short (#130). The confirmation is the app's own sheet: the path and the action's label, then the
     destination, then Send Request, which isn't pinned, isn't the default button and has nothing between it and
     the destination, so the destination's end is on screen whenever the button can be tapped, and a press that
-    moves the sheet doesn't send. The whole action is refused, with no button, for any other method, a header name that isn't
+    moves the sheet doesn't send. On the Mac a click that starts before the sheet has settled and the reader's
+    double-click interval has passed doesn't send either; iOS drops those touches itself (#129). The whole action is refused, with no button, for any other method, a header name that isn't
     an HTTP token, two names that differ only in case, a value holding a control byte other than a tab (CR, LF and
     NUL, #122; the rest and DEL, whose header HTTP/2 would leave out, #130), a `Host`,
     `Content-Length`, `Transfer-Encoding` or `Connection` header (#122), or a method override header by a known
@@ -435,7 +436,7 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     `Pondping/Networking/BoundedRead.swift` `boundedData`; `Pondping/Features/Messages/MessageText.swift`
     `HTTPActionRequest.init`, `allows`, `refusedHeaders`, `asAServerMayReadIt`, `destination`, `shownPath`,
     `urlRequest`, `asSent`;
-    `Pondping/Features/Messages/HTTPActionSheet.swift` `HTTPActionSheet`;
+    `Pondping/Features/Messages/HTTPActionSheet.swift` `HTTPActionSheet`, `ArrivingClicksIgnored`;
     `scripts/check-threat-model.sh` fails on a `sendHTTPAction` call without a `// tap-rule:` reason.
   - I20 `view` and `click` URLs (any scheme, by design: a tap is the reader's
     consent, as in ntfy's own clients) open through the system only on a reader's tap, and a notification's

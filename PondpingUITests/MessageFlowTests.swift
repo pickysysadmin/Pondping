@@ -49,6 +49,7 @@ nonisolated final class MessageFlowTests: XCTestCase {
     }
 
     #if os(macOS)
+    // THREAT-MODEL I19
     /// The second click of a double click on an action mustn't press **Send
     /// Request** as the sheet arrives (#129). The action is moved under where
     /// the button will be, then double clicked with several gaps.
@@ -74,7 +75,8 @@ nonisolated final class MessageFlowTests: XCTestCase {
         XCTAssertGreaterThan(lineHeight, 0, "the lines should move the action down")
         app.terminate()
 
-        app = actionDetail(lines: max(0, Int(((target.midY - first.midY) / lineHeight).rounded())))
+        let lines = max(0, Int(((target.midY - first.midY) / lineHeight).rounded()))
+        app = actionDetail(lines: lines)
         let action = UITest.element("detail.action.1", in: app)
         let send = UITest.element("detail.action.confirm", in: app)
         let cancel = UITest.element("detail.action.cancel", in: app)
@@ -85,17 +87,27 @@ nonisolated final class MessageFlowTests: XCTestCase {
         let point = CGPoint(x: overlap.midX, y: overlap.midY)
         attach(app, "double-click-action-under-send")
 
+        // Every gap runs, so one run shows the whole range. The status is
+        // looked for before the sheet, which has closed if a click sent.
+        var sent: [Double] = []
         for gap in [0, 0.03, 0.08, 0.12, 0.16, 0.2, 0.25, 0.3, 0.4, 0.5] {
             click(at: point, state: 1)
             usleep(useconds_t(gap * 1_000_000))
             click(at: point, state: 2)
+            if status.waitForExistence(timeout: 2) {
+                sent.append(gap)
+                // The status stays, so the next gap needs a fresh page.
+                app.terminate()
+                app = actionDetail(lines: lines)
+                continue
+            }
             XCTAssertTrue(cancel.waitForExistence(timeout: 5),
                           "no sheet: give PondpingUITests-Runner Accessibility permission in System Settings")
-            XCTAssertFalse(status.waitForExistence(timeout: 2), "a double click with a \(gap) s gap sent the request")
             XCTAssertTrue(send.exists, "a \(gap) s gap")
             cancel.click()
             XCTAssertTrue(send.waitForNonExistence(timeout: 5))
         }
+        XCTAssertEqual(sent, [], "double clicks with these gaps, in seconds, sent the request")
 
         // The control: the same click, once the sheet has arrived, does send.
         // Without this, clicks that miss would pass everything above.
