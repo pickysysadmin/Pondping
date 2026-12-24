@@ -329,7 +329,7 @@ but that a tap alone sends nothing rested on a `tap-rule` comment. `MessageFlowT
 | 47, 64, 72 | A slow server delays no other, and refresh shares its time (#114) | Pinned: `ServerLanesTests`, `ServerTimeTests`, `HostileServerTests`, `SettledValuesTests` |
 | 49 | Deleted messages stay deleted | Pinned: `TombstoneLifecycleTests` |
 | 50 | A cutoff for each topic, in pages | Pinned: `MarkAllReadBoundsTests` |
-| 51, 63 | Moving relays, and a slow relay | Pinned: `PushRegistrarTests`, `SlowRelayTests` |
+| 51, 63, 81 | Moving relays, a slow relay, and a record for each | Pinned: `PushRegistrarTests`, `SlowRelayTests`, `RelayRecordsTests` |
 | 52, 59 | Reordered text and shown hosts | Pinned: `ReorderedTextTests`, `NtfyServerTests`, `AttachmentStatusTextTests` |
 | 56 | An `http` action does what its confirmation says | Pinned: `MessageTextTests` |
 | 60 | Late events don't override newer ones | Pinned: `SequenceOrderTests`, `AppWiringTests` |

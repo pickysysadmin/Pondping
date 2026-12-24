@@ -79,7 +79,8 @@ NSE: store the message, rewrite the notification, set the badge
   `63-slow-relay.md`). Since #85 the `DELETE` is
   queued and saved until the old relay answers 2xx, a `PUT` waiting to retry stops when
   the URL moves, and a `PUT` the old relay accepts after the move is followed by a
-  `DELETE` (`51-relay-moves.md`).
+  `DELETE` (`51-relay-moves.md`). Since #125 what each relay may hold is one saved record
+  (`81-relay-records.md`).
 - **Retries.** `429` and `5xx` are retried after 5 s, 30 s and 120 s, or after
   `Retry-After` when it's longer (capped at 300 s). Any other `4xx` isn't retried and
   shows in Settings, since the relay says it's a bug.
@@ -91,18 +92,19 @@ NSE: store the message, rewrite the notification, set the badge
   `503 unavailable` (Relay#12) and a `503` with no JSON (a proxy) stay `.unavailable`
   and keep the retries.
   - **Waiting it out.** The registrar keeps `now + Retry-After` (capped at a day; 00:00
-    UTC without one) in memory and sends nothing to that relay before then: a store
+    UTC without one) and sends nothing to that relay before then: a store
     change or push check would only get another `503`. Moving to another relay still
     sends. Once the time has passed, `retryIfDue()` sends again when the app comes to
     the front (`AppEnvironment.didBecomeActive`) or background refresh runs
     (`keepFresh`, which goes ahead even if the registration is fresh). No timer is kept
-    for a reset hours away. The wait isn't saved, because a relaunch sends anyway.
+    for a reset hours away. Since #125 the wait is saved, for background launches. A launch
+    that gets a token sends anyway (`81-relay-records.md`).
   - **What's shown.** `.atCapacity(stillRegistered:retryAt:)`, not a failure, with the
     reset in the reader's own time: "The relay is at capacity today. Notifications keep
     working, and Pondping will try again after 4:00 PM." ("tomorrow after …" when it
-    falls on their next day). `stillRegistered` is true when this session's accepted
-    registration covers every hash that would be sent, or, with none this session, one
-    was accepted inside the relay's 60-day expiry (`lastRegisteredKey`). Otherwise:
+    falls on their next day). `stillRegistered` is true when the last registration
+    this relay accepted is inside its 60-day expiry and covers every hash that would be
+    sent (saved per relay since #125). Otherwise:
     "…, so new topics won't get notifications yet." The push check shows the same text.
   - **No "relaunch to retry" instruction.** Readers usually have nothing to do, because
     the existing registration keeps working, and on iPhone switching away and back

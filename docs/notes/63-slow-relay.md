@@ -39,12 +39,13 @@ This changes two decisions from #85 (`51-relay-moves.md`). Eric approved both on
   relay: a `DELETE` isn't sent while a `PUT` to that relay is under way, and a `PUT` waits for
   a `DELETE` to that relay to end. Otherwise moving back could unregister the relay in use.
 - **Moving ends the old relay's retry wait.** A `PUT` already sent isn't cancelled, since the
-  relay may have applied it, so a move can still wait up to 30 s for its answer.
+  relay may have applied it, so a move can still wait up to 30 s for its answer. Until #125 it
+  then also waited out that answer's `Retry-After`.
 - **A failed `DELETE` always waits 15 minutes**, even after `Retry-After: 0`.
 - **A `DELETE` names the token that relay was sent.** It used the current one, so after APNs
   replaced the token, the old relay learned the new one and kept the old one registered.
   - The tokens sent to the relay in use are saved in the app's preferences
-    (`push.sentTokens`), and move into the queue with the relay's URL.
+    (in that relay's record since #125, `81-relay-records.md`).
   - They're saved before the `PUT` goes out, because its answer may be lost. More than one is
     kept only until a `PUT` is accepted.
   - A relay that was never sent a token gets no `DELETE`.
@@ -61,7 +62,8 @@ going back to the earlier set was skipped as unchanged.
   `retryIfDue` sends, and no set counts as unchanged.
 - **Another `4xx` doesn't set it.** The relay calls that a bug, and would answer the same each
   time the app came to the front.
-- It isn't saved, because a launch always sends.
+- It wasn't saved, because a launch always sends. An iOS background launch doesn't, so it's
+  saved since #125 (`81-relay-records.md`).
 
 ## Tests
 

@@ -461,7 +461,7 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
 - sinks: Keychain reads and writes.
 
 ### S7 Relay registration and push health check
-- paths: `Pondping/Push/RelayClient.swift`, `Pondping/Push/PushRegistrar.swift`, `Pondping/Push/PushHealthCheck.swift`, `Pondping/Push/RelayTargets.swift`, `Pondping/Features/Settings/*.swift`
+- paths: `Pondping/Push/RelayClient.swift`, `Pondping/Push/PushRegistrar.swift`, `Pondping/Push/RelayRecords.swift`, `Pondping/Push/PushHealthCheck.swift`, `Pondping/Push/RelayTargets.swift`, `Pondping/Features/Settings/*.swift`
 - reached by: P3, P7
 - input: relay responses (status, `Retry-After`); the relay URL the reader sets in Settings
 - invariants:
@@ -474,9 +474,18 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     `Pondping/Networking/NtfyServer.swift` `NtfyTopicHash.hash`, `isNtfySH` (#85: ntfy.sh by host, in any
     spelling).
   - I26a A `DELETE` to a relay carries only a device token that relay was already sent in a `PUT`; a relay
-    never sent one gets no `DELETE` (#102). The tokens sent are kept in the app's own preferences: the
-    relay in use's while it's in use, an old relay's until its `DELETE` is settled or 60 days pass.
-    Enforced: `Pondping/Push/PushRegistrar.swift` `SentTokens`, `PendingUnregister`, `queueUnregister`.
+    never sent one gets no `DELETE` (#102). The tokens a relay was sent are saved in its own record before the
+    `PUT` goes out, in the app's own preferences. Moves in any order, a new token or a relaunch don't lose them
+    (#125): the relay in use's stay while it's in use, an old relay's until its `DELETE` is settled or 60 days
+    pass, seen twice a day apart in case the clock is wrong. At most 8 old relays are kept, with 4 tokens each.
+    Enforced: `Pondping/Push/RelayRecords.swift` `RelayRecord`, `settle`, `willRegister`, `importOldFormat`,
+    `isSameRelay`; `Pondping/Push/PushRegistrar.swift` `nextUnregister`, `register`.
+  - I26b A change to the topics that the relay in use hasn't accepted, a removal above all, is sent by the next
+    launch, return to the front or background refresh, also after the process ended (#125). Only a launch sends
+    before the end of a capacity wait (#37). One the relay called a bug isn't owed (#102): the next launch
+    sends it, a background one included, and so does a refresh with no success in 7 days. Enforced:
+    `Pondping/Push/PushRegistrar.swift` `needsRegistration`, `retryIfDue`; `Pondping/Push/RelayRecords.swift`
+    `isSendOwed`, `willRegister`.
   - I27 Relay requests use an ephemeral session with no cookies, cache or credential storage (#97), to an `http`/`https` URL with no
     user info, query or fragment. Enforced: `Pondping/Push/RelayClient.swift` `session`, `normalizedURL`.
 - sinks: `PUT` and `DELETE /v1/registrations` on the relay.

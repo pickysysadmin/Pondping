@@ -138,8 +138,9 @@ Written 2026-11-29. Builds on #8's deep link (`07-last-read.md`) and #12's push
 - **macOS:** `NSBackgroundActivityScheduler` every 30 minutes, which skips the poll
   while the live streams are up.
 - **The relay's 60-day expiry.** `PushRegistrar.keepFresh` re-registers only when the
-  last accepted registration is **more than 7 days old** (`push.lastRegisteredAt` in
-  `.standard`). Sending on every refresh would spend the shared relay's request budget
+  last accepted registration is **more than 7 days old**, or, since #125, when the relay
+  may hold something other than what's wanted (`81-relay-records.md`). Sending on every
+  refresh would spend the shared relay's request budget
   (#20) for nothing. A background launch has no token, so it calls
   `registerForRemoteNotifications`. The token's arrival sends the registration, and
   `keepFresh` waits up to 10 s for it. The refresh itself moves on after 10 s (#102).

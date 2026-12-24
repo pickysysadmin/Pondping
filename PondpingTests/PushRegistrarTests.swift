@@ -308,7 +308,7 @@ struct PushRegistrarTests {
         let storage = InMemorySettingsStore()
         let clock = Clock()
         storage.setDouble(clock.now.addingTimeInterval(-PushRegistrar.staleAfter * 2).timeIntervalSince1970,
-                          forKey: PushRegistrar.lastRegisteredKey)
+                          forKey: RelayRecords.OldKey.lastRegisteredAt)
         let registrar = clockedRegistrar(clock, storage: storage)
         await registrar.didRegister(deviceToken: Self.token)
         #expect(registrar.status == .atCapacity(stillRegistered: true, retryAt: clock.now.addingTimeInterval(3600)))
@@ -356,7 +356,7 @@ struct PushRegistrarTests {
         let registrar = registrar(relayURL: { current })
         await registrar.didRegister(deviceToken: Self.token)
         current = URL(string: "https://own-relay.example.org")!
-        await registrar.relayURLDidChange(from: Self.relay)
+        await registrar.relayURLDidChange()
         #expect(StubURLProtocol.requests.last?.url.host() == "own-relay.example.org")
         #expect(registrar.status == .registered(topicCount: 1))
     }
@@ -439,7 +439,7 @@ struct PushRegistrarTests {
         await registrar.didRegister(deviceToken: Self.token)
 
         current = URL(string: "https://own-relay.example.org")!
-        await registrar.relayURLDidChange(from: Self.relay)
+        await registrar.relayURLDidChange()
         await registrar.waitForUnregisters()
 
         let requests = StubURLProtocol.requests.map { "\($0.method) \($0.url.host() ?? "")" }
@@ -467,9 +467,8 @@ struct PushRegistrarTests {
 
         /// What Settings does: save the new URL, then tell the registrar.
         func move(to url: URL) async {
-            let old = self.url
             self.url = url
-            await registrar?.relayURLDidChange(from: old)
+            await registrar?.relayURLDidChange()
             await registrar?.waitForUnregisters()
         }
     }
@@ -510,7 +509,7 @@ struct PushRegistrarTests {
         await first.didRegister(deviceToken: Self.token)
         await setting.move(to: Self.newRelay)
         #expect(log() == ["PUT relay.example.com", "PUT own-relay.example.org", "DELETE relay.example.com"])
-        #expect(storage.string(forKey: PushRegistrar.pendingUnregistersKey) != nil)
+        #expect(RelayRecordsTests.oldRelays(storage) == ["relay.example.com"])
 
         // A store change inside the retry delay doesn't send it again.
         _ = try? await store.addSubscription(topic: "backups", serverID: server.id)
@@ -522,7 +521,7 @@ struct PushRegistrarTests {
         await second.didRegister(deviceToken: Self.token)
         await second.waitForUnregisters()
         #expect(log().suffix(2) == ["PUT own-relay.example.org", "DELETE relay.example.com"])
-        #expect(storage.string(forKey: PushRegistrar.pendingUnregistersKey) == nil, "forgotten after a 2xx")
+        #expect(RelayRecordsTests.oldRelays(storage).isEmpty, "forgotten after a 2xx")
 
         // And the one after sends no DELETE at all.
         let third = registrar(setting, storage: storage)
@@ -599,19 +598,23 @@ struct PushRegistrarTests {
         let first = registrar(setting, storage: storage, now: { clock.now })
         await first.didRegister(deviceToken: Self.token)
         await setting.move(to: Self.newRelay)
-        #expect(storage.string(forKey: PushRegistrar.pendingUnregistersKey) == nil, "a 400 isn't retried")
+        #expect(RelayRecordsTests.oldRelays(storage).isEmpty, "a 400 isn't retried")
 
         // Queued with no token, then the token comes after the old relay
         // forgot the device on its own.
         StubURLProtocol.install { _ in .status(204) }
         let later = registrar(setting, storage: storage, now: { clock.now })
         await setting.move(to: Self.relay)
-        #expect(storage.string(forKey: PushRegistrar.pendingUnregistersKey) != nil, "queued, with no token yet")
+        #expect(RelayRecordsTests.oldRelays(storage) == ["own-relay.example.org"], "queued, with no token yet")
         clock.now = clock.now.addingTimeInterval(PushRegistrar.relayExpiry + 1)
         await later.didRegister(deviceToken: Self.token)
         await later.waitForUnregisters()
         #expect(log() == ["PUT relay.example.com"])
-        #expect(storage.string(forKey: PushRegistrar.pendingUnregistersKey) == nil)
+        // A day later, in case it was the clock (#125).
+        clock.now = clock.now.addingTimeInterval(RelayRecords.expiryConfirmation)
+        await later.storeDidChange()
+        #expect(log() == ["PUT relay.example.com"])
+        #expect(RelayRecordsTests.oldRelays(storage).isEmpty)
     }
 
     @Test("X-8b8de2daa5: a PUT waiting to retry isn't sent to the old relay after the move (#85)")

@@ -295,6 +295,9 @@ final class AppEnvironment {
             ?? PushRegistrar(subscriptions: store, relayURL: { settings.relayURL }, storage: storage)
         let usesRelay = pushEnabled || makePush != nil
         self.usesRelay = usesRelay
+        // The empty store that stands in for one that won't open has no topics,
+        // which a background refresh would take for a change to send (#125).
+        let refreshesRelay = usesRelay && failure == nil
         // Falls back to the app's own suite if the App Group won't open. The
         // extension can't read that, so its topics are never critical: the
         // safe way to fail.
@@ -475,7 +478,7 @@ final class AppEnvironment {
             // would use the time the downloads below need. What it hasn't
             // finished by then carries on beside them.
             .leaving(.relay, atMost: BackgroundRefresh.relayLimit) {
-                guard usesRelay else { return }
+                guard refreshesRelay else { return }
                 if pushEnabled { PushTokenBroker.shared.listen(Self.tokenHandler(push)) }
                 await push.keepFresh(registerForRemote: {
                     if pushEnabled { AppDelegate.registerForRemoteNotifications() }
@@ -856,9 +859,9 @@ final class AppEnvironment {
     }
 
     /// The relay URL setting was saved.
-    func relayURLDidChange(from oldURL: URL) async {
+    func relayURLDidChange() async {
         guard isPushEnabled else { return }
-        await push.relayURLDidChange(from: oldURL)
+        await push.relayURLDidChange()
     }
 
     /// The badge again after a read-state change in the app (#16). Sync's

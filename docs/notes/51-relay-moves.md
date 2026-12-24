@@ -7,6 +7,9 @@ Principle 1 allows. All three were confirmed against the code before fixing.
 relay's `DELETE`, `DELETE`s run beside registrations instead of inside `pass`, and each one
 names the token that relay was sent. The text below is updated where it differed.
 
+**Changed by #125** (`81-relay-records.md`): `pendingUnregisters` and the tokens sent are now one saved
+record per relay. The rules below still hold, except where they say so.
+
 ## The old relay forgets the device (X-068b3e2c25, X-8b8de2daa5)
 
 `docs/notes/11-push.md` promised that changing the relay URL sends `DELETE` to the old
@@ -32,17 +35,17 @@ relay first, then `PUT` to the new one. That broke in three cases:
   arrival (`didRegister`) forces a pass that sends it.
 - **Kept until a 2xx.** The relay answers `204` for an unknown token too (its
   `docs/API.md`), so a 2xx always means done. On a retryable error (`429`, `5xx`,
-  transport) the entry waits `unregisterRetryDelay` (15 minutes, in memory) before a store
+  transport) the entry waits `unregisterRetryDelay` (15 minutes, saved since #125) before a store
   change sends it again, so a dead relay doesn't get a request per arriving message. On
   `over_capacity` it waits for `Retry-After`, as registrations do (#37). A launch, the
   token's arrival, and `retryIfDue` when the app comes to the front or background refresh
   runs all try again once the wait is over.
 - **Dropped when it can't help.** Another `4xx` means the relay calls the request a bug, so
   it won't take it later either. An entry older than the relay's 60-day expiry is dropped
-  without a request, since the relay has forgotten the device by itself. At most 8 are
-  kept, oldest dropped first.
-- **Moving back never deletes the relay in use.** Queuing a URL removes the current relay
-  from the list, and `pass` drops any entry equal to the current relay before sending.
+  without a request, since the relay has forgotten the device by itself (since #125, once it
+  still looks so a day later). At most 8 are kept, oldest dropped first.
+- **Moving back never deletes the relay in use.** Its entries were removed from the list, and
+  their tokens with them, so another move away sent no `DELETE`. Since #125 it keeps them.
 - **A pass stops when the URL moves under it.** Before each attempt, `pass` returns if
   `relayURL()` no longer equals the URL it started with. `relayURLDidChange` has already
   set `needsAnotherPass`, so the next pass sends the `PUT` to the new relay, and the

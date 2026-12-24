@@ -466,7 +466,7 @@ struct SettingsView: View {
         relayURLDraft = url.absoluteString
         guard url != old else { return }
         environment.settings.relayURL = url
-        Task { await environment.relayURLDidChange(from: old) }
+        Task { await environment.relayURLDidChange() }
     }
 
     // MARK: - Storage

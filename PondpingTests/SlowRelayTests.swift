@@ -51,7 +51,8 @@ struct SlowRelayTests {
 
     private func registrar(
         _ store: SwiftDataStore, setting: Setting = Setting(), storage: InMemorySettingsStore? = nil,
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { _ in }
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { _ in },
+        now: @escaping () -> Date = Date.init
     ) -> PushRegistrar {
         let session = StubURLProtocol.makeSession()
         return PushRegistrar(
@@ -59,7 +60,8 @@ struct SlowRelayTests {
             relayURL: { setting.url },
             makeClient: { RelayClient(baseURL: $0, session: session) },
             sleep: sleep,
-            storage: storage
+            storage: storage,
+            now: now
         )
     }
 
@@ -79,9 +81,9 @@ struct SlowRelayTests {
         return try await store.addSubscription(topic: name, serverID: server.id)
     }
 
-    private func environment(_ wait: RetryWait) throws -> AppEnvironment {
+    private func environment(_ wait: RetryWait, now: @escaping () -> Date = Date.init) throws -> AppEnvironment {
         return AppEnvironment(location: .inMemory, defaultsSuite: "ca.pickysysadmin.Pondping.slowRelayTests", makePush: { store in
-            self.registrar(store, sleep: { try await wait($0) })
+            self.registrar(store, sleep: { try await wait($0) }, now: now)
         })
     }
 
@@ -148,12 +150,14 @@ struct SlowRelayTests {
         let answer = Answer(.status(204))
         StubURLProtocol.install { _ in answer.exchange }
         let wait = RetryWait()
-        let environment = try environment(wait)
+        var clock = Date.now
+        let environment = try environment(wait, now: { clock })
         try await subscribe(environment.store)
         await environment.push.didRegister(deviceToken: Self.token)
         answer.exchange = Self.tooMany
 
-        // No storage, so the registration counts as stale and is sent.
+        // Stale, so it's sent.
+        clock = clock.addingTimeInterval(PushRegistrar.staleAfter + 1)
         await environment.backgroundRefresh.run()
 
         #expect(wait.isWaiting, "the refresh waited for the relay")
@@ -206,7 +210,7 @@ struct SlowRelayTests {
         #expect(await eventually { wait.isWaiting })
 
         setting.url = Self.newRelay
-        await registrar.relayURLDidChange(from: Self.relay)
+        await registrar.relayURLDidChange()
         await running.value
 
         #expect(wait.finished.count == 0)
@@ -224,7 +228,7 @@ struct SlowRelayTests {
         await registrar.didRegister(deviceToken: Self.token)
         let start = ContinuousClock.now
         setting.url = Self.newRelay
-        await registrar.relayURLDidChange(from: Self.relay)
+        await registrar.relayURLDidChange()
         #expect(log().prefix(2) == ["PUT relay.example.com", "PUT own-relay.example.org"])
         #expect(await eventually { log().last == "DELETE relay.example.com" })
 
@@ -244,11 +248,11 @@ struct SlowRelayTests {
         let registrar = registrar(try await subscribedStore(), setting: setting)
         await registrar.didRegister(deviceToken: Self.token)
         setting.url = Self.newRelay
-        await registrar.relayURLDidChange(from: Self.relay)
+        await registrar.relayURLDidChange()
         #expect(await eventually { log().last == "DELETE relay.example.com" })
 
         setting.url = Self.relay
-        let back = Task { await registrar.relayURLDidChange(from: Self.newRelay) }
+        let back = Task { await registrar.relayURLDidChange() }
         try await Task.sleep(for: .milliseconds(300))
         #expect(log().last == "DELETE relay.example.com", "the PUT overtook the DELETE")
         back.cancel()
@@ -264,7 +268,7 @@ struct SlowRelayTests {
         let registrar = registrar(try await subscribedStore(), setting: setting)
         await registrar.didRegister(deviceToken: Self.token)
         setting.url = Self.newRelay
-        await registrar.relayURLDidChange(from: Self.relay)
+        await registrar.relayURLDidChange()
         try await Task.sleep(for: .milliseconds(300))
         #expect(log().filter { $0.hasPrefix("DELETE") }.count == 1)
     }
@@ -279,7 +283,7 @@ struct SlowRelayTests {
         let first = registrar(store, setting: setting, storage: storage)
         await first.didRegister(deviceToken: Self.token)
         setting.url = Self.newRelay
-        await first.relayURLDidChange(from: Self.relay)
+        await first.relayURLDidChange()
         await first.waitForUnregisters()
 
         // APNs gives a new token at the next launch.
@@ -291,7 +295,7 @@ struct SlowRelayTests {
         #expect(log() == ["PUT own-relay.example.org", "DELETE relay.example.com"])
         #expect(try bodies("PUT").map(\.token) == [Self.newToken.hexString])
         #expect(try bodies("DELETE").map(\.token) == [Self.token.hexString])
-        #expect(storage.string(forKey: PushRegistrar.pendingUnregistersKey) == nil)
+        #expect(RelayRecordsTests.oldRelays(storage).isEmpty)
     }
 
     // THREAT-MODEL I26a
@@ -300,11 +304,11 @@ struct SlowRelayTests {
         StubURLProtocol.install { _ in .status(204) }
         let setting = Setting()
         let storage = InMemorySettingsStore(strings: [
-            PushRegistrar.pendingUnregistersKey: #"[{"url":"https://older.example.com","since":800000000}]"#,
+            RelayRecords.OldKey.pendingUnregisters: #"[{"url":"https://older.example.com","since":800000000}]"#,
         ])
         let registrar = registrar(try await subscribedStore(), setting: setting, storage: storage)
         setting.url = Self.newRelay
-        await registrar.relayURLDidChange(from: Self.relay)
+        await registrar.relayURLDidChange()
         await registrar.didRegister(deviceToken: Self.token)
         await registrar.waitForUnregisters()
         #expect(log() == ["PUT own-relay.example.org"])
