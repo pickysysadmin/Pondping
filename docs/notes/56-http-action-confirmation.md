@@ -46,15 +46,16 @@ The whole action is now refused for:
   anywhere, a colon, a control character, anything not ASCII;
 - two names that differ only in case. `URLRequest` keeps one, and which depends
   on the dictionary's order;
-- CR, LF or NUL in a value, looked for in the bytes, because Swift reads CR LF as
-  one character that equals neither;
+- a control byte other than a tab in a value: CR, LF and NUL since #122, the
+  rest and DEL since #130 (below). Looked for in the bytes, because Swift reads
+  CR LF as one character that equals neither;
 - `Host`, `Content-Length`, `Transfer-Encoding` or `Connection`. A publisher who
   set `Connection: close` loses the button. `Host` used to be dropped and the
   rest sent; #122 reverses that;
 - a method override header (#129, below).
 
-Every other header is sent as is, the publisher's `Authorization` and `Cookie`
-included.
+Every other header is sent, its value as UTF-8 (#130, below), the publisher's
+`Authorization` and `Cookie` included.
 
 ## Method override headers (#129)
 
@@ -87,8 +88,68 @@ looks at the header. Nothing looks for that. It would need Eric's decision:
 refusing every body with such a field means parsing bodies in several formats,
 and showing the body is what was decided against for headers.
 
-**Left alone:** CFNetwork cuts a value at its first character outside Latin-1, so
-`✅ done` goes out empty. Nothing is added to the request, and it predates #122.
+## Header values are UTF-8 (#130)
+
+CFNetwork writes a header value as Latin-1 and **cuts it at the first character
+that isn't**: `✅ done` went out empty, and `é` as the one byte
+E9, which ntfy shows as `Caf�`. Nothing told anyone.
+
+`HTTPActionRequest.asSent` now gives `URLRequest` each UTF-8 byte as the Latin-1
+character with its number, so CFNetwork writes the bytes back out unchanged.
+Only the request is encoded: `headers` and the stored action keep the
+publisher's text. The check in `allows` reads `value.utf8`, which is what goes.
+
+**Measured** on the iOS 27.3 simulator and macOS 27.3, with a throwaway probe
+outside the app, over HTTP/1.1 and over TLS with HTTP/2, both identical:
+
+| Value | Before | Now |
+|---|---|---|
+| `✅ done` (`e2 9c 85 20 64 6f 6e 65`) | empty | the eight bytes |
+| `Café` (`43 61 66 c3 a9`) | `43 61 66 e9` | the five bytes |
+| every byte 0x20 to 0x7E and 0x80 to 0xFF, at the start, middle and end | | unchanged |
+| 1 MB over HTTP/1.1 | | whole |
+| 100,000 bytes over HTTP/2 (64,000 passed) | | the request fails and says so; nothing is cut |
+
+The bytes 0x80 to 0x9F, and a last byte of 85 or A0, which Latin-1 reads as a
+line end or a space, aren't touched. A same-origin redirect carries the same
+bytes (the system drops `Authorization` on it, `78-web-origin.md`, and the body
+and `Content-Type` when it turns a `POST` into a `GET`).
+
+**Spaces and tabs at either end of a value are left off.** Over HTTP/1.1
+CFNetwork writes them, and over HTTP/2 it leaves out the whole header of a value
+that has them, so there `"  done "` sent no header at all. They aren't
+part of a value (RFC 9110, 5.5), ntfy trims them, and so does `fetch`.
+
+**Control bytes other than a tab now refuse the action.** Over HTTP/2 CFNetwork
+leaves out the whole header for any of 0x01 to 0x08, 0x0B, 0x0C, 0x0E to 0x1F
+and 0x7F, and the request goes without it. ntfy answers 400 to them over
+HTTP/1.1. The app can't know which protocol a request will use.
+
+**What other clients do** (read in their source on 2026-12-24: ntfy `eb9d1bc`,
+ntfy-android `294b76b`). None sends a character outside ASCII as UTF-8:
+
+- **The web app** (`Notifications.jsx`, `sw.js`) hands the headers to `fetch`,
+  whose values are bytes: `é` goes as E9, and a character above U+00FF throws,
+  so the action fails and says so. (Fetch and Web IDL; the bytes and the trim
+  seen with Node's `fetch`, not in a browser.)
+- **The Android app** (`UserActionWorker.kt`) calls OkHttp's `addHeader`, which
+  takes only a tab and U+0020 to U+007E, so any other value fails the action.
+- **The server** (`server/util.go`, Go's header reader) keeps bytes 0x80 to 0xFF
+  as they are, reads the value as UTF-8, decodes RFC 2047 words and trims it.
+
+**What a server can notice.** One that read these headers as Latin-1, and got
+`é` right from the web app or from Pondping before, now reads `Ã©`. UTF-8 is
+what the publisher wrote and what ntfy reads, so there's no setting for it.
+
+**Left alone:** over HTTP/2 CFNetwork doesn't send `Keep-Alive` or
+`Proxy-Connection`, which HTTP/2 forbids, and a request with `Upgrade` or `TE`
+failed in the probe. They aren't values, and #130 changes no header names.
+
+**Diff review (2026-12-24)**, with the security-audit skill against run 5's
+baseline, by the session that wrote the change: no findings. The new refusal
+takes in the old one and reads the bytes that are sent. A publisher could
+already send any one byte from 0x80 to 0xFF by writing the Latin-1 character,
+so UTF-8 sequences give no new bytes.
 
 ## What the confirmation shows (F-0b6e4b9cc9, F-cce0d298c3)
 
@@ -191,7 +252,13 @@ someone at the Mac, and the test runner needs Accessibility permission.
   `x_6836ee2aec_*`, `f_0b6e4b9cc9_*`, `f_cce0d298c3_longHost`, `unclearOrigin`.
 - `HTTPActionWireTests`, tagged I19, reads the bytes with a listener on a port
   the system picks. **iOS only**: the Mac's test host is the sandboxed app, which
-  may not listen, and the app gets no server entitlement for a test.
+  may not listen, and the app gets no server entitlement for a test. It's also
+  HTTP/1.1 only; what HTTP/2 does is in the table above. The encoding is checked
+  on the `URLRequest` in `MessageTextTests`, which runs on the Mac too.
+- **The recorder's timeout** ("no connection closed within 10 s", once in #129)
+  was the recorder's own: it kept connections by `ObjectIdentifier`, and a new
+  `NWConnection` can get a freed one's address. #130's thirty requests in a row
+  made it happen ("4 of 3 closed"). It numbers them now.
 - `MessageFlowTests`: at the default and the largest size, upright and on its
   side, wherever it scrolls the sheet to, a button that can be tapped has the
   destination's end above it; a slide from the button sends nothing; Cancel, and

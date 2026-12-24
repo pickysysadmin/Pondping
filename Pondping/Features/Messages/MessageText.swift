@@ -179,7 +179,7 @@ nonisolated extension NtfyAction {
 
 /// An `http` action's request, checked (#122). Built the way ntfy documents
 /// it: **POST** unless a method is given, the publisher's headers and body as
-/// is, and nothing of Pondping's own. In particular the server's credentials
+/// is (header values as UTF-8, #130), and nothing of Pondping's own. In particular the server's credentials
 /// are never attached. The action's URL can be any host.
 ///
 /// **One value for the confirmation and the send.** The reader is asked about
@@ -258,9 +258,12 @@ nonisolated struct HTTPActionRequest: Sendable, Identifiable {
     /// **CFNetwork writes a name as it's given**, so one holding CR LF added a
     /// `Host` line, and one holding a blank line sent a second request (seen
     /// on macOS 27.3). A name must be a token (RFC 9110, 5.6.2): no spaces
-    /// around it, no colon, ASCII only. A value may hold anything but CR, LF
-    /// and NUL (5.5), looked for in the bytes, because Swift reads CR LF as
-    /// one character that equals neither.
+    /// around it, no colon, ASCII only. A value may hold no control byte but
+    /// a tab (5.5). CR, LF and NUL add or cut lines; over HTTP/2 CFNetwork
+    /// leaves out the whole header for any of the others and says nothing
+    /// (#130). They're looked for in the bytes: those are what `asSent` puts
+    /// on the wire, and Swift reads CR LF as one character that equals
+    /// neither CR nor LF.
     ///
     /// Two names that differ only in case are one header to `URLRequest`, and
     /// which value won would depend on the dictionary's order.
@@ -270,7 +273,7 @@ nonisolated struct HTTPActionRequest: Sendable, Identifiable {
             !name.isEmpty && name.utf8.allSatisfy(isTokenByte)
                 && !refusedHeaders.contains(asAServerMayReadIt(name))
                 && seen.insert(name.lowercased()).inserted
-                && !value.utf8.contains { $0 == 0x0D || $0 == 0x0A || $0 == 0 }
+                && !value.utf8.contains { ($0 < 0x20 && $0 != 0x09) || $0 == 0x7F }
         }
     }
 
@@ -293,11 +296,31 @@ nonisolated struct HTTPActionRequest: Sendable, Identifiable {
         }
     }
 
+    /// A header's value as `URLRequest` must be given it for the publisher's
+    /// UTF-8 to reach the server (#130).
+    ///
+    /// **CFNetwork writes a value as Latin-1, and cuts it at the first
+    /// character that isn't**: `✅ done` went out empty, and `é` as one byte
+    /// that ntfy shows as `�`. So each byte is passed as the Latin-1
+    /// character with its number. Seen on iOS and macOS 27.3, over HTTP/1.1
+    /// and HTTP/2: every byte `allows` lets through arrives as it is.
+    ///
+    /// **Spaces and tabs at either end are left off.** They aren't part of a
+    /// value (RFC 9110, 5.5), and over HTTP/2 CFNetwork leaves out the whole
+    /// header of a value that has them.
+    private static func asSent(_ value: String) -> String {
+        let isBlank: (UInt8) -> Bool = { $0 == 0x20 || $0 == 0x09 }
+        let bytes = value.utf8.drop(while: isBlank).reversed().drop(while: isBlank).reversed()
+        return String(String.UnicodeScalarView(bytes.map { Unicode.Scalar($0) }))
+    }
+
+    /// What's sent. `headers` stays the publisher's text; only this is
+    /// encoded.
     var urlRequest: URLRequest {
         var request = URLRequest(url: url)
         request.httpMethod = method
         for (field, value) in headers {
-            request.setValue(value, forHTTPHeaderField: field)
+            request.setValue(Self.asSent(value), forHTTPHeaderField: field)
         }
         request.httpBody = body
         return request

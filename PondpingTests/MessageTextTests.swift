@@ -206,8 +206,9 @@ struct MessageTextTests {
     }
 
     // THREAT-MODEL I19
-    @Test("X-6836ee2aec: CR, LF or NUL in a header value refuses the whole action (#122)", arguments: [
+    @Test("X-6836ee2aec: a control byte but a tab in a header value refuses the whole action (#122, #130)", arguments: [
         "1\r\nHost: other", "1\r\n two", "1\nHost: other", "1\rHost: other", "1\u{0}two", "1\r\n", "\n",
+        "✅\r\nHost: other", "é\n\u{301}two", "1\u{1}two", "1\u{B}two", "1\u{C}", "\u{1B}", "1\u{1F}", "1\u{7F}two",
     ])
     func x_6836ee2aec_badHeaderValues(value: String) {
         let action = NtfyAction(kind: .http, label: "Go", url: "https://a.example/x", headers: ["X-A": value])
@@ -230,7 +231,37 @@ struct MessageTextTests {
             "Title": "Done ✅", "!#$%&'*+-.^`|0z": "",
         ]
         let action = NtfyAction(kind: .http, label: "Go", url: "https://a.example/x", headers: headers)
-        #expect(try #require(HTTPActionRequest(action)).urlRequest.allHTTPHeaderFields == headers)
+        // Plain ASCII is given to `URLRequest` as written; anything else as
+        // its UTF-8 bytes (#130).
+        var expected = headers
+        expected["Title"] = "Done \u{E2}\u{9C}\u{85}"
+        #expect(try #require(HTTPActionRequest(action)).urlRequest.allHTTPHeaderFields == expected)
+    }
+
+    // THREAT-MODEL I19
+    @Test("A header value is given to URLRequest as its UTF-8 bytes, each as the Latin-1 character (#130)", arguments: [
+        "✅ done", "Café", "voilà", "a\u{85}", "a\u{2028}b", "a\u{10D}\u{10A}b", "Ｈｏｓｔ", "CafÃ©", "a \t b", "",
+    ])
+    func headerValuesAreSentAsUTF8(value: String) throws {
+        let action = NtfyAction(kind: .http, label: "Go", url: "https://a.example/x", headers: ["X-A": value])
+        let request = try #require(HTTPActionRequest(action))
+        let given = try #require(request.urlRequest.value(forHTTPHeaderField: "X-A"))
+        // Every character is a byte, so CFNetwork writes these and cuts nothing.
+        #expect(given.unicodeScalars.map(\.value) == value.utf8.map { UInt32($0) })
+        // Only what's sent is encoded.
+        #expect(request.headers == ["X-A": value])
+        #expect(action.headers == ["X-A": value])
+    }
+
+    // THREAT-MODEL I19
+    @Test("Spaces and tabs at the ends of a header value are left off, and nothing else (#130)", arguments: [
+        (" a ", "a"), ("\t a \t b \t", "a \t b"), ("   ", ""), (" \u{301} ", "\u{CC}\u{81}"),
+        ("a\u{A0}", "a\u{C2}\u{A0}"), ("\u{2028}", "\u{E2}\u{80}\u{A8}"),
+    ])
+    func headerValuesLoseOuterBlanks(value: String, sent: String) throws {
+        let action = NtfyAction(kind: .http, label: "Go", url: "https://a.example/x", headers: ["X-A": value])
+        let given = try #require(HTTPActionRequest(action)).urlRequest.value(forHTTPHeaderField: "X-A")
+        #expect(given?.unicodeScalars.map(\.value) == sent.unicodeScalars.map(\.value))
     }
 
     // THREAT-MODEL I19
