@@ -136,13 +136,20 @@ struct ImportTopicsView: View {
                 .accessibilityIdentifier("importTopics.cancel")
             }
             ToolbarItem(placement: .confirmationAction) {
-                if isWorking {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Button("Subscribe") { work = Task { await subscribe() } }
-                        .disabled(!canSubmit)
-                        .accessibilityIdentifier("importTopics.submit")
+                Group {
+                    if isWorking {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button("Subscribe") { work = Task { await subscribe() } }
+                            .disabled(!canSubmit)
+                            .accessibilityIdentifier("importTopics.submit")
+                    }
                 }
+                // This step can arrive under the second click of a double
+                // click on Add, with every topic ticked (#138, F-c1f9d2a2c7).
+                // Around both, so the wait doesn't start again when the button
+                // comes back after a failed import.
+                .ignoresArrivingClicks()
             }
         }
         .task { await load() }

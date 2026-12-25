@@ -216,9 +216,13 @@ nonisolated struct HTTPActionRequest: Sendable, Identifiable {
 
     /// Headers that say where a request goes, where it ends or what it does.
     /// `Host` reaches another site on the confirmed server (#95), the next
-    /// three change what the server takes the request to be, and the last
-    /// three make some servers treat a confirmed `POST` as a `DELETE` (#129).
-    /// An action can use `PUT`, `PATCH` or `DELETE` itself.
+    /// three change what the server takes the request to be, and the method
+    /// overrides make some servers treat a confirmed `POST` as a `DELETE`
+    /// (#129). An action can use `PUT`, `PATCH` or `DELETE` itself.
+    ///
+    /// `X-Original-URL` and `X-Rewrite-URL` replace the path on some servers
+    /// and proxies, and `X-Forwarded-Host` the host, so the request would act
+    /// somewhere other than the confirmation says (#138, F-0aa33a7b43).
     ///
     /// `Keep-Alive` and `Proxy-Connection` are here because over HTTP/2
     /// CFNetwork leaves them out, says nothing and sends the rest (#133), and
@@ -231,6 +235,7 @@ nonisolated struct HTTPActionRequest: Sendable, Identifiable {
         "host", "content-length", "transfer-encoding", "connection",
         "keep-alive", "proxy-connection",
         "x-http-method-override", "x-http-method", "x-method-override",
+        "x-original-url", "x-rewrite-url", "x-forwarded-host",
     ]
 
     /// The most of a path that's shown. Room for a webhook's address, and

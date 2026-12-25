@@ -240,6 +240,54 @@ struct ReplayedPushTests {
     }
 
     // THREAT-MODEL I11
+    @Test("F-f8520c4759: a stored priority 1-2 message's generic text is silent, before the fetch and after (#138)",
+          arguments: [1, 2])
+    func f_f8520c4759_lowPriority(priority: Int) async throws {
+        defer { file.remove() }
+        try await app.upsert([Self.quiet(priority)], subscriptionID: subscription.id, advancesSyncMarker: true)
+        let quietened = quietened
+        let outcome = await push(alerted: record, fetch: { _, _, _, _ in
+            #expect(!quietened.values.isEmpty, "running out of time is covered too")
+            throw URLError(.timedOut)
+        }, gate: { .off })
+        #expect(outcome == .generic(.fetchFailed))
+        #expect(!record.contains(id.ntfyID, topic: try Self.key()), "silent messages stay out of the record (#119)")
+    }
+
+    // THREAT-MODEL I11
+    @Test("F-f8520c4759: a low-priority message stored during a fetch that finds nothing is silent too (#138)")
+    func f_f8520c4759_storedDuringFetch() async throws {
+        defer { file.remove() }
+        let (app, topic) = (app, subscription.id)
+        let outcome = await push(alerted: record, fetch: { _, _, _, _ in
+            try await app.upsert([Self.quiet(1)], subscriptionID: topic, advancesSyncMarker: true)
+            return nil
+        }, gate: { .off })
+        #expect(outcome == .generic(.messageGone))
+        #expect(!quietened.values.isEmpty)
+    }
+
+    @Test("A low priority the publisher may have flagged critical keeps the generic sound where critical alerts are on (#138)")
+    func lowPriorityWithCriticalAlertsKeepsItsSound() async throws {
+        defer { file.remove() }
+        try await app.upsert([Self.quiet(1)], subscriptionID: subscription.id, advancesSyncMarker: true)
+        #expect(await push(alerted: record) { _, _, _, _ in nil } == .generic(.messageGone))
+        #expect(quietened.values.isEmpty)
+    }
+
+    @Test("A stored message that may sound keeps the generic sound (#138)", arguments: [3, 4, 5])
+    func normalPriorityKeepsItsSound(priority: Int) async throws {
+        defer { file.remove() }
+        try await app.upsert([Self.quiet(priority)], subscriptionID: subscription.id, advancesSyncMarker: true)
+        #expect(await push(alerted: record, fetch: { _, _, _, _ in nil }, gate: { .off }) == .generic(.messageGone))
+        #expect(quietened.values.isEmpty)
+    }
+
+    private nonisolated static func quiet(_ priority: Int) -> NtfyMessage {
+        NtfyMessage(id: "abcDEF123456", time: TestDate.reference, topic: "alerts", message: "Backup done", priority: priority)
+    }
+
+    // THREAT-MODEL I11
     @Test("Quietening the relay's text takes its sound away")
     func quieten() {
         defer { file.remove() }

@@ -612,12 +612,14 @@ final class MessageListModel {
         await settleMarkers()
 
         do {
-            // One more than the pages, to know whether there's an older one.
-            var probe = query
-            probe.limit += 1
-            var results = try await messages.messages(matching: probe)
-            let hasOlder = results.count > query.limit
-            if hasOlder { results.removeLast() }
+            // Before the rows (#138, F-0d4ed5c83f). The store does other work
+            // between these calls, and between a search's chunks, so a message
+            // can arrive during a load. Read first, the cutoffs leave it
+            // unread. Read after, they covered a message that wasn't listed.
+            let cutoffs = try await messages.readCutoffs(in: query.scope, includingMuted: query.includesMutedTopics)
+            // Straight after them, so the number on the button is what they
+            // mark, but for a message that arrives between these two calls.
+            // The arrival's own reload corrects that.
             let scopeUnread: Int = switch query.scope {
             case .all: try await messages.unreadCounts().total
             case .subscription(let id): try await messages.unreadCounts().count(for: id)
@@ -625,7 +627,12 @@ final class MessageListModel {
             case .priority(let priority):
                 try await messages.unreadCount(priority: priority, includingMuted: query.includesMutedTopics)
             }
-            let cutoffs = try await messages.readCutoffs(in: query.scope, includingMuted: query.includesMutedTopics)
+            // One more than the pages, to know whether there's an older one.
+            var probe = query
+            probe.limit += 1
+            var results = try await messages.messages(matching: probe)
+            let hasOlder = results.count > query.limit
+            if hasOlder { results.removeLast() }
 
             if let sticky = try await stickyMessage(missingFrom: results, query: query) {
                 results = Self.splice(sticky, into: results)

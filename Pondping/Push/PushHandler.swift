@@ -53,7 +53,8 @@ nonisolated struct PushHandler: Sendable {
     /// a caller can't forget them.
     let removeFiles: @Sendable ([String]) -> Void
     /// Makes the generic text silent (#106). Called as soon as the push is
-    /// known to be for a muted topic, or a message already read or alerted,
+    /// known to be for a muted topic, or a message already read or alerted or
+    /// too low in priority to sound (#138),
     /// so it also holds when the system's time runs out during the fetch. No
     /// default, so a caller can't forget it.
     let quietenGeneric: @Sendable () -> Void
@@ -65,9 +66,9 @@ nonisolated struct PushHandler: Sendable {
     var pushCheckHash: String?
     /// Whether this device and reader allow critical alerts (#15). Off unless
     /// the extension says otherwise, so a test or a new caller can't make one
-    /// by accident. Asked after the fetch and not before: the server decides
-    /// how long that takes, and the reader may turn the topic's critical
-    /// alerts off meanwhile (#106, X-eb05e1716b).
+    /// by accident. Asked again after the fetch, and only that answer can make
+    /// one: the server decides how long the fetch takes, and the reader may
+    /// turn the topic's critical alerts off meanwhile (#106, X-eb05e1716b).
     var criticalAlerts: @Sendable () async -> CriticalAlerts.Gate = { .off }
     /// Called after each step with its name, so the extension can measure
     /// its memory step by step (#24).
@@ -189,6 +190,23 @@ nonisolated struct PushHandler: Sendable {
         if subscription?.isMuted == true || alerted?.contains(id.ntfyID, topic: topicKey) == true {
             return quietenGeneric()
         }
-        if (try? await messages.currentMessage(id: id))?.isRead == true { quietenGeneric() }
+        guard let row = try? await messages.currentMessage(id: id) else { return }
+        if row.isRead { return quietenGeneric() }
+        // Priority 1-2 is silent, and never in the alert record (#119), so
+        // the row itself has to say so (#138, F-f8520c4759).
+        guard !PushNotificationContent.level(priority: row.priority, isMuted: false, isRepeat: false).playsSound
+        else { return }
+        // Unless the publisher may have flagged it critical and the reader
+        // allows that here. The flag isn't stored, and losing an alert is
+        // worse than a generic sound, which is never critical itself.
+        let couldBeCritical = await CriticalAlerts.volume(
+            priority: row.priority,
+            apple: NtfyAppleOptions(critical: true),
+            subscriptionID: id.subscriptionID,
+            isMuted: false,
+            isFirstAlert: true,
+            gate: criticalAlerts()
+        ) != nil
+        if !couldBeCritical { quietenGeneric() }
     }
 }

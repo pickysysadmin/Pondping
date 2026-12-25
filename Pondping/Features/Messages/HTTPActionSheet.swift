@@ -121,7 +121,8 @@ struct HTTPActionSheet: View {
 extension View {
     /// For a button that does something the reader hasn't agreed to yet, on a
     /// sheet that a message can open: Send Request (#129), and what adds or
-    /// contacts a server or subscribes on the sheets a link opens (#135). Mac
+    /// contacts a server or subscribes on the sheets a link opens (#135), and
+    /// on the import step that follows Add (#138). Mac
     /// only: iOS drops those touches itself.
     func ignoresArrivingClicks() -> some View {
         #if os(macOS)

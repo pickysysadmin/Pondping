@@ -54,7 +54,8 @@ file, still passed.
 
 The relay's payload has a sound. `PushHandler` calls `quietenGeneric` before the fetch when the topic is
 muted or the message was read or has alerted, so running out of time is covered too, and checks again when the
-fetch or the store fails. A push that matches no subscription still sounds: there's no mute state to read.
+fetch or the store fails. Since #138 a stored message of priority 1–2 is
+quietened too (`86-audit-6-small-fixes.md`). A push that matches no subscription still sounds: there's no mute state to read.
 
 ## Tests
 

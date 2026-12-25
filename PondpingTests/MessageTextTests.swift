@@ -184,6 +184,18 @@ struct MessageTextTests {
         #expect(!action.isShown)
     }
 
+    // THREAT-MODEL I19
+    @Test("F-0aa33a7b43: a header that replaces the confirmed path or host refuses the action (#138)", arguments: [
+        "X-Original-URL", "X-Rewrite-URL", "X-Forwarded-Host",
+        "x-original-url", "X_Rewrite_URL", "X.Forwarded.Host",
+    ])
+    func f_0aa33a7b43_pathOverrideHeadersAreRefused(name: String) {
+        let action = NtfyAction(kind: .http, label: "Go", url: "https://a.example/x",
+                                headers: [name: "/admin/delete", "X-Ok": "2"])
+        #expect(HTTPActionRequest(action) == nil)
+        #expect(!action.isShown)
+    }
+
     /// Over HTTP/2 CFNetwork leaves these two out and still sends the request,
     /// so what was sent wasn't what the reader confirmed.
     // THREAT-MODEL I19

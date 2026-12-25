@@ -129,7 +129,7 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
 
 ## Surfaces
 ### S1 ntfy client, sync and store
-- paths: `Pondping/Networking/NtfyClient.swift`, `Pondping/Networking/NtfyAPI.swift`, `Pondping/Networking/NtfyMessage.swift`, `Pondping/Networking/NtfyServer.swift`, `Pondping/Networking/NtfySubscription.swift`, `Pondping/Networking/NtfyError.swift`, `Pondping/Sync/*.swift`, `Pondping/Persistence/*.swift`
+- paths: `Pondping/Networking/NtfyClient.swift`, `Pondping/Networking/NtfyAPI.swift`, `Pondping/Networking/NtfyMessage.swift`, `Pondping/Networking/NtfyServer.swift`, `Pondping/Networking/NtfySubscription.swift`, `Pondping/Networking/NtfyError.swift`, `Pondping/Networking/WebOrigin.swift`, `Pondping/Networking/SameOriginRedirect.swift`, `Pondping/Networking/UntrustedText.swift`, `Pondping/Sync/*.swift`, `Pondping/Persistence/*.swift`
 - reached by: P5, P1, P4
 - input: NDJSON poll and stream bodies, `/v1/config`, status codes; publisher fields inside each message
 - invariants:
@@ -152,7 +152,9 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     times decide how far Mark All as Read marks only that subscription: each topic has its own cutoff (#83). The
     message list's Mark All marks only what it read for the scope and muted-topics rule on screen: after the scope
     changes, while the new one loads, or if that load fails or is cancelled, it marks nothing, and an open
-    confirmation marks no more than was listed when it opened (#127).
+    confirmation marks no more than was listed when it opened (#127). The cutoffs are read before the rows, so a
+    message stored while the list loads isn't marked with them (#138). The exception, during the load or after it, is
+    one whose time is no later than its topic's cutoff, as when it was sent in the same second: it's marked.
     Enforced: `Pondping/Sync/SyncEngine.swift` `runStream` (`byTopic`), `apply(_:to:advancesSyncMarker:)`;
     `Pondping/Persistence/SwiftDataStore.swift` `readCutoffs`, `markAllRead`;
     `Pondping/Features/Messages/MessageListModel.swift` `load`, `markAllChoice`, `markAllRead`;
@@ -288,7 +290,9 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     passive and silent; only priority 4-5 is time-sensitive. Other topics and silent messages don't use up those
     1,000. A message the record has forgotten can sound again at its priority's level, which is accepted: it could be
     a real one that arrived very late (#119). For a muted topic or such a message, that includes the
-    relay's generic text when the fetch fails or time runs out (#106). A made-up poll ID on an unmuted topic still
+    relay's generic text when the fetch fails or time runs out (#106); for priority 1-2, once the message is stored
+    (#138), and not where every critical-alert gate but the publisher's passes, because the publisher may have
+    flagged it and the flag isn't stored. A made-up poll ID on an unmuted topic still
     sounds the generic text, which is accepted. Enforced: `Pondping/Push/PushNotificationContent.swift`
     `level(priority:isMuted:isRepeat:)`, `quieten`; `Pondping/Push/AlertedMessages.swift` `claim`, `contains`;
     `Pondping/Push/PushHandler.swift` `quietenGenericIfNeeded`.
@@ -431,8 +435,9 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     `Content-Length`, `Transfer-Encoding` or `Connection` header (#122), a `Keep-Alive` or `Proxy-Connection`
     header, which HTTP/2 would leave out (#133), or a method override header by a known
     name, `X-HTTP-Method-Override`, `X-HTTP-Method` or `X-Method-Override`, in any case and with any other mark
-    in place of a hyphen (#129). **Known names only:** a server that takes another method from a header by
-    another name, from a `_method` field in the body (as Rails does for a form) or from the query can still do
+    in place of a hyphen (#129), or, matched the same way, a header that replaces the path or the host,
+    `X-Original-URL`, `X-Rewrite-URL` or `X-Forwarded-Host` (#138). **Known names only:** a server that takes
+    another method, path or host from a header by another name, from a `_method` field in the body (as Rails does for a form) or from the query can still do
     something other than the confirmed `POST` says. Enforced:
     `Pondping/Features/Messages/MessageDetailView.swift`
     `perform` (`pendingHTTPAction`), `sendHTTPAction`, `actionSession`, `followsActionRedirect`;
@@ -460,18 +465,20 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   - I22 Opening a link only records `linkRequest`; nothing is added or contacted until the reader taps. On the Mac
     Subscribe, Add and Test Connection take no click that starts before the sheet has settled and the reader's
     double-click interval has passed, so the double click that opened the link isn't that tap; iOS drops those
-    touches itself (#135). Enforced:
+    touches itself (#135). The same goes for Subscribe on the import step that follows Add (#138). Enforced:
     `Pondping/App/AppEnvironment.swift` `openLink`; `Pondping/App/RootView.swift` (`onOpenURL`);
     `Pondping/Features/Messages/HTTPActionSheet.swift` `ignoresArrivingClicks`, `ArrivingClicksIgnored`;
     `Pondping/Features/Subscriptions/SubscribeView.swift` `form`;
-    `Pondping/Features/Subscriptions/AddServerView.swift` `body`.
+    `Pondping/Features/Subscriptions/AddServerView.swift` `body`;
+    `Pondping/Features/Subscriptions/ImportTopicsView.swift` `ignoresArrivingClicks`.
   - I28 Topics from the server's account (`GET /v1/account`) are offered only when their `base_url` has the
     added address's scheme, host and port; at most 500 entries are read, each topic passes I2, a display name
     is cut to 128 characters, nothing in an entry creates a server or chooses a host, and none is subscribed
-    without the reader's tap (#79). A name from a link or an account names only a topic that the subscribe or
+    without the reader's tap (#79), which on the Mac can't be the second click of a double click on Add (#138). A name from a link or an account names only a topic that the subscribe or
     import adds, never one already there (#127). Enforced: `Pondping/Networking/NtfyServer.swift` `NtfyAccount.topics(on:)`,
     `NtfyAccount.init(from:)`, `ForeignName`; `Pondping/Features/Subscriptions/SubscriptionManager.swift`
-    `accountImport`, `importTopics`, `subscribe`; `Pondping/Persistence/SwiftDataStore.swift` `addSubscription`.
+    `accountImport`, `importTopics`, `subscribe`; `Pondping/Persistence/SwiftDataStore.swift` `addSubscription`;
+    `Pondping/Features/Subscriptions/ImportTopicsView.swift` `ignoresArrivingClicks`.
 - sinks: server and subscription creation, the requests Test, Add and Subscribe make.
 
 ### S6 Credentials, shared container and platform boundary

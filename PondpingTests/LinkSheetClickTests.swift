@@ -11,7 +11,8 @@ import Testing
 
 /// Subscribe and Add Server, opened by a link in a message, and the second
 /// click of the double click that opened it (#135). In a real sheet, because
-/// two of the buttons are in its toolbar. The clicks are posted inside the
+/// most of the buttons are in its toolbar. The import step's Subscribe is here
+/// too, for the double click on Add that brings it up (#138). The clicks are posted inside the
 /// app, so nobody has to be at the machine; `LinkTests` does it with real ones.
 @Suite("Clicks on the sheets a link opens")
 struct LinkSheetClickTests {
@@ -21,14 +22,15 @@ struct LinkSheetClickTests {
         case subscribe = "subscribe.submit"
         case add = "addServer.add"
         case test = "addServer.test"
+        case importTopics = "importTopics.submit"
     }
 
-    // THREAT-MODEL I22
-    @Test("A click as the sheet arrives does nothing, and one after that works (#135)", arguments: Target.allCases)
+    // THREAT-MODEL I22, I28
+    @Test("A click as the sheet arrives does nothing, and one after that works (#135, #138 F-c1f9d2a2c7)", arguments: Target.allCases)
     func arrivingClicksDoNothing(_ target: Target) async throws {
         let environment = AppEnvironment(location: .inMemory, defaultsSuite: "ca.pickysysadmin.Pondping.linkSheetClickTests")
         var serverID: UUID?
-        if target == .subscribe {
+        if target == .subscribe || target == .importTopics {
             serverID = try await environment.store.addServer(
                 NtfyServerURL("https://pond.example"), authKind: .none, usesRelay: false).id
         }
@@ -41,9 +43,20 @@ struct LinkSheetClickTests {
         window.contentView = NSHostingView(rootView: Color.clear
             .sheet(isPresented: .constant(true)) {
                 Group {
-                    if target == .subscribe {
+                    switch target {
+                    case .subscribe:
                         SubscribeView(initialServerID: serverID, link: link)
-                    } else {
+                    case .importTopics:
+                        if let serverID {
+                            // As Add Server shows it: already read, and ticked.
+                            NavigationStack {
+                                ImportTopicsView(serverID: serverID, preloaded: AccountImport(
+                                    topics: [NtfyAccount.Entry(baseURL: "https://pond.example", topic: "reeds")],
+                                    alreadyHere: 0, elsewhere: 0
+                                )) {}
+                            }
+                        }
+                    case .add, .test:
                         AddServerView(link: link)
                     }
                 }
@@ -94,7 +107,7 @@ struct LinkSheetClickTests {
 
     private func hasRun(_ target: Target, _ environment: AppEnvironment, _ sheet: NSWindow) async throws -> Bool {
         switch target {
-        case .subscribe: try await !environment.store.subscriptions().isEmpty
+        case .subscribe, .importTopics: try await !environment.store.subscriptions().isEmpty
         case .add: try await !environment.store.servers().isEmpty
         case .test: HTTPActionSheetClickTests.element("addServer.connected", under: sheet) != nil
         }

@@ -53,7 +53,8 @@ The whole action is now refused for:
   set `Connection: close` loses the button. `Host` used to be dropped and the
   rest sent; #122 reverses that;
 - `Keep-Alive` or `Proxy-Connection`, which HTTP/2 leaves out (#133, below);
-- a method override header (#129, below).
+- a method override header (#129, below);
+- a header that replaces the path or the host (#138, below).
 
 Every other header is sent, its value as UTF-8 (#130, below), the publisher's
 `Authorization` and `Cookie` included.
@@ -88,6 +89,13 @@ uses, reads it from a `POST`'s form body, which the sheet doesn't show, before i
 looks at the header. **Eric decided to leave it** (2026-12-24, #133): catching it
 would mean parsing every body format, and showing the body is what was decided
 against for headers. I19 says that only known header names are covered.
+
+## Path and host override headers (#138)
+
+The same trick for the path, which the confirmation also shows. Some servers and
+proxies act on `X-Original-URL` or `X-Rewrite-URL` in place of the request line,
+and on `X-Forwarded-Host` in place of `Host`. All three refuse the action, in any
+case and with any mark for a hyphen, as above. Known names only, as above.
 
 ## Headers about one connection (#133)
 
@@ -338,6 +346,9 @@ button, so the guard needed no change.
   shouldn't press it (read in the code, not tried).
 - Subscribe's button is replaced by a spinner while it works, so after a failure
   it comes back with a new wait of 0.9 s.
+- **The import step's Subscribe has it too (#138)**: it follows **Add** with every
+  topic ticked. There the guard is around the button and the spinner, so it
+  doesn't wait again after a failed import (seen in a small app outside the project).
 - Paste, the sign-in choice and Suggest a Random Name aren't guarded: they change
   only the form.
 
