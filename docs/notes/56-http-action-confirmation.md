@@ -194,6 +194,7 @@ path, which the send kept. Now:
 
 - the origin, as `WebOrigin.shown` gives it: `http://` and the port when they
   aren't the usual ones, and the last 40 characters of a longer host
+  name, or a whole IPv6 address (#137)
   (`78-web-origin.md`). **A URL with no clear origin gets no button**, which takes
   in the escaped hosts #98 showed with their escapes;
 - the path and query as they go on the request line, percent-escaped, so no line

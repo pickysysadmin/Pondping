@@ -328,7 +328,8 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     `redirectPolicy`, `sharedSession`, `acceptLanguage`; `Pondping/Networking/SameOriginRedirect.swift`.
   - I15a Two addresses are the same origin only through `WebOrigin`, which needs all three parts to be clear: `http`
     or `https`; a host of at most 253 characters with no empty label and no escape but an IPv6 zone's; and a port
-    from 1 to 65535, or none. An address with an unclear part matches nothing, itself included. Attachments,
+    from 1 to 65535, or none. A host in brackets must parse as an IPv6 address of at most 45 characters, and only a
+    link-local one (`fe80::/10`) may have a zone, of at most 15 characters (#137). An address with an unclear part matches nothing, itself included. Attachments,
     redirects, a reported `base_url`, ntfy.sh and Add Server's sign-in all compare this way (#121). Enforced:
     `Pondping/Networking/WebOrigin.swift` `WebOrigin.init`, `isSame`, `isUpgraded`, `isNtfySH`;
     `Pondping/Attachments/AttachmentPolicy.swift` `AttachmentOrigin.of`;
@@ -586,7 +587,9 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   characters (256 for a file's name) and 1,024 Unicode scalars (#93, #115). A message's title, body and tags
   aren't names (N11). Where a URL goes is shown only by `WebOrigin.shown` or `URL.shownDestination`: `http` and the
   port when they aren't the usual ones, the host with its percent escapes, an international name in its `xn--`
-  form, and only the last 40 characters of a longer host, so its end is always there (#98, #121). Where an
+  form, and only the last 40 characters of a longer host name, so its end is always there (#98, #121). An IPv6
+  address is shown whole, because its beginning says whose it is; one in brackets that's no clear origin is cut
+  only after the longest an address can be (#137). Where an
   address can wrap, the app may draw an invisible break before the port, so the port stays whole, and never
   anywhere else (#134). The `http` confirmation shows where it goes below the path and the action's label and
   directly above Send Request (#115, #122).
@@ -596,6 +599,7 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   short code (#98).
   Enforced: `Pondping/Networking/UntrustedText.swift` `ForeignName`;
   `Pondping/Networking/WebOrigin.swift` `shown`, `shownAddress`, `shownDestination`, `maxShownHost`,
+  `maxShownIPv6Host`,
   `breakingBeforePort`;
   `Pondping/Features/Subscriptions/AddServerForm.swift` `destination`;
   `Pondping/Features/Subscriptions/AddServerView.swift` `destination`;

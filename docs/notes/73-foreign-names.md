@@ -67,10 +67,10 @@ must be declared as a `ForeignName`.
 ## Hosts
 
 **Changed by #121 and #122** (`78-web-origin.md`): `WebOrigin.shown` and `URL.shownDestination` show a host,
-with its port and `http`, and a long one loses its beginning. `URL.shownHost` is gone.
+with its port and `http`, and a long name loses its beginning. An IPv6 address is shown whole (#137). `URL.shownHost` is gone.
 
 A host from a URL keeps its escapes and shows an international name in its `xn--` form, with nothing
-removed but a long one's beginning. `scripts/check-decisions.sh` fails on a `.host(` call.
+removed but a long name's beginning. `scripts/check-decisions.sh` fails on a `.host(` call.
 
 A server's own address goes through `NtfyServerURL.displayName`, which follows the same rule since #118.
 It used to decode, so `ntfу.sh` with a Cyrillic letter looked like ntfy.sh in the sidebar, Settings,

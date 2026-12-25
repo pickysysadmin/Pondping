@@ -69,19 +69,48 @@ nonisolated struct WebOrigin: Sendable, CustomStringConvertible {
         self.init(url.absoluteString)
     }
 
+    /// The longest an IPv6 address can be written, ending in an IPv4 one:
+    /// `0000:0000:0000:0000:0000:ffff:255.255.255.255`.
+    private static let maxIPv6Length = 45
+    /// The longest name a network interface can have (`IFNAMSIZ`, less its NUL).
+    private static let maxZoneLength = 15
+
     /// An escape would give one host two spellings, and hide line breaks from
     /// the reader. Only the `%25` before a link-local IPv6 address's zone
-    /// (`[fe80::1%25en0]`) may stay, and the zone must be a plain interface
-    /// name (#98, X-486c11c426).
+    /// (`[fe80::1%25en0]`) may stay (#98, X-486c11c426).
     private static func isClear(_ host: String) -> Bool {
         guard !host.isEmpty, host.utf8.count <= maxHostLength, host.utf8.allSatisfy({ $0 < 0x80 }) else { return false }
         guard host.hasPrefix("[") else {
             return !host.contains("%") && !host.split(separator: ".", omittingEmptySubsequences: false).contains("")
         }
-        guard host.contains("%") else { return true }
-        guard host.hasSuffix("]"), let mark = host.range(of: "%25") else { return false }
-        let zone = host[mark.upperBound...].dropLast()
-        return !host[..<mark.lowerBound].contains("%") && !zone.isEmpty && zone.utf8.allSatisfy { byte in
+        return isClearIPv6(host)
+    }
+
+    /// Whether a host in brackets is an IPv6 address, with a zone only where
+    /// one means something: on a link-local address, and no longer than an
+    /// interface name (#137, F-ff82fd4c76).
+    ///
+    /// URLSession ignores a zone on any other address, so
+    /// `[2001:db8::bad%25….nas.example.com]` reached the first part and showed
+    /// the reader the last. The address is parsed, because Foundation takes
+    /// anything in the brackets, `[v1.nas.example.com]` included.
+    private static func isClearIPv6(_ host: String) -> Bool {
+        guard host.hasSuffix("]") else { return false }
+        var address = host.dropFirst().dropLast()
+        var zone: Substring?
+        if let mark = address.range(of: "%25") {
+            zone = address[mark.upperBound...]
+            address = address[..<mark.lowerBound]
+        }
+        // `inet_pton` would read a zone itself, and takes any number of zeros
+        // before a group, so the length is checked too.
+        var parsed = in6_addr()
+        guard !address.contains("%"), address.utf8.count <= maxIPv6Length,
+              inet_pton(AF_INET6, String(address), &parsed) == 1 else { return false }
+        guard let zone else { return true }
+        // fe80::/10, however it's spelled.
+        let isLinkLocal = withUnsafeBytes(of: parsed) { $0[0] == 0xFE && $0[1] & 0xC0 == 0x80 }
+        return isLinkLocal && (1...maxZoneLength).contains(zone.utf8.count) && zone.utf8.allSatisfy { byte in
             (byte >= 0x30 && byte <= 0x39) || (byte >= 0x61 && byte <= 0x7A)  // 0-9, a-z
                 || byte == 0x2D || byte == 0x2E || byte == 0x5F                // - . _
         }
@@ -119,10 +148,13 @@ nonisolated struct WebOrigin: Sendable, CustomStringConvertible {
 
     // MARK: - Showing
 
-    /// The most of a host that's shown. At the largest text size an iPhone fits
+    /// The most of a host name that's shown. At the largest text size an iPhone fits
     /// about nine wide letters on a line, and 64 of them pushed the end off
     /// the screen in Add Server.
     static let maxShownHost = 40
+    /// The longest IPv6 host there is, with its brackets and a zone. It's
+    /// shown whole (#137).
+    static let maxShownIPv6Host = 1 + maxIPv6Length + "%25".count + maxZoneLength + 1
 
     /// Where a request goes, for the reader to decide by: the host, with
     /// `http://` and the port when they aren't the usual ones.
@@ -131,6 +163,9 @@ nonisolated struct WebOrigin: Sendable, CustomStringConvertible {
     /// it is, and whoever wrote the address chose the beginning:
     /// `ntfy.example.com.….evil.example` (X-fbc5a0268c). A layout that cuts
     /// this to fit must keep the end too (`.truncationMode(.head)`).
+    ///
+    /// **An IPv6 address is never cut.** Its beginning says whose it is, and
+    /// it has a longest form (#137).
     var shown: String { (scheme == .http ? "http://" : "") + shownAuthority }
 
     /// `shown` with `https://` as well, to tell two schemes apart.
@@ -138,7 +173,7 @@ nonisolated struct WebOrigin: Sendable, CustomStringConvertible {
 
     var description: String { shown }
 
-    private var shownAuthority: String { Self.end(of: host) + (hasDefaultPort ? "" : ":\(port)") }
+    private var shownAuthority: String { Self.bounded(host) + (hasDefaultPort ? "" : ":\(port)") }
 
     /// `address` with a place to wrap between its last colon and the port, for
     /// drawing where it can take two lines (#134). Text has no other place to
@@ -158,7 +193,13 @@ nonisolated struct WebOrigin: Sendable, CustomStringConvertible {
         return address[...colon] + "\u{200B}" + port
     }
 
-    fileprivate static func end(of host: String) -> String {
+    /// The end of a long name, or an IPv6 address from its beginning. Only one
+    /// that's no clear origin can be long enough to be cut, and then the whole
+    /// address is still there, before whatever follows it (#137).
+    fileprivate static func bounded(_ host: String) -> String {
+        if host.hasPrefix("[") {
+            return host.count > maxShownIPv6Host ? host.prefix(1 + maxIPv6Length) + "…" : host
+        }
         guard host.count > maxShownHost else { return host }
         // Not "….evil.example", when the cut falls on a dot.
         return "…" + host.suffix(maxShownHost).drop { $0 == "." }
@@ -186,6 +227,6 @@ nonisolated extension URL {
         let isHTTP = components.scheme?.lowercased() == "http"
         // Cut too: digits without end would push the host out of view.
         let port = components.portText.map { $0.count > 5 ? ":\($0.prefix(5))…" : ":\($0)" } ?? ""
-        return (isHTTP ? "http://" : "") + WebOrigin.end(of: host) + port
+        return (isHTTP ? "http://" : "") + WebOrigin.bounded(host) + port
     }
 }

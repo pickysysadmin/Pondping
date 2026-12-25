@@ -149,6 +149,63 @@ struct WebOriginTests {
         #expect(row.drawnHost == "ntfy.example:\u{200B}8443")
     }
 
+    // MARK: F-ff82fd4c76
+
+    /// Every one of these showed its end only, or could be any length. The
+    /// first is the finding; URLSession connects to the address before `%25`.
+    nonisolated static let unclearIPv6Hosts = [
+        "[2001:db8::bad%25" + String(repeating: "a", count: 60) + ".nas.example.com]",
+        "[fe80::bad%25" + String(repeating: "a", count: 60) + ".nas.example.com]",
+        "[fe80::1%25abcdefghijklmnop]",  // 16, one more than an interface name
+        "[2001:db8::1%25en0]", "[::1%25lo0]", "[::ffff:127.0.0.1%25en0]", "[fec0::1%25en0]", "[fe7f::1%25en0]",
+        "[fe80::1%25]", "[fe80::1%25en0%25en1]",
+        // Not addresses, though Foundation takes them.
+        "[v1.nas.example.com]", "[::1.nas.example.com]", "[1::2::3]", "[]",
+        // `inet_pton` takes this one.
+        "[2001:" + String(repeating: "0", count: 60) + "db8::1]",
+    ]
+
+    // THREAT-MODEL I15a
+    @Test("F-ff82fd4c76: a zone is only for a link-local address, and no longer than an interface name", arguments: unclearIPv6Hosts)
+    func f_ff82fd4c76_unclearIPv6(host: String) {
+        #expect(WebOrigin("http://\(host)/x") == nil)
+        #expect(throws: (any Error).self) { try NtfyServerURL("http://\(host)") }
+        #expect(throws: (any Error).self) { try NtfyLink(parsing: "ntfy://\(host)/t") }
+    }
+
+    // THREAT-MODEL I19
+    @Test("F-ff82fd4c76: an http action to such a host gets no button", arguments: unclearIPv6Hosts)
+    func f_ff82fd4c76_noButton(host: String) {
+        let action = NtfyAction(kind: .http, label: "Go", url: "http://\(host)/x")
+        #expect(HTTPActionRequest(action) == nil)
+        #expect(!action.isShown)
+    }
+
+    // THREAT-MODEL G5
+    @Test("F-ff82fd4c76: an IPv6 address is shown whole", arguments: [
+        "[fe80::1%25en0]", "[febf::1%25en0]", "[fe80::1%25abcdefghijklmno]", "[::1]", "[::ffff:127.0.0.1]",
+        "[2001:0db8:0000:0000:0000:0000:0000:0bad]", "[0000:0000:0000:0000:0000:ffff:255.255.255.255]",
+        // The longest there is.
+        "[fe80:0000:0000:0000:0000:0000:255.255.255.255%25abcdefghijklmno]",
+    ])
+    func f_ff82fd4c76_shownWhole(host: String) throws {
+        #expect(host.count <= WebOrigin.maxShownIPv6Host)
+        let url = try #require(URL(string: "http://\(host):8443/x"))
+        #expect(WebOrigin(url)?.shown == "http://\(host):8443")
+        #expect(url.shownDestination == "http://\(host):8443")
+        #expect(HTTPActionRequest(NtfyAction(kind: .http, label: "Go", url: url.absoluteString))?.destination == "http://\(host):8443")
+    }
+
+    // THREAT-MODEL G5
+    /// An attachment or a click link still names such a host.
+    @Test("F-ff82fd4c76: a host that's no clear origin keeps its address and is cut after it", arguments: unclearIPv6Hosts)
+    func f_ff82fd4c76_unclearIsShownFromItsBeginning(host: String) throws {
+        let shown = try #require(URL(string: "https://\(host)/x")?.shownDestination)
+        #expect(shown.count <= WebOrigin.maxShownIPv6Host)
+        #expect(shown == host || (shown.hasSuffix("…") && host.hasPrefix(shown.dropLast())))
+        #expect(!host.hasPrefix("[2001:db8::bad") || shown.hasPrefix("[2001:db8::bad%25a"))
+    }
+
     // MARK: X-bf05050bb9
 
     // THREAT-MODEL I14, I15, I15a

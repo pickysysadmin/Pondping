@@ -21,7 +21,8 @@ was refused. What did get through was an **IPv6 zone**: `[::1%25%0A…]` kept it
 `displayName` decoded them.
 
 The setter's behaviour isn't documented, so `NtfyServerURL.init` now checks its result: no `%`
-may be left in the host, except the `%25` before a zone made of `a-z`, `0-9`, `-`, `.` and `_`.
+may be left in the host, except the `%25` before a zone made of `a-z`, `0-9`, `-`, `.` and `_`. Since #137 only a link-local
+address may have one, of at most 15 characters (`78-web-origin.md`).
 
 **Why not refuse any `%` in `percentEncodedHost`**, as the audit suggested: that property escapes
 every international name, `xn--bcher-kva.example` included, so those servers couldn't be added.

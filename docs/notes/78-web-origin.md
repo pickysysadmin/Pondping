@@ -34,10 +34,34 @@ zone's; a port from 1 to 65535, or none.
 - **Everything compares through it**: attachments, redirects, a reported `base_url`, ntfy.sh and Add
   Server's sign-in rule. `scripts/check-origin-rules.sh` fails on a port read, or a host compared, in any
   other file, without an `// origin-rule: <why>`.
+- **A host in brackets is parsed** (#137, below).
 - **An escaped host is never the server's.** `https://n%74fy.example.com/file/x` used to match, and now
   waits for a tap. ntfy doesn't write such URLs. `NtfyServerURL` still accepts one typed as an address,
   because it normalises the host first.
 - **Two spellings of an IPv6 address differ** (`[0:0::1]` and `[::1]`), as before.
+
+## IPv6 addresses and zones (#137)
+
+Audit 6 (F-ff82fd4c76) found that a zone could be any length on any address, and only the last 40
+characters of a host were shown. `[2001:db8::bad%25aaaa….nas.example.com]` showed nothing of the real
+address, in the `http` confirmation and in Add Server. URLSession ignores a made-up zone on an address that
+isn't link-local, and connects.
+
+- **A zone is accepted only on a link-local address** (`fe80::/10`, by its parsed bytes), and up to 15
+  characters, the longest interface name.
+- **What's in the brackets must be an IPv6 address.** Foundation takes anything there,
+  `[v1.nas.example.com]` included. `inet_pton` decides.
+- **At most 45 characters of address.** `inet_pton` takes any number of zeros before a group
+  (`2001:000…0db8::1`), which would make an address any length again. Seen on macOS 27.3.
+- **An IPv6 address is never cut**: its beginning says whose it is. The longest, with a zone, is 65
+  characters with its brackets. With `http://` and a port it fits an iPhone's screen at the largest text size
+  in Add Server and in the `http` confirmation, there with **Send Request** below it (iPhone 17 simulator,
+  upright). On its side at that size the confirmation's beginning has to be scrolled to.
+- **One that's no clear origin** has no button or server, but an attachment or a click link still names it.
+  It's cut after its first 46 characters, the bracket and the longest address, so whatever follows can't
+  replace the address.
+
+A stored server with an address this refuses is treated as below.
 
 ## What stays exactly as it was
 
@@ -66,9 +90,9 @@ There's no migration, because there's no right address to guess.
 `shownAddress` always has the scheme, for telling two apart. `URL.shownDestination` is the same for any
 link, and falls back to the address as written when there's no origin.
 
-**A host over 40 characters loses its beginning, never its end** (X-fbc5a0268c). The end says whose it is,
+**A host name over 40 characters loses its beginning, never its end** (X-fbc5a0268c). The end says whose it is,
 and the sender chose the beginning. 64 was tried first: at the largest text size it pushed the end off an
-iPhone's screen. This replaces the "nothing is removed" rule in `73-foreign-names.md`.
+iPhone's screen. An IPv6 address is shown whole instead (#137, above). This replaces the "nothing is removed" rule in `73-foreign-names.md`.
 
 - **Add Server** has a "Connects to" line under the address field, above the sign-in: always for a link, and
   for a typed address when it's over 24 characters or doesn't say where it goes, such as an international
@@ -89,6 +113,6 @@ iPhone's screen. This replaces the "nothing is removed" rule in `73-foreign-name
 
 `WebOriginTests`, and tests named after the findings in the attachment, Add Server and
 `SubscriptionManager` suites. `LinkTests.testALongHostInALinkShowsItsEnd` runs at the default and the largest
-text size. Each was run against the old code, or with its fix undone, and failed. For that UI test and the
+text size, and `testTheLongestIPv6AddressInALinkShowsWhole` (#137) at the largest. Each of #121's was run against the old code, or with its fix undone, and failed. For that UI test and the
 sign-in clean-up of a refused server that's only true since #122, which ran each with only its own fix undone
 (2026-12-23).

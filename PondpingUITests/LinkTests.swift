@@ -220,6 +220,38 @@ nonisolated final class LinkTests: XCTestCase {
         }
     }
 
+    // THREAT-MODEL G5
+    /// F-ff82fd4c76: an IPv6 address isn't cut, so the longest one there is has
+    /// to fit on the screen at the largest text size (#137).
+    @MainActor
+    func testTheLongestIPv6AddressInALinkShowsWhole() throws {
+        let host = "[fe80:0000:0000:0000:0000:0000:255.255.255.255%25wwwwwwwwwwwwwww]"
+        let app = UITest.launch(extra: UITest.largestTextSize)
+        XCTAssertTrue(UITest.element("sidebar.root", in: app).waitForExistence(timeout: 10))
+        UITest.open(try XCTUnwrap(URL(string: "ntfy://\(host):65535/fresh-7k")), in: app)
+
+        XCTAssertTrue(UITest.element("addServer.linkNote", in: app).waitForExistence(timeout: 10))
+        let destination = UITest.element("addServer.destination", in: app)
+        XCTAssertTrue(UITest.scrollTo("addServer.destination", in: app), "Add Server says where the link goes")
+        XCTAssertTrue(destination.text.hasSuffix("\(host):65535"), destination.text)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "add-server-longest-ipv6-largest-text"
+        shot.lifetime = .keepAlways
+        add(shot)
+        // By height, because a swipe can carry it past the top. What's left
+        // for it is the window less the bar with Cancel, which the Mac puts at
+        // the bottom.
+        let window = app.windows.firstMatch.frame
+        let cancel = app.buttons["Cancel"].firstMatch.frame
+        #if os(macOS)
+        let room = cancel.minY - window.minY
+        #else
+        let room = window.maxY - cancel.maxY
+        #endif
+        XCTAssertGreaterThan(destination.frame.height, 0)
+        XCTAssertLessThan(destination.frame.height, room, "\(destination.frame) with \(room) pt to show it in")
+    }
+
     #if os(iOS)
     /// Paste in Subscribe fills in a topic on a server that's added, and
     /// explains a link it can't use.
