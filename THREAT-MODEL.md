@@ -80,7 +80,7 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
 - N3 The ntfy server reading message content (no end-to-end encryption). Reason: JWE (#19) won't be implemented
   until ntfy settles a format. Source: docs/notes/00-architecture.md "Deferred".
 - N4 UI-test launch arguments (`-PondpingUITesting`, `-PondpingLiveNetwork`, `-PondpingLiveStore`, the
-  `UITestFixture` arguments) in release builds. Reason: only a launcher running as the reader can pass them (on iOS
+  `UITestFixture` and `StoreScreenshotFixture` arguments) in release builds. Reason: only a launcher running as the reader can pass them (on iOS
   no other party can), so no boundary is crossed; they switch to an
   in-memory store, a separate Caches store or a separate Keychain service and never touch the real store or
   credentials. Source: owner review (#45); `Pondping/App/AppEnvironment.swift`.

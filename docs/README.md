@@ -14,6 +14,7 @@ outline is eric/Pondping#1.
 | Path | Contents |
 |------|----------|
 | `docs/notes/` | Architecture, decisions, and feature notes, with one file per topic |
+| `docs/appstore/` | The App Store and website screenshots (#142), taken by `scripts/store-screenshots.sh` |
 | `docs/logos/` | The app icon generator (#30): pixel-art goose drawn in Python + Pillow, its rules, variants and a preview sheet. Change the code and regenerate; never hand-edit the icon PNG |
 
 ### `docs/notes/`
@@ -108,6 +109,7 @@ outline is eric/Pondping#1.
 | `85-performance-sweep.md` | Performance on an iPad and a Mac (#132): the figures for launch, scrolling, catch-up, bulk actions, memory and idle, why each list row must be exactly one view, the limit of 1,000 links a message, what was accepted, and tips for the next measurement, and the reload skipped for a clear that marks nothing (#136) |
 | `86-audit-6-small-fixes.md` | Four small fixes from audit 6 (#138): Mark All as Read's cutoffs read before the rows, path and host override headers, the generic text for a stored priority 1–2 message and why critical alerts are an exception, the click guard on the import step |
 | `87-tests-before-a-commit.md` | Which tests run before a commit, and which before a release: `scripts/run-tests.sh changed`, how `scripts/ui-tests-for.sh` picks UI tests from the changed files, the measured times, and what a narrower run can miss |
+| `88-store-screenshots.md` | App Store and website screenshots (#142): `scripts/store-screenshots.sh`, the made-up messages behind them, light and dark on each device, why nothing is redacted, and what differs from Pondscroll's |
 | `server-setup.md` | For ntfy server admins: `upstream-base-url`, why `base-url` must match the address users type, the trade-off with the official iOS app, privacy, load, and checking it works |
 
 ## Conventions

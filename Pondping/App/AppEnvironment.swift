@@ -1040,6 +1040,12 @@ final class AppEnvironment {
     /// Both arguments are required. `-PondpingUITesting` is what makes the
     /// container in-memory, and seeding without it would write the real store.
     func seedUITestFixtureIfRequested() async {
+        if isUITesting, StoreScreenshotFixture.isRequested {
+            await StoreScreenshotFixture.seed(into: store, files: attachments.files)
+            await sidebar.load()
+            await messageList.load()
+            return
+        }
         guard isUITesting, UITestFixture.isRequested else { return }
         await UITestFixture.seed(into: store, files: attachments.files)
         if UITestFixture.isMissedRequested {

@@ -78,6 +78,7 @@ scripts/run-tests.sh all both    # everything, before a release
 GENTLE=1 scripts/run-tests.sh    # slower and cooler: stays under ~80% CPU
 ONLY=PondpingUITests/AccessibilityTests scripts/run-tests.sh ui ipad   # one class or test
 scripts/bench-tests.sh           # measure CPU and wall time per mode
+scripts/store-screenshots.sh     # App Store screenshots, iPhone and iPad (`mac` needs Eric)
 ```
 
 **Before a commit, run `scripts/run-tests.sh changed` and nothing wider**
