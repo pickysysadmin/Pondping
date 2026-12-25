@@ -863,7 +863,7 @@ final class SyncEngine {
                 // A multi-topic stream says which topic each message is for.
                 guard let subscriptionID = byTopic[message.topic] else { continue }
                 do {
-                    try await apply(
+                    let mayHaveChanged = try await apply(
                         [message],
                         to: subscriptionID,
                         advancesSyncMarker: topicsBehind[subscriptionID] == nil
@@ -871,7 +871,12 @@ final class SyncEngine {
                     // Not awaited (#17): the next message is applied while the
                     // panes reload, and the app's `CoalescedReload` folds a
                     // burst's reloads into one or two instead of one apiece.
-                    Task { await didChangeStore() }
+                    //
+                    // Not for a clear that marked nothing (#136). A big Mark
+                    // All as Read comes back as one for each message, and
+                    // reloading for them kept an iPad at 40% CPU until the
+                    // last had gone out.
+                    if mayHaveChanged { Task { await didChangeStore() } }
                 } catch {
                     // A store write failing is rare and not the server's
                     // fault. The next catch-up re-fetches the message, as long
@@ -956,7 +961,12 @@ final class SyncEngine {
     ///
     /// `advancesSyncMarker` is false for a live message of a topic in
     /// `topicsBehind` (#100).
-    private func apply(_ batch: [NtfyMessage], to subscriptionID: UUID, advancesSyncMarker: Bool) async throws {
+    ///
+    /// Returns whether the panes may have something new to show: false only
+    /// for clears that marked nothing (#136).
+    @discardableResult
+    private func apply(_ batch: [NtfyMessage], to subscriptionID: UUID, advancesSyncMarker: Bool) async throws -> Bool {
+        var mayHaveChanged = false
         var run: [NtfyMessage] = []
         var untrimmed = 0
         func trim() async throws {
@@ -970,9 +980,13 @@ final class SyncEngine {
             switch kind {
             case .messageDelete:
                 didRemove(try await messages.deleteMessages(deletedAt: Self.newestTimes(run), subscriptionID: subscriptionID))
+                mayHaveChanged = true
             case .messageClear:
-                try await messages.markRead(clearedAt: Self.newestTimes(run), subscriptionID: subscriptionID)
+                if try await messages.markRead(clearedAt: Self.newestTimes(run), subscriptionID: subscriptionID) {
+                    mayHaveChanged = true
+                }
             default:
+                mayHaveChanged = true
                 let result = try await messages.upsert(run, subscriptionID: subscriptionID, advancesSyncMarker: advancesSyncMarker)
                 untrimmed += result.inserted.count
                 if !result.supersededAttachmentPaths.isEmpty {
@@ -996,6 +1010,7 @@ final class SyncEngine {
         }
         try await flush()
         try await trim()
+        return mayHaveChanged
     }
 
     /// Each sequence's newest event time in a run of deletes or clears. An

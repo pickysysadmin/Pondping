@@ -87,7 +87,21 @@ nothing on the iPad argued for less. A stock server's 4 KB body can't hold that 
   to four a second (#105).
 - **Read sync after a huge Mark All as Read** held about 40% CPU until 41,000 clears were sent, about 13 a
   second. ntfy's default limit is one request every 5 seconds, so a stock server never gets near that. Each clear
-  comes back on the stream and reloads the panes though nothing changed: #136.
+  came back on the stream and reloaded the panes though nothing changed. *Fixed in #136, see below.*
+
+## A clear that marks nothing no longer reloads (#136)
+
+`markRead(clearedAt:subscriptionID:)` says whether it marked a row, and a live clear that didn't is applied
+without a reload (`19-read-sync.md`). Measured on 2026-12-24 on the iPhone 17 simulator, with 1,500 read
+messages in one open topic and 13 clears a second replayed for 25 s, one run each:
+
+| | Before | After |
+|---|---|---|
+| App CPU | 7.6% | 3.7% |
+| Idle, just before | 0.2% | 0.0% |
+
+What's left is receiving and applying the clears. The iPad's 40% wasn't measured again: it had 41,073 messages
+in 65 topics, and was sending the clears too.
 
 ## For the next device measurement
 

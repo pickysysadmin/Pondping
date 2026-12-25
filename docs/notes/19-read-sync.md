@@ -109,6 +109,21 @@ read, and the reader's latest action is what should stand.
   lean on how ntfy's cache looks up non-message ids. **One exception since #100**, which Eric
   approved on 2026-12-22: a poll that was cut short (`61-sync-marker.md`).
 
+## A clear that marks nothing doesn't reload the panes (#136)
+
+Every read this device sends comes back on the stream as a `message_clear` for a row that's already read.
+After a large Mark All as Read, on a server with raised limits, reloading for each one cost the iPad 40% CPU
+(`85-performance-sweep.md`). `markRead(clearedAt:subscriptionID:)` now returns whether it marked a row, and
+the stream skips the reload when it didn't.
+
+- **Only the reload is skipped.** The clear is applied as before, and the marker, the order of events and the
+  outbox gate are untouched. A clear for a message that isn't stored, or was updated or marked unread since,
+  marks nothing, so it doesn't reload either.
+- **A catch-up still reloads once**, whatever it brought.
+- **So a read has to refresh the screen itself**, not count on its clear coming back. All of them do: each
+  reloads what it shows, and the badge, the menu bar extra and the outbox follow `sidebar.totalUnread`.
+- **Messages and deletes always reload**, even if they changed nothing.
+
 ## The sender
 
 `OutboxSender` runs one drain at a time, coalesced with `CoalescedReload`. It reads 50 rows
@@ -147,6 +162,7 @@ An empty queue costs one fetch.
 - **`SyncEngineTests`** has five #34 tests: an unread outlasting a replayed clear, a
   relaunch and repeated refreshes, a clear first seen after the unread, a clear newer than
   the unread winning, and a clear still reading an untouched message.
+- **`SyncEngineTests.clearThatChangedNothing`** (#136) counts the reloads for live clears.
 - **`NtfyClientTests`** covers the clear request and its refusals.
 - **`AppSettingsTests`** covers the default and the round trip.
 - **The Settings UI test** checks that the switch is there and on.

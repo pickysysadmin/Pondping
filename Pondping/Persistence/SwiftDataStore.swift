@@ -852,8 +852,10 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
     }
 
     /// In pages, like the server's delete (#124, F-4cf7161758).
-    func markRead(clearedAt: [String: Date], subscriptionID: UUID) throws {
+    @discardableResult
+    func markRead(clearedAt: [String: Date], subscriptionID: UUID) throws -> Bool {
         let now = Date.now
+        var markedAny = false
         try forEachRow(
             inSequences: Array(clearedAt.keys), subscriptionID: subscriptionID, unreadOnly: true,
             fetching: [\.sequenceID, \.time, \.originalTime, \.isRead, \.readAt]
@@ -873,8 +875,10 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
                 if let markedUnreadAt = row.readAt, clearedAt <= markedUnreadAt { continue }
                 row.isRead = true
                 row.readAt = now
+                markedAny = true
             }
         }
+        return markedAny
     }
 
     // MARK: - Read sync (#28)

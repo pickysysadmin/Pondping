@@ -238,7 +238,12 @@ nonisolated protocol MessageStore: Sendable {
     ///
     /// A row whose message is newer than its clear stays unread too (#99):
     /// the clear was for what the sequence held before.
-    func markRead(clearedAt: [String: Date], subscriptionID: UUID) async throws
+    ///
+    /// Returns whether it marked anything, so sync can leave the panes alone
+    /// when it didn't: every read this device sends comes back as a clear for
+    /// a row that's already read (#136).
+    @discardableResult
+    func markRead(clearedAt: [String: Date], subscriptionID: UUID) async throws -> Bool
 
     /// The reads still to be sent as clears (#28), for messages newest first,
     /// none from the `excluding` subscriptions (#72, as `pendingDeletes`).

@@ -577,6 +577,41 @@ struct SyncEngineTests {
         stub.send(.message(ntfyEvent("x", topic: "alerts")))
         #expect(await eventually { calls == 2 })
     }
+
+    @Test("A live clear that marks nothing doesn't reload the panes, and one that does still reloads (#136)")
+    func clearThatChangedNothing() async throws {
+        var calls = 0
+        let engine = SyncEngine(
+            subscriptions: store, messages: store, credentials: credentials, makeAPI: stub.factory,
+            didChangeStore: { calls += 1 }
+        )
+        await engine.startLive()
+        stub.send(.connected)
+        #expect(await eventually { calls == 1 })
+        for (offset, id) in ["mine", "other", "kept"].enumerated() {
+            stub.send(.message(ntfyEvent(id, topic: "alerts", time: 1_700_000_000 + offset)))
+        }
+        #expect(await eventually { calls == 4 })
+        // Read here, and unread again here after it was read.
+        let kept = MessageID(subscriptionID: alerts.id, ntfyID: "kept")
+        try await store.setRead([MessageID(subscriptionID: alerts.id, ntfyID: "mine"), kept], true)
+        try await store.setRead([kept], false)
+
+        // This device's own read coming back, one older than the reader's
+        // unread, and one for a message that isn't stored.
+        for (id, sequence) in [("c1", "mine"), ("c2", "kept"), ("c3", "unknown")] {
+            stub.send(.message(ntfyEvent(id, topic: "alerts", event: "message_clear", sequenceID: sequence, time: 1_700_000_010)))
+        }
+        // Applied in order, so once this one is, any reload those asked for
+        // has been asked for already.
+        stub.send(.message(ntfyEvent("c4", topic: "alerts", event: "message_clear", sequenceID: "other", time: 1_700_000_010)))
+
+        #expect(try await eventually { try await isRead("other") == true })
+        #expect(await eventually { calls >= 5 })
+        #expect(calls == 5, "only the clear that marked a message read reloads")
+        #expect(try await isRead("kept") == false)
+        #expect(try await store.lastMessageID(for: alerts.id) == "kept", "a clear never moves the marker")
+    }
 }
 
 @Suite("Sync problems")
