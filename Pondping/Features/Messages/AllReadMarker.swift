@@ -82,8 +82,7 @@ final class AllReadMarker {
                 let ids = Set(try await subscriptions.subscriptions().filter { $0.serverID == serverID }.map(\.id))
                 var cutoffs = ReadCutoffs()
                 for id in ids {
-                    let topic = try await messages.readCutoffs(in: .subscription(id), includingMuted: true)
-                    cutoffs.bySubscription.merge(topic.bySubscription) { $1 }
+                    cutoffs.merge(try await messages.readCutoffs(in: .subscription(id), includingMuted: true))
                 }
                 guard !cutoffs.isEmpty else { return }
                 try await messages.markAllRead(through: cutoffs)

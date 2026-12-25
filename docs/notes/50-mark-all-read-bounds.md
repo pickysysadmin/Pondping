@@ -50,6 +50,32 @@ of one for the scope. With 10,000 messages in one of five topics,
 `read cutoffs, all topics` is 2.1 ms on the iPhone simulator and 1.4 ms on the Mac
 (new baselines in `PerformanceTests`). `reload both panes` stayed under its baseline.
 
+## The last row stored (#140)
+
+Added 2026-12-24. A time can't tell a message that arrives after the cutoffs were read from one that was listed:
+ntfy's times are whole seconds, and a push can store a message late with an older time. Such a message was marked
+read unseen, and a clear queued for it, for as long as the confirmation stayed open.
+
+**`ReadCutoffs.newestRow` is the highest `persistentModelID` in the store**, read before the times. A row past it
+isn't marked, and the last-read marker doesn't go to it. A server's mark merges its topics' cutoffs and keeps the
+earliest row.
+
+Checked on macOS 27.3 with a standalone program on a store on disk, because Apple doesn't document it:
+
+- A row stored later has a higher id, from the same context, another one or another process.
+- An id isn't used again after the newest rows, or all of them, are deleted.
+- Finding the highest among 50,000 rows took 0.5 ms at most.
+
+Two gaps are left, and I5 names them. Both need a time no later than the cutoff:
+
+- **An update sent in the cutoff's own second.** It rewrites its row in place (#6), so the id doesn't change.
+- **A save by the extension as the cutoffs are read.** The id is given out just before the save shows. With two
+  processes writing nonstop, 27 of 253 reads saw a row appear below the id just read, within about 2 ms.
+
+**Why not the ids at the boundary**, the issue's suggestion: it needs a limit, because a server can put a whole
+topic in one second, and it misses a late message with an older time. **Why not a stored-at column:** it needs a
+schema change, and says no more than the id does.
+
 ## Marked in pages (X-af035b97cf)
 
 Both store methods fetched every unread row in scope at once, whole, and held them
@@ -98,6 +124,10 @@ cutoff for every topic (the newest) failed both cutoff tests.
 The tests' one-date form, `markAllRead(in:includingMuted:through:)`, is now a helper in
 `PondpingTests/Support/PersistenceSupport.swift`. The app doesn't have it, so app code
 can't use one cutoff across topics.
+
+The `issue140_*` tests: a message with the newest one's time, or an older one, stored while the confirmation is
+open; the marker; and a server's merged cutoffs. With the row limit undone, or the merge keeping the later row,
+its test failed.
 
 ## Threat model
 

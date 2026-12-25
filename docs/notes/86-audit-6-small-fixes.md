@@ -8,12 +8,13 @@ A load read its rows, then the unread count and the cutoffs. A message stored in
 cutoffs and wasn't listed, so confirming marked it read unseen and queued a clear.
 
 **Now the cutoffs come first, then the count, then the rows.** A message that arrives during the load is listed or
-not, and stays unread either way, but for the exception below. The count comes straight after the cutoffs so that the button's number is what it
+not, and stays unread either way. The count comes straight after the cutoffs so that the button's number is what it
 marks. A message between those two calls is counted and not marked, until the arrival's own reload. One store call
 for all three would mean a search that never lets other work in, which #124 undid.
 
-**Left over:** a cutoff is a time, and ntfy's times are whole seconds. A message stored after the cutoffs were read, with a time no
-later than the newest one listed in its topic, is still marked. I5 says so now. It was so before #138.
+**Left over, and fixed by #140:** a cutoff is a time, and ntfy's times are whole seconds. A message stored after the cutoffs
+were read, with a time no later than the newest one listed in its topic, was still marked. The cutoffs now carry the last row
+stored too: see "The last row stored" in `50-mark-all-read-bounds.md`, with the two small exceptions left.
 
 ## Path and host override headers (F-0aa33a7b43)
 

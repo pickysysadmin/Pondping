@@ -221,13 +221,30 @@ nonisolated struct ReadCutoffs: Sendable, Hashable {
     /// A priority inbox's priority (#41): only its messages are marked, and a
     /// marker moves only as far as that priority's newest.
     var priority: Int?
+    /// The last row the store had when these were read (#140). Rows after it
+    /// are left alone whatever their time: ntfy's times are whole seconds,
+    /// so a message sent in the same second as the newest one listed, or one
+    /// that came late, is within the cutoff although the reader never saw it.
+    ///
+    /// A model id works for this because the store hands them out in order
+    /// and never again, across the app and the extension. Nil is no limit,
+    /// for tests that write their own cutoffs. The store always sets it.
+    var newestRow: PersistentIdentifier?
 
-    init(bySubscription: [UUID: Date] = [:], priority: Int? = nil) {
+    init(bySubscription: [UUID: Date] = [:], priority: Int? = nil, newestRow: PersistentIdentifier? = nil) {
         self.bySubscription = bySubscription
         self.priority = priority
+        self.newestRow = newestRow
     }
 
     var isEmpty: Bool { bySubscription.isEmpty }
+
+    /// Adds another topic's, for a server's mark (#62). The earlier row limit
+    /// wins, so a message stored between the two reads stays unread.
+    mutating func merge(_ other: ReadCutoffs) {
+        bySubscription.merge(other.bySubscription) { $1 }
+        newestRow = [newestRow, other.newestRow].compactMap(\.self).min()
+    }
 }
 
 nonisolated struct MessageQuery: Sendable, Hashable {

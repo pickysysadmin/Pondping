@@ -154,4 +154,74 @@ struct MarkAllReadBoundsTests {
         #expect(try await !setup.isRead(setup.b, "b3"), "another priority")
         #expect(try await setup.isRead(setup.a, "far"))
     }
+
+    // MARK: - #140: what was stored when the cutoffs were read
+
+    /// The confirmation is open when a message arrives that the cutoff's time
+    /// alone would cover: ntfy's times are whole seconds.
+    // THREAT-MODEL I5
+    @Test("A message stored after the confirmation opened stays unread, whatever its time (#140)",
+          arguments: [0.0, -60.0])
+    func issue140_lateArrivalWithinCutoff(offset: TimeInterval) async throws {
+        let setup = try await makeSetup()
+        let newest = TestDate.reference.addingTimeInterval(600)
+        try await setup.store.upsert(
+            [message("first", at: TestDate.reference), message("newest", at: newest)],
+            subscriptionID: setup.a.id, advancesSyncMarker: true
+        )
+        let model = MessageListModel(messages: setup.store, searchDelay: .zero)
+        _ = model.setScope(.subscription(setup.a.id))
+        await model.load()
+        let choice = try #require(model.markAllChoice)
+
+        try await setup.store.upsert(
+            [message("late", at: newest.addingTimeInterval(offset))], subscriptionID: setup.a.id, advancesSyncMarker: true
+        )
+        await model.markAllRead(choice)
+
+        #expect(try await !setup.isRead(setup.a, "late"), "the reader never saw it")
+        #expect(try await setup.isRead(setup.a, "first"))
+        #expect(try await setup.isRead(setup.a, "newest"), "the newest one listed is still marked")
+        #expect(try await Set(setup.store.pendingClears(limit: 100).map(\.sequenceID)) == ["first", "newest"])
+    }
+
+    /// The newest one listed is deleted before the mark, so the unseen one is
+    /// the newest left within the cutoff.
+    @Test("The last-read marker doesn't go to a message stored after the cutoffs were read (#140)")
+    func issue140_markerStaysOnWhatWasListed() async throws {
+        let setup = try await makeSetup()
+        let newest = TestDate.reference.addingTimeInterval(600)
+        try await setup.store.upsert(
+            [message("first", at: TestDate.reference), message("newest", at: newest)],
+            subscriptionID: setup.a.id, advancesSyncMarker: true
+        )
+        let cutoffs = try await setup.store.readCutoffs(in: .all, includingMuted: true)
+        try await setup.store.upsert(
+            [message("late", at: newest.addingTimeInterval(-60))], subscriptionID: setup.a.id, advancesSyncMarker: true
+        )
+        _ = try await setup.store.deleteMessages(
+            [MessageID(subscriptionID: setup.a.id, ntfyID: "newest")], sendsToServer: false
+        )
+
+        try await setup.store.markAllRead(through: cutoffs)
+
+        #expect(try await setup.store.lastReadMarker(for: setup.a.id)?.messageID == "first")
+    }
+
+    @Test("A server's merged cutoffs keep the earliest row limit (#140)")
+    func issue140_mergeKeepsEarliestRow() async throws {
+        let setup = try await makeSetup()
+        try await setup.store.upsert([message("a0", at: TestDate.reference)], subscriptionID: setup.a.id, advancesSyncMarker: true)
+        var cutoffs = ReadCutoffs()
+        cutoffs.merge(try await setup.store.readCutoffs(in: .subscription(setup.a.id), includingMuted: true))
+        try await setup.store.upsert([
+            message("late", at: TestDate.reference),
+        ], subscriptionID: setup.a.id, advancesSyncMarker: true)
+        cutoffs.merge(try await setup.store.readCutoffs(in: .subscription(setup.b.id), includingMuted: true))
+
+        try await setup.store.markAllRead(through: cutoffs)
+
+        #expect(try await setup.isRead(setup.a, "a0"))
+        #expect(try await !setup.isRead(setup.a, "late"))
+    }
 }

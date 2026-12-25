@@ -150,11 +150,15 @@ nonisolated protocol MessageStore: Sendable {
     /// read unseen. For a server's menu (#62), merge each of its topics'
     /// `.subscription` cutoffs: `MessageScope` has no server case, and adding
     /// one would reach every switch over it for one menu item.
+    ///
+    /// They also carry the last row stored so far, because a time alone
+    /// can't tell a message that arrives later in the same second (#140).
     func readCutoffs(in scope: MessageScope, includingMuted: Bool) async throws -> ReadCutoffs
 
     /// Marks every unread message in each topic of `cutoffs`, up to and
     /// including that topic's cutoff, read, and moves the topic's last-read
-    /// marker forward to its newest message at or before it.
+    /// marker forward to its newest message at or before it. Neither touches
+    /// a message stored after the cutoffs were read (#140).
     ///
     /// Queues a clear for each message it marks (#28), as `setRead` does.
     ///

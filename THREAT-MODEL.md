@@ -153,8 +153,10 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     message list's Mark All marks only what it read for the scope and muted-topics rule on screen: after the scope
     changes, while the new one loads, or if that load fails or is cancelled, it marks nothing, and an open
     confirmation marks no more than was listed when it opened (#127). The cutoffs are read before the rows, so a
-    message stored while the list loads isn't marked with them (#138). The exception, during the load or after it, is
-    one whose time is no later than its topic's cutoff, as when it was sent in the same second: it's marked.
+    message stored while the list loads isn't marked with them (#138). They carry the last row stored by then, and
+    a message stored after it isn't marked whatever its time (#140). Two exceptions, both only for a time no later
+    than the topic's cutoff: an update sent in the cutoff's own second to a message already stored, and a message
+    the extension is in the middle of saving as the cutoffs are read.
     Enforced: `Pondping/Sync/SyncEngine.swift` `runStream` (`byTopic`), `apply(_:to:advancesSyncMarker:)`;
     `Pondping/Persistence/SwiftDataStore.swift` `readCutoffs`, `markAllRead`;
     `Pondping/Features/Messages/MessageListModel.swift` `load`, `markAllChoice`, `markAllRead`;

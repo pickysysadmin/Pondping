@@ -618,9 +618,18 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         case .all, .priority: try fetchSubscriptions().map(\.id)
         }
         let muted = includingMuted ? [] : Set(try mutedSubscriptionIDs())
-        var cutoffs = ReadCutoffs(priority: priority)
+        // Before the times (#140): the extension can store a message between
+        // these fetches, and it then stays unread.
+        var last = FetchDescriptor<Message>(sortBy: [SortDescriptor(\.persistentModelID, order: .reverse)])
+        last.fetchLimit = 1
+        last.propertiesToFetch = [\.time]
+        // Nil would mean no limit, so an empty store has no cutoffs at all.
+        guard let newestRow = try modelContext.fetch(last).first?.persistentModelID else {
+            return ReadCutoffs(priority: priority)
+        }
+        var cutoffs = ReadCutoffs(priority: priority, newestRow: newestRow)
         for id in ids where !muted.contains(id) {
-            cutoffs.bySubscription[id] = try newestTime(subscriptionID: id, priority: priority, through: nil)
+            cutoffs.bySubscription[id] = try newestTime(subscriptionID: id, priority: priority)
         }
         return cutoffs
     }
@@ -631,10 +640,10 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         let priority = cutoffs.priority ?? 0
         largestMarkReadPage = 0
         for (id, cutoff) in cutoffs.bySubscription {
-            let unread = #Predicate<Message> { message in
+            let unread = Self.stored(upTo: cutoffs.newestRow, #Predicate<Message> { message in
                 message.subscriptionID == id && !message.isRead && message.time <= cutoff
                     && (anyPriority || message.priority == priority)
-            }
+            })
             // The fields a clear needs, not the body (up to 32 KB) or the
             // rest (#83). Finished even if cancelled: the reader asked for
             // it, and the marker below goes with it.
@@ -660,23 +669,39 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
             // counts as where they got to. In a priority inbox, only as far
             // as that priority's newest (see the protocol).
             if let subscription = try fetchSubscription(id),
-               let marker = try newestMessage(subscriptionID: id, priority: cutoffs.priority, through: cutoff) {
+               let marker = try newestMessage(
+                   subscriptionID: id, priority: cutoffs.priority, through: cutoff, storedUpTo: cutoffs.newestRow
+               ) {
                 subscription.advanceLastRead(to: marker)
             }
         }
         try modelContext.save()
     }
 
-    /// The topic's newest message, at one priority if given, and no later
-    /// than `cutoff` if given.
-    private func newestMessage(subscriptionID id: UUID, priority: Int?, through cutoff: Date?) throws -> Message? {
-        try modelContext.fetch(newestDescriptor(subscriptionID: id, priority: priority, through: cutoff)).first
+    /// `predicate`, less the rows stored after `row` (#140). A predicate of
+    /// its own rather than an optional inside each, so that no limit adds
+    /// nothing to the query.
+    private static func stored(
+        upTo row: PersistentIdentifier?, _ predicate: Predicate<Message>
+    ) -> Predicate<Message> {
+        guard let row else { return predicate }
+        return #Predicate<Message> { predicate.evaluate($0) && $0.persistentModelID <= row }
+    }
+
+    /// The topic's newest message no later than `cutoff`, at one priority if
+    /// given, and stored no later than `row` if given.
+    private func newestMessage(
+        subscriptionID id: UUID, priority: Int?, through cutoff: Date, storedUpTo row: PersistentIdentifier?
+    ) throws -> Message? {
+        var descriptor = newestDescriptor(subscriptionID: id, priority: priority, through: cutoff)
+        descriptor.predicate = descriptor.predicate.map { Self.stored(upTo: row, $0) }
+        return try modelContext.fetch(descriptor).first
     }
 
     /// Only the time: a list load reads one for every topic in All Topics
     /// or an inbox (#83).
-    private func newestTime(subscriptionID id: UUID, priority: Int?, through cutoff: Date?) throws -> Date? {
-        var descriptor = newestDescriptor(subscriptionID: id, priority: priority, through: cutoff)
+    private func newestTime(subscriptionID id: UUID, priority: Int?) throws -> Date? {
+        var descriptor = newestDescriptor(subscriptionID: id, priority: priority, through: nil)
         descriptor.propertiesToFetch = [\.time]
         return try modelContext.fetch(descriptor).first?.time
     }
