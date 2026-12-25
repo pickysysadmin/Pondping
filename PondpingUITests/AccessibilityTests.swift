@@ -249,8 +249,13 @@ nonisolated final class AccessibilityTests: XCTestCase {
         types.remove(.contrast)
 
         var found: [String] = []
-        var wrappedHosts = 0
-        for pass in [types, .contrast] {
+        // How often each kind of report that has to go away on a second look
+        // was seen in the first one.
+        var passing: [String: Int] = [:]
+        var passes = [types, .contrast]
+        var isSecondLook = false
+        while !passes.isEmpty {
+            let pass = passes.removeFirst()
             do {
                 try app.performAccessibilityAudit(for: pass) { issue in
                     let element = issue.element.map {
@@ -258,11 +263,12 @@ nonisolated final class AccessibilityTests: XCTestCase {
                     } ?? "no element: \(issue.detailedDescription)"
                     let line = "[\(screen)] \(issue.compactDescription) — \(element)"
                     var reason = Self.exemption(for: issue, in: app, sheet: sheet, largestText: largestText)
-                    // Two rows' hosts are on screen, so a third issue is
-                    // something else (#128).
-                    if reason == Self.wrappedHostReason {
-                        wrappedHosts += 1
-                        if wrappedHosts > 2 { reason = nil }
+                    if reason == Self.firstLookReason {
+                        // Still there the second time, so it's real (#141).
+                        // Two rows' hosts are on screen, so a third of a kind
+                        // is something else (#128).
+                        passing[issue.compactDescription, default: 0] += 1
+                        if isSecondLook || passing[issue.compactDescription, default: 0] > 2 { reason = nil }
                     }
                     if let reason {
                         print("[Pondping a11y] exempt (\(reason)): \(line)")
@@ -273,6 +279,13 @@ nonisolated final class AccessibilityTests: XCTestCase {
                 }
             } catch {
                 found.append("[\(screen)] the audit failed to run: \(error)")
+            }
+            if !passing.isEmpty, !isSecondLook {
+                isSecondLook = true
+                passes = [types] + passes
+            } else {
+                isSecondLook = false
+                passing = [:]
             }
         }
         for line in found { print("[Pondping a11y] \(line)") }
@@ -321,17 +334,21 @@ nonisolated final class AccessibilityTests: XCTestCase {
            issue.compactDescription.localizedCaseInsensitiveContains("inaccessible text") {
             return "behind an iPad sheet"
         }
-        // On the iPad's narrow sheet at AX5, Usage by Topic's two visible
-        // hosts, `ntfy.pond.example:8443`, take two lines each and are drawn
-        // whole (#128, note 16). The audit names no element, so this can only
-        // be told apart by screen, size and count (`audit`). Nothing else
-        // backs it up: a host planted truncated to one line passed this audit
-        // on the iPhone and the iPad alike, so look at this page by eye when
-        // its rows change.
+        // The first audit after Usage by Topic opens on the iPad at AX5 reports
+        // its two visible hosts, `ntfy.pond.example:8443`, as clipped (#128),
+        // and about one time in six as text that can't grow (#141), with no
+        // element. They're drawn whole, and the failed run's recording shows
+        // them growing with every size the audit tries. A second audit of the
+        // same page is clean, so `audit` takes one and fails what repeats.
+        //
+        // Only without an element: a host planted with a fixed font was
+        // reported with its element, and in one audit of six, so asking
+        // for that one twice would hide it. Nothing else backs this page up,
+        // so look at it by eye when its rows change (note 16).
         #if os(iOS)
-        if issue.element == nil, issue.auditType == .textClipped, largestText,
+        if issue.element == nil, [.textClipped, .dynamicType].contains(issue.auditType), largestText,
            sheet == "Usage by Topic", isRegularWidthIOS {
-            return wrappedHostReason
+            return firstLookReason
         }
         #endif
         #if os(macOS)
@@ -456,7 +473,7 @@ nonisolated final class AccessibilityTests: XCTestCase {
         return nil
     }
 
-    private static let wrappedHostReason = "a two-line host, drawn whole"
+    private static let firstLookReason = "no element, and gone on a second audit"
 
     /// Whether `element` is in another window and under the Mac's Settings
     /// window (#75), on its root or on Usage by Topic (#63). An element with

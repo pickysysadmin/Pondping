@@ -86,7 +86,7 @@ case was checked against a screenshot of the screen it came from:
 | "Potentially inaccessible text" behind an iPad sheet | A form sheet leaves the panes visible and dimmed, and a modal sheet takes them out of the tree on purpose. iPhone sheets cover the screen, so the iPhone stays strict |
 | "May be clipped at larger Dynamic Type sizes", at the default size | A prediction. The AX5 run of the same screen tests it |
 | Text clipped on `addServer.address` and `sidebar.noInstantPush` | Both draw in full at the default size and at AX5. The flag survived every change tried: a 44-point field, padding, a fixed-size text, the text as its own element. The address placeholder uses under half the field's width at the default size |
-| Text clipped with no element on Usage by Topic, iPad only, AX5 only, at most two per audit (#128) | Each visible row's host, `ntfy.pond.example:8443`, takes two lines on the iPad's sheet and is drawn whole. Details below |
+| Text clipped or Dynamic Type unsupported, with no element, on Usage by Topic, iPad only, AX5 only, at most two of each (#128, #141) | Only when a second audit of the same page doesn't repeat it. The hosts are drawn whole and grow at every size. Details below |
 
 ### Usage by Topic on the iPad (#128)
 
@@ -104,11 +104,35 @@ So it's a false report, and no layout tried both kept the text at its size and p
 
 **The exemption can't be matched to an element**, so it's bound by screen (`sheet`), device
 (a regular-width iOS), size (AX5) and count. A third issue fails, and so does any on
-another screen. It could hide up to two real clips on this one page.
+another screen. Since #141 it also has to be gone on a second audit.
 
 **The audit is no guard for these rows.** Two plants, each run on iPhone and iPad with the
 audit: the summary squeezed into a 20-point clipped frame, and the host limited to one
 line. All four runs passed. A change to this page's rows has to be looked at.
+
+### Usage by Topic's reports go away on a second audit (#141)
+
+The same page sometimes failed with two "Dynamic Type font sizes are unsupported", with no
+element, beside one "Text clipped". That's a false report too:
+
+- The audit steps the app through the text sizes, about a quarter of a second each. The
+  failed run's screen recording shows all the text on the page growing at every step.
+- Opened again and again in one launch, the page gave it in 1 of 6 openings, and without
+  #134's zero-width space on the 4th. So it isn't rare, needs no full run, and isn't #134's.
+- **Only the first audit after the page opens reports anything**, clipped or Dynamic Type.
+  All 61 repeat audits of the page as it stood were clean.
+
+Why the first one differs wasn't found. A guess: the row changes from side by side to stacked
+between sizes, so the audit loses the text it was measuring.
+
+So when the first audit gives one of these, `AccessibilityTests.audit` runs a second straight
+away and fails what repeats. #128's clipped reports are held to the same rule, which is
+stricter than before.
+
+**An issue that names its element fails at once, on either audit.** A host planted with a
+fixed 17-point font was reported with its element, but in only 1 of 6 audits. Asking for
+every issue twice would have hidden it. It also means one green run doesn't prove that this
+page's text grows: look at it.
 
 ### A port that wraps stays whole (#134)
 
@@ -121,8 +145,8 @@ comparisons keep the plain address. The app chooses the place, never the server 
 **The `Text` needs its own plain label**, even inside an element that ignores its children.
 Without one, the audit still saw the sidebar's text, with the break in its label, and
 reported it as clipped on both devices, though it was drawn whole. With
-`.accessibilityLabel(section.host)` the audit passes. Usage by Topic's two reports (#128) stay
-exempt: they name no element and predate the break.
+`.accessibilityLabel(section.host)` the audit passes. Usage by Topic's reports (#128, #141)
+name no element, and come with or without the break.
 
 "Before" was seen on an iPhone simulator at AX5, and "Now" on iPhone and iPad:
 
