@@ -105,6 +105,7 @@ outline is eric/Pondping#1.
 | `82-attachment-shares.md` | Fifth audit (#126): no topic starts a download once it holds half the total; the extension reserves room between pushes; a repeated push downloads nothing; names the file system installs; failures forgotten with their messages; fixed `Accept-Language`; every image checked before a notification |
 | `83-audit-5-small-fixes.md` | Seven small fixes from audit 5 (#127): Mark All as Read's cutoffs tied to their scope, an import never renames, a cleared 403 rejoins the stream, the stream's catch-up deadline, Mark as Read's wait, overtaken older pages, what the stand-in store must never do, and the six findings that didn't hold |
 | `84-device-test.md` | Notifications end to end on an iPad (#131): what was checked on the device, the two bugs it found, what wasn't covered, and tips for the next device test |
+| `85-performance-sweep.md` | Performance on an iPad and a Mac (#132): the figures for launch, scrolling, catch-up, bulk actions, memory and idle, why each list row must be exactly one view, the limit of 1,000 links a message, what was accepted, and tips for the next measurement |
 | `server-setup.md` | For ntfy server admins: `upstream-base-url`, why `base-url` must match the address users type, the trade-off with the official iOS app, privacy, load, and checking it works |
 
 ## Conventions

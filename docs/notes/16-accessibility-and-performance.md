@@ -305,6 +305,29 @@ Baselines, taken 2026-11-30 on the development MacBook Air:
 | Open a message | 1.8 ms | 1.3 ms |
 | Mark 7,500 read | 2.4 s | 2.5 s |
 
+**Again on 2026-12-24 (#132),** on the same kind of machine: a MacBook Air (Mac16,12, M4), macOS 27.3, after the
+security fixes changed the store, sync and the list. The baselines and budgets stay as they were.
+
+| Measurement | iPhone 17 simulator | Mac |
+|---|---|---|
+| Seed 10,000 messages (500-message batches) | 2.05 s | 2.37 s |
+| Unread counts | 0.9 ms | 0.9 ms |
+| Topic page (500 rows) | 25 ms | 26 ms |
+| Unread page, all topics (500 rows) | 14 ms | 15 ms |
+| Newest message | 1.3 ms | 0.9 ms |
+| Search a topic (in pages since #124) | 58 ms | 61 ms |
+| Message counts (Settings) | 0.5 ms | 0.5 ms |
+| Build and group 500 rows (markdown parse) | 26 ms | 28 ms |
+| **Reload both panes** | 31 ms | 31 ms |
+| Load an older page (#23) | 71 ms | 73 ms |
+| Reload 4 pages (2,000 rows, #23) | 78 ms | 83 ms |
+| Stream 10 new messages | 4.8 ms | 4.1 ms |
+| Open a message | 2.4 ms | 1.9 ms |
+| Mark 7,500 read | 1.8 s | 2.0 s |
+
+**On a real device,** an iPad Air (5th generation) on iPadOS 27.3.1: launch, scrolling, catch-up, bulk actions,
+memory and idle are in `85-performance-sweep.md`.
+
 To retake them, run `scripts/run-tests.sh unit` and `unit mac` on a cool machine. Copy
 the printed `[Pondping perf]` lines into `Budget.iOS` and `Budget.mac`, and update this
 table.

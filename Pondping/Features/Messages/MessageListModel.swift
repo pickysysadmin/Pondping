@@ -15,6 +15,29 @@ nonisolated struct MessageGroup: Identifiable, Hashable, Sendable {
     let rows: [MessageRow]
 
     var id: Date { day }
+
+    /// The rows above and below the last-read divider, as drawn (#132).
+    struct Runs: Equatable {
+        let above: ArraySlice<MessageRow>
+        let below: ArraySlice<MessageRow>
+        let hasDivider: Bool
+    }
+
+    /// Splits the rows where the divider goes: under the divider's row when
+    /// reading down in time, above it when the new ones are below.
+    ///
+    /// **Without the divider, the rows stay in the run they'll be in once it
+    /// shows.** Older pages load at one end, and the page with the marker
+    /// brings the divider. The rows already on screen would otherwise move
+    /// to the other run, which a `List` draws as a delete and an insert.
+    func runs(aroundDividerAt divider: MessageID?, order: MessageOrder) -> Runs {
+        let index = divider.flatMap { divider in rows.firstIndex { $0.id == divider } }
+        let split = switch order {
+        case .newestFirst: index.map { $0 + 1 } ?? rows.endIndex
+        case .oldestFirst: index ?? rows.startIndex
+        }
+        return Runs(above: rows[..<split], below: rows[split...], hasDivider: index != nil)
+    }
 }
 
 /// Splits a list into days, in whichever order it's in (#8). Copied from

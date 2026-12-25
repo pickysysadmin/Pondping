@@ -350,10 +350,55 @@ struct MarkdownLimitsTests {
             Issue.record("not a paragraph")
             return
         }
-        #expect(PlainText.links(in: text).count == 1_500)
+        #expect(PlainText.links(in: text).count == MarkdownDocument.maxLinks)
         let offered = LinkAccessibilityActions.offered(in: text)
         #expect(offered.count == 50)
         #expect(offered.first?.url.absoluteString == "https://a.example/0")
         #expect(offered.last?.url.absoluteString == "https://a.example/49")
+    }
+
+    // MARK: - #132: links in one body
+
+    /// Every link the detail would offer for `blocks`, in reading order.
+    private static func links(_ blocks: [MarkdownBlock]) -> [String] {
+        blocks.flatMap { block -> [String] in
+            switch block {
+            case .heading(_, let text), .paragraph(let text), .aligned(let text):
+                PlainText.links(in: text).map(\.url.absoluteString)
+            case .code, .rule: []
+            case .quote(let inner): links(inner)
+            case .list(_, let items): items.flatMap { links($0.blocks) }
+            case .table(let header, let rows):
+                (header + rows.flatMap { $0 }).flatMap { PlainText.links(in: $0).map(\.url.absoluteString) }
+            }
+        }
+    }
+
+    // THREAT-MODEL I18c
+    @Test("#132: a body keeps its first 1,000 links, and the words of the rest", arguments: [
+        // One paragraph, then links spread over every kind of block.
+        (0..<1_200).map { "[a](https://a.example/\($0))" }.joined(separator: " "),
+        "# [h](https://a.example/0)\n\n> [q](https://a.example/1)\n\n- [l](https://a.example/2)\n\n"
+            + "| [t](https://a.example/3) |\n|---|\n| [c](https://a.example/4) |\n\n"
+            + (5..<1_200).map { "[a](https://a.example/\($0))" }.joined(separator: " "),
+    ])
+    func markdownLinksAreCapped(source: String) {
+        let blocks = MarkdownDocument.drawnBlocks(from: source)
+        #expect(Self.links(blocks) == (0..<1_000).map { "https://a.example/\($0)" })
+        #expect(MarkdownDocument.plainText(blocks) == MarkdownDocument.plainText(MarkdownDocument.blocks(from: source)))
+    }
+
+    // THREAT-MODEL I18c
+    @Test("#132: a plain body is held to the same limit, with columns or without", arguments: [" ", "\t"])
+    func plainLinksAreCapped(separator: String) {
+        let source = (0..<1_200).map { "https://a.example/\($0)\(separator)x" }.joined(separator: "\n")
+        let blocks = AlignedText.plainBlocks(source)
+        #expect(Self.links(blocks) == (0..<1_000).map { "https://a.example/\($0)" })
+    }
+
+    @Test("#132: a body at the limit keeps every link")
+    func linkLimitIsInclusive() {
+        let source = (0..<1_000).map { "[a](https://a.example/\($0))" }.joined(separator: " ")
+        #expect(Self.links(MarkdownDocument.drawnBlocks(from: source)).count == 1_000)
     }
 }

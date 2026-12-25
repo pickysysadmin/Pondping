@@ -407,11 +407,12 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   - I18c A list row reads at most the first `MessageRow.previewBytes` (1 KB) of a body, and rows, the message
     list's and the menu bar extra's, are built off the main actor (#104, #120). On the Mac each text offers at
     most `LinkAccessibilityActions.maxLinks` (50) of its links as accessibility actions (#120). The detail draws at most `MarkdownDocument.maxDrawnTexts` (1,000) blocks, cells
-    and list markers, and shows a body with more as one plain paragraph (#104). Enforced:
+    and list markers, and shows a body with more as one plain paragraph (#104). It offers a body's first
+    `MarkdownDocument.maxLinks` (1,000) links, and shows the rest as plain words (#132). Enforced:
     `Pondping/Features/Messages/MessageText.swift` `previewBytes`, `rows`;
     `Pondping/Features/Messages/MessageListModel.swift` `rowCache`; `Pondping/Features/MenuBar/MenuBarModel.swift`
     `rowCache`; `scripts/check-decisions.sh`; `Pondping/Features/Messages/LinkAccessibilityActions.swift`
-    `offered`; `Pondping/Features/Messages/MarkdownDocument.swift` `drawnBlocks`, `drawable`;
+    `offered`; `Pondping/Features/Messages/MarkdownDocument.swift` `drawnBlocks`, `drawable`, `limitingLinks`;
     `Pondping/Features/Messages/AlignedText.swift` `plainBlocks`.
   - I19 An `http` action is sent only after the reader confirms it, only to a URL with a clear `WebOrigin`
     (I15a), on an ephemeral session without the reader's credentials and with no cookie store, cache (#73) or

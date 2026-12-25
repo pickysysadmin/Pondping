@@ -66,7 +66,7 @@ nonisolated enum MarkdownDocument {
     /// one plain paragraph when it would take more than `maxDrawnTexts` views
     /// (#104). Previews don't come through here, since they draw no blocks.
     static func drawnBlocks(from source: String) -> [MarkdownBlock] {
-        drawable(blocks(from: source), source: source)
+        limitingLinks(drawable(blocks(from: source), source: source))
     }
 
     /// `blocks`, unless they'd take more than `maxDrawnTexts` views: then
@@ -75,6 +75,58 @@ nonisolated enum MarkdownDocument {
     /// and so can make as many blocks as markdown can.
     static func drawable(_ blocks: [MarkdownBlock], source: String) -> [MarkdownBlock] {
         drawnTexts(blocks) > maxDrawnTexts ? [.paragraph(PlainText.linkified(source))] : blocks
+    }
+
+    /// The most links one message body offers (#132).
+    ///
+    /// **Why a cap.** Each link costs layout on the main thread. In one
+    /// `Text`, 4,000 of them, which fit in a 32 KB body, took 1.4 s on a Mac,
+    /// growing with the square of the count, and 0.12 s on an M1 iPad. At
+    /// 1,000 it's 0.11 s and 0.03 s. A stock server's 4 KB body can't
+    /// hold that many, so only a raised size limit or a hostile server gets here.
+    /// See `docs/notes/85-performance-sweep.md`.
+    static let maxLinks = 1_000
+
+    /// `blocks` with only the first `maxLinks` links in reading order. The
+    /// words of the rest stay, and can't be tapped. For the whole body and
+    /// not each text, so spreading links over paragraphs doesn't get past it.
+    static func limitingLinks(_ blocks: [MarkdownBlock]) -> [MarkdownBlock] {
+        var left = maxLinks
+        return limitingLinks(blocks, left: &left)
+    }
+
+    private static func limitingLinks(_ blocks: [MarkdownBlock], left: inout Int) -> [MarkdownBlock] {
+        blocks.map { block in
+            switch block {
+            case .heading(let level, let text): .heading(level: level, text: limitingLinks(text, left: &left))
+            case .paragraph(let text): .paragraph(limitingLinks(text, left: &left))
+            case .aligned(let text): .aligned(limitingLinks(text, left: &left))
+            case .code, .rule: block
+            case .quote(let inner): .quote(limitingLinks(inner, left: &left))
+            case .list(let ordered, let items):
+                .list(ordered: ordered, items: items.map {
+                    MarkdownListItem(ordinal: $0.ordinal, blocks: limitingLinks($0.blocks, left: &left))
+                })
+            case .table(let header, let rows):
+                .table(
+                    header: header.map { limitingLinks($0, left: &left) },
+                    rows: rows.map { row in row.map { limitingLinks($0, left: &left) } }
+                )
+            }
+        }
+    }
+
+    private static func limitingLinks(_ text: AttributedString, left: inout Int) -> AttributedString {
+        for (link, range) in text.runs[\.link] where link != nil {
+            guard left > 0 else {
+                // Everything from here on, in one change.
+                var cut = text
+                cut[range.lowerBound..<cut.endIndex].link = nil
+                return cut
+            }
+            left -= 1
+        }
+        return text
     }
 
     /// The most texts `MarkdownView` builds for one message (#104,

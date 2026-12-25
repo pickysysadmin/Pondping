@@ -91,7 +91,8 @@ an assistive app running.
 
 **Left for #127:** the links themselves cost more than the actions. Laying out one `Text` with 4,000 links
 took 1.4 s with no actions at all, and grew with the square of the count (1,000 took 0.11 s). The same
-4,000 runs in bold took 0.09 s.
+4,000 runs in bold took 0.09 s. **Done in #132:** a message offers its first 1,000 links
+(`85-performance-sweep.md`).
 
 ## Tests
 

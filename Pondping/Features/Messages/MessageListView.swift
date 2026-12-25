@@ -270,20 +270,28 @@ struct MessageListView: View {
             .accessibilityIdentifier("messages.group")
     }
 
+    #if DEBUG
+    /// How many times a row was built, for `MessageListRowTests` (#132).
+    static var rowsBuilt = 0
+    #endif
+
+    /// The rows, with the last-read divider at its place among them.
+    ///
+    /// **Two runs of rows with the divider between, not an `if` around each
+    /// row (#132).** With the `if`, a row could be one view or two, so SwiftUI
+    /// built every loaded row, not only the ones on screen, to count them each
+    /// time the list reloaded: about 20 ms for each reload on an M1 iPad,
+    /// which dropped frames while messages arrived during a scroll. Keep
+    /// `rowView` exactly one view for the same reason. `MessageListRowTests`
+    /// counts them.
     @ViewBuilder
     private func groupRows(_ group: MessageGroup) -> some View {
-        ForEach(group.rows) { row in
-            // Against the oldest new message: above it when reading
-            // down in time, below it when the new ones are above.
-            let isDividerRow = row.id == model.dividerMessageID
-            if isDividerRow, model.order == .oldestFirst {
-                lastReadDivider
-            }
-            rowView(row)
-            if isDividerRow, model.order == .newestFirst {
-                lastReadDivider
-            }
+        let runs = group.runs(aroundDividerAt: model.dividerMessageID, order: model.order)
+        ForEach(runs.above) { rowView($0) }
+        if runs.hasDivider {
+            lastReadDivider
         }
+        ForEach(runs.below) { rowView($0) }
     }
 
     private func headerSection(searchText: Binding<String>) -> some View {
@@ -460,6 +468,9 @@ struct MessageListView: View {
     // MARK: - Rows
 
     private func rowView(_ row: MessageRow) -> some View {
+        #if DEBUG
+        Self.rowsBuilt += 1
+        #endif
         let message = row.message
         return rowLink(message.id) {
             HStack(alignment: .top, spacing: Spacing.medium) {
