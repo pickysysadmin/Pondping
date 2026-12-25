@@ -69,6 +69,7 @@ servers.
 xcodebuild build -scheme Pondping -destination 'generic/platform=iOS Simulator'
 xcodebuild build -scheme Pondping -destination 'platform=macOS'
 
+scripts/run-tests.sh changed     # before a commit: unit tests, plus the UI tests for what changed
 scripts/run-tests.sh unit        # unit tests, iPhone simulator
 scripts/run-tests.sh unit mac    # unit tests, macOS
 scripts/run-tests.sh             # UI tests, iPhone
@@ -78,6 +79,17 @@ GENTLE=1 scripts/run-tests.sh    # slower and cooler: stays under ~80% CPU
 ONLY=PondpingUITests/AccessibilityTests scripts/run-tests.sh ui ipad   # one class or test
 scripts/bench-tests.sh           # measure CPU and wall time per mode
 ```
+
+**Before a commit, run `scripts/run-tests.sh changed` and nothing wider**
+(`docs/notes/87-tests-before-a-commit.md`). The full UI suite takes half an hour a device, so
+it's for releases and for Eric's weekly run.
+
+- Use `changed both` only when the change lays out differently on the iPad.
+- `changed` picks UI tests from the table in `scripts/ui-tests-for.sh`. A new screen or UI
+  test class gets a line there in the same commit. If a change clearly affects a screen the
+  table misses, add that too, rather than running the full suite.
+- While working, run only the tests you need with `ONLY=`.
+- Run `ui` or `all` without `ONLY` only when Eric asks, or for a release.
 
 **Be gentle with the machine.** It's a fanless MacBook Air with four performance cores.
 Back-to-back runs with two simulators up have overheated it and crashed unrelated system
@@ -254,8 +266,8 @@ settled.
    decisions) and the **Decisions** in #20. Then read in full every note that covers the
    area this issue touches.
 2. Check that the issue's **Depends on** issues are closed. If one isn't, stop and say so.
-3. At the end, run `scripts/run-tests.sh` (unit tests, plus UI tests where relevant)
-   and make sure it's green.
+3. At the end, run `scripts/run-tests.sh changed` and make sure it's green. Don't run the
+   full suite for a commit.
 4. Record decisions in `docs/notes/` and update `docs/README.md`. A finding that changes
    future work also goes into the affected later issue, because the next session reads
    its own issue, not this one's notes.

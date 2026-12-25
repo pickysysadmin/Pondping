@@ -38,6 +38,10 @@
 #      answered the prompt. It doesn't mean macOS can't be tested.
 #
 # Usage:
+#   scripts/run-tests.sh changed         # before a commit: see rule 8
+#   scripts/run-tests.sh changed both    # the same, with its UI tests on the iPad too
+#   DRY=1 scripts/run-tests.sh changed   # only say what it would run
+#   BASE=HEAD~3 scripts/run-tests.sh changed   # changes since another commit
 #   scripts/run-tests.sh                 # UI tests, iPhone
 #   scripts/run-tests.sh ui ipad         # UI tests, iPad
 #   scripts/run-tests.sh ui both         # UI tests, iPhone then iPad
@@ -71,6 +75,14 @@
 #        - The PerformanceTests classes are skipped, since their budgets
 #          assume full speed (#17).
 #      Measured on 2026-11-26: see docs/notes/04-gentle-test-runs.md.
+#
+#   8. `changed` is for a commit, and `all both` for a release. The full UI suite
+#      takes about half an hour a device, so `changed` runs every rule check and
+#      unit test, the unit tests on the Mac too if a changed file has Mac code,
+#      and only the UI tests scripts/ui-tests-for.sh picks for the changed files.
+#      "Changed" is anything not on origin/main yet, committed or not. With
+#      nothing but documents changed, it runs the rule checks alone.
+#      docs/notes/87-tests-before-a-commit.md.
 #
 set -u
 cd "$(dirname "$0")/.."
@@ -282,8 +294,48 @@ run_one() { # target, parallel(yes/no), label
 
 case "$TARGETS" in
   ui|unit|all) ;;
-  *) print -u2 "unknown target '$TARGETS' (want: ui, unit, all)"; exit 2 ;;
+  changed)
+    if [[ -n "${ONLY:-}" || "$DEVICES" == *mac* ]]; then
+      print -u2 "'changed' picks its own tests and adds the Mac itself (want: iphone, ipad, both; no ONLY)"
+      exit 2
+    fi ;;
+  *) print -u2 "unknown target '$TARGETS' (want: changed, ui, unit, all)"; exit 2 ;;
 esac
+
+# What `changed` runs (rule 8).
+UI_TESTS=""
+UNIT_DEVICES=""
+if [[ "$TARGETS" == "changed" ]]; then
+  base="$(git merge-base HEAD "${BASE:-origin/main}")" || exit 2
+  # Without renames, so a moved file counts under both its names.
+  changed_files="$(git diff --name-only --no-renames "$base" && git ls-files --others --exclude-standard)" || exit 2
+  if [[ -z "$changed_files" ]]; then
+    print "nothing has changed since ${BASE:-origin/main}. BASE=<commit> compares with another."
+    exit 0
+  fi
+  UI_TESTS="$(print -r -- "$changed_files" | scripts/ui-tests-for.sh)" || exit 1
+  # Anything that goes into a build.
+  if print -r -- "$changed_files" | grep -qE '^Pondping'; then
+    UNIT_DEVICES="${DEVICES%% *}"
+    while IFS= read -r file; do
+      if [[ "$file" == Pondping.xcodeproj/* || "$file" == *(plist|entitlements) ]] \
+        || { [[ "$file" == *.swift && -f "$file" ]] && grep -qE 'os\(macOS\)|AppKit' "$file"; }; then
+        UNIT_DEVICES+=" mac"
+        break
+      fi
+    done <<< "$changed_files"
+  fi
+  print "changed files: $(print -r -- "$changed_files" | wc -l | tr -d ' ')"
+  print "unit tests on: ${UNIT_DEVICES:-none}"
+  if [[ -n "$UI_TESTS" ]]; then
+    print "UI tests on $DEVICES:"
+    print -r -- "$UI_TESTS" | sed 's|^PondpingUITests/|  |'
+  else
+    print "UI tests: none"
+  fi
+  [[ "${DRY:-0}" == "1" ]] && exit 0
+  [[ "$UNIT_DEVICES" == *mac* ]] && DEVICES+=" mac"
+fi
 
 # The hostile-server rule (#54) is a grep, so it runs before anything boots:
 # a break fails in a second instead of after a simulator run.
@@ -305,6 +357,8 @@ fi
 # repeat. A failure on one device does not stop the next.
 overall=0
 for DEVICE in ${=DEVICES}; do
+  # Nothing to run on this one, so don't boot it.
+  if [[ "$TARGETS" == "changed" && " $UNIT_DEVICES " != *" $DEVICE "* && -z "$UI_TESTS" ]]; then continue; fi
   resolve_device "$DEVICE"
   preboot
   start_sim_watcher
@@ -315,6 +369,13 @@ for DEVICE in ${=DEVICES}; do
       unit) run_one PondpingTests   no  "unit-$stamp" || overall=1 ;;
       all)  run_one PondpingTests   no  "unit-$stamp" || overall=1
             run_one PondpingUITests yes "ui-$stamp"   || overall=1 ;;
+      changed)
+        if [[ " $UNIT_DEVICES " == *" $DEVICE "* ]]; then
+          run_one PondpingTests no "unit-$stamp" || overall=1
+        fi
+        if [[ "$DEVICE" != "mac" && -n "$UI_TESTS" ]]; then
+          ONLY="$UI_TESTS" run_one PondpingUITests yes "ui-$stamp" || overall=1
+        fi ;;
     esac
   done
   stop_sim_watcher
