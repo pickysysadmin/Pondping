@@ -49,7 +49,7 @@ while IFS= read -r file; do
 
     # Sidebar, servers and subscriptions
     Pondping/Features/Subscriptions/(SubscriptionSidebarView|SidebarModel).swift)
-      picked+=(NavigationTests SidebarMarkAllReadTests MuteTests PriorityInboxTests $AUDIT_MAIN) ;;
+      picked+=(NavigationTests SidebarSelectionTests SidebarMarkAllReadTests MuteTests PriorityInboxTests $AUDIT_MAIN) ;;
     Pondping/Features/Subscriptions/PriorityInbox.swift) picked+=(PriorityInboxTests) ;;
     Pondping/Features/Subscriptions/LinkDestination.swift) picked+=(LinkTests) ;;
     Pondping/Features/Subscriptions/SubscriptionManager.swift) picked+=(ServerFlowTests) ;;
@@ -67,7 +67,7 @@ while IFS= read -r file; do
     Pondping/App/AppDelegate.swift) picked+=(QuickActionTests NotificationTapTests) ;;
     Pondping/Push/(NotificationRouter|NotificationActions).swift) picked+=(NotificationTapTests) ;;
     Pondping/Networking/NtfyLink.swift) picked+=(LinkTests) ;;
-    Pondping/Design/*) picked+=($BASIC $AUDIT_MAIN $AUDIT_SHEETS) ;;
+    Pondping/Design/*) picked+=($BASIC SidebarSelectionTests $AUDIT_MAIN $AUDIT_SHEETS) ;;
     Pondping/Features/*|Pondping/App/*|Pondping/Persistence/Models.swift) picked+=($BASIC) ;;
     # A build setting, entitlement or resource can stop the app from launching.
     Pondping.xcodeproj/*|*.plist|*.entitlements|*.xcassets/*|*.xcstrings|Pondping/Resources/*)

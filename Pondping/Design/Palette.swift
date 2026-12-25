@@ -61,6 +61,17 @@ nonisolated enum Palette {
         dark: Color(red: 0.16, green: 0.16, blue: 0.17)
     )
 
+    /// Fill for the focused sidebar row on the iPad and the Mac (#143). The
+    /// system's own fill is too light for white text: 3.8:1 on the iPad in light
+    /// mode and 2.6:1 in dark, and 4.0:1 on the Mac in dark. White is 5.4:1 on the
+    /// iPad's here. The Mac's follows the reader's accent color, as the system's
+    /// does: it's the darker shade AppKit puts under a selected row's text.
+    #if os(macOS)
+    static let focusedSelection = Color(nsColor: .selectedContentBackgroundColor)
+    #else
+    static let focusedSelection = Color(red: 0.00, green: 0.40, blue: 0.85)
+    #endif
+
     // MARK: Text
 
     /// Message titles, topic names.
@@ -120,4 +131,29 @@ nonisolated enum Palette {
         light: Color(red: 0.85, green: 0.85, blue: 0.87),
         dark: Color(red: 0.20, green: 0.20, blue: 0.21)
     )
+}
+
+/// A color for text and icons on a sidebar row, which changes to one readable on
+/// `Palette.focusedSelection` while the row is the focused selection (#143). The
+/// palette's own colors are fixed, so the unread count was 1.2:1 to 1.6:1 there.
+/// On the grey selection of a sidebar without focus, they stay.
+///
+/// A `ShapeStyle` rather than a view reading `backgroundProminence`: the list sets
+/// that inside each row, so the sidebar's own environment never has it.
+nonisolated struct SidebarRowStyle: ShapeStyle {
+    let color: Color
+
+    func resolve(in environment: EnvironmentValues) -> Color {
+        guard environment.backgroundProminence == .increased else { return color }
+        return Self.readable(on: Palette.focusedSelection.resolve(in: environment))
+    }
+
+    /// White where it reaches 4.5:1, as on blue, and black elsewhere. On the Mac
+    /// the fill is the reader's accent color, and white on yellow is 2.1:1. One of
+    /// the two always reaches 4.5:1, whatever the color.
+    static func readable(on fill: Color.Resolved) -> Color {
+        // WCAG's relative luminance, which is defined on linear components.
+        let luminance = 0.2126 * fill.linearRed + 0.7152 * fill.linearGreen + 0.0722 * fill.linearBlue
+        return 1.05 / (luminance + 0.05) >= 4.5 ? .white : .black
+    }
 }

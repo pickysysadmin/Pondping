@@ -75,6 +75,11 @@ struct SubscriptionSidebarView: View {
             }
         }
         .listStyle(.sidebar)
+        #if os(iOS)
+        // The focused selection's fill (#143). The Mac ignores a tint here and
+        // has `focusedSelectionBackground()` on each row instead.
+        .tint(Palette.focusedSelection)
+        #endif
         // Pull-to-refresh on iOS and iPadOS. The Mac has the toolbar button
         // and ⌘R instead, since a sidebar there can't be pulled.
         .refreshable {
@@ -274,6 +279,7 @@ struct SubscriptionSidebarView: View {
                 identifier: "sidebar.row.all"
             )
             .tag(MessageScope.all)
+            .focusedSelectionBackground()
             .contextMenu {
                 markAllReadButton(.scope(.all), unreadCount: model.totalUnread, identifier: "sidebar.inboxMarkRead.all")
             }
@@ -289,6 +295,7 @@ struct SubscriptionSidebarView: View {
                     identifier: Self.priorityRowIdentifier(inbox)
                 )
                 .tag(inbox.scope)
+                .focusedSelectionBackground()
                 .contextMenu {
                     markAllReadButton(
                         .scope(inbox.scope),
@@ -372,6 +379,9 @@ struct SubscriptionSidebarView: View {
             }
             .menuStyle(.button)
             .buttonStyle(.borderless)
+            // The list's tint is the selection's fill (#143), too dark for a
+            // glyph on the dark sidebar.
+            .tint(.blue)
             .fixedSize()
             .accessibilityIdentifier("sidebar.serverMenu.\(section.host)")
             #endif
@@ -489,6 +499,7 @@ struct SubscriptionSidebarView: View {
         }
         .accessibilityElement(children: .contain)
         .tag(MessageScope.subscription(topic.id))
+        .focusedSelectionBackground()
         .contextMenu {
             markAllReadButton(.scope(.subscription(topic.id)), unreadCount: topic.unreadCount, identifier: "sidebar.markRead")
             Button("Rename…", systemImage: "pencil") {
@@ -695,12 +706,12 @@ struct SubscriptionSidebarView: View {
                 // Decorative: the title already says which priority.
                 Image(systemName: icon.symbol)
                     .font(font)
-                    .foregroundStyle(icon.color)
+                    .foregroundStyle(SidebarRowStyle(color: icon.color))
                     .frame(minWidth: Metrics.faviconSize)
             }
             Text(title)
                 .font(font)
-                .foregroundStyle(Palette.primaryText)
+                .foregroundStyle(SidebarRowStyle(color: Palette.primaryText))
                 .lineLimit(nameLineLimit)
                 // Without this the title yields width to the spacer and
                 // truncates while there's still room beside the count.
@@ -708,7 +719,7 @@ struct SubscriptionSidebarView: View {
             if isMuted {
                 Image(systemName: "bell.slash")
                     .font(.caption)
-                    .foregroundStyle(Palette.tertiaryText)
+                    .foregroundStyle(SidebarRowStyle(color: Palette.tertiaryText))
             }
             if retention != nil {
                 // The topic's own Delete Messages After (#64), the icon on the
@@ -719,7 +730,7 @@ struct SubscriptionSidebarView: View {
                 // Decorative: the label says it.
                 Image(systemName: "clock.arrow.circlepath")
                     .font(.caption)
-                    .foregroundStyle(Palette.tertiaryText)
+                    .foregroundStyle(SidebarRowStyle(color: Palette.tertiaryText))
                     .accessibilityHidden(true)
             }
             if problem != nil || missedMessages {
@@ -728,7 +739,7 @@ struct SubscriptionSidebarView: View {
                 // syncs, so the header stays green and the row says it.
                 Image(systemName: "exclamationmark.triangle")
                     .font(.caption)
-                    .foregroundStyle(Palette.accent)
+                    .foregroundStyle(SidebarRowStyle(color: Palette.accent))
             }
             Spacer(minLength: Spacing.small)
             unreadBadge(count)
@@ -774,7 +785,7 @@ struct SubscriptionSidebarView: View {
         if count > 0 {
             Text(count.formatted())
                 .font(Typography.unreadCount)
-                .foregroundStyle(Palette.secondaryText)
+                .foregroundStyle(SidebarRowStyle(color: Palette.secondaryText))
                 .monospacedDigit()
                 // Never truncates. The count is the one thing on the row that
                 // can't be guessed from context (Pondscroll).
@@ -782,6 +793,32 @@ struct SubscriptionSidebarView: View {
         }
     }
 }
+
+private extension View {
+    /// Draws `Palette.focusedSelection` over the Mac's own fill for the focused
+    /// row (#143), which is the bare accent color. On iOS the list's tint sets it.
+    func focusedSelectionBackground() -> some View {
+        #if os(macOS)
+        listRowBackground(FocusedSelectionBackground())
+        #else
+        self
+        #endif
+    }
+}
+
+#if os(macOS)
+/// The shape and inset of the system's selection, measured on macOS 27. Clear
+/// unless the row is the focused selection, so the grey one shows through.
+private struct FocusedSelectionBackground: View {
+    @Environment(\.backgroundProminence) private var backgroundProminence
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 8)
+            .fill(backgroundProminence == .increased ? Palette.focusedSelection : .clear)
+            .padding(.horizontal, 10)
+    }
+}
+#endif
 
 /// A topic's tile in the sidebar: its monogram on a rounded square.
 ///

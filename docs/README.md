@@ -110,6 +110,7 @@ outline is eric/Pondping#1.
 | `86-audit-6-small-fixes.md` | Four small fixes from audit 6 (#138): Mark All as Read's cutoffs read before the rows, path and host override headers, the generic text for a stored priority 1–2 message and why critical alerts are an exception, the click guard on the import step |
 | `87-tests-before-a-commit.md` | Which tests run before a commit, and which before a release: `scripts/run-tests.sh changed`, how `scripts/ui-tests-for.sh` picks UI tests from the changed files, the measured times, and what a narrower run can miss |
 | `88-store-screenshots.md` | App Store and website screenshots (#142): `scripts/store-screenshots.sh`, the made-up messages behind them, light and dark on each device, why nothing is redacted, and what differs from Pondscroll's |
+| `89-sidebar-selection.md` | The sidebar's focused selection (#143): why white text needed a darker fill, how rows follow it with `SidebarRowStyle`, any Mac accent colour, and the tests that measure it |
 | `server-setup.md` | For ntfy server admins: `upstream-base-url`, why `base-url` must match the address users type, the trade-off with the official iOS app, privacy, load, and checking it works |
 
 ## Conventions
