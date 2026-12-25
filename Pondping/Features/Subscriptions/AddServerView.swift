@@ -105,7 +105,10 @@ struct AddServerView: View {
                     if let destination = form.destination {
                         // Above the sign-in fields, and never cut short: the
                         // end of the host says whose server it is (#121).
-                        Label("Connects to \(destination.shown)", systemImage: "network")
+                        // Read out without the break that keeps the port whole
+                        // where it wraps (#134).
+                        Label("Connects to \(WebOrigin.breakingBeforePort(destination.shown))", systemImage: "network")
+                            .accessibilityLabel("Connects to \(destination.shown)")
                             .font(.callout)
                             .foregroundStyle(Palette.secondaryText)
                             .lineLimit(nil)

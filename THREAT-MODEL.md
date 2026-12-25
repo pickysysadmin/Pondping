@@ -573,14 +573,17 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
   characters (256 for a file's name) and 1,024 Unicode scalars (#93, #115). A message's title, body and tags
   aren't names (N11). Where a URL goes is shown only by `WebOrigin.shown` or `URL.shownDestination`: `http` and the
   port when they aren't the usual ones, the host with its percent escapes, an international name in its `xn--`
-  form, and only the last 40 characters of a longer host, so its end is always there (#98, #121). The `http`
-  confirmation shows it so, below the path and the action's label and directly above Send Request (#115, #122).
+  form, and only the last 40 characters of a longer host, so its end is always there (#98, #121). Where an
+  address can wrap, the app may draw an invisible break before the port, so the port stays whole, and never
+  anywhere else (#134). The `http` confirmation shows where it goes below the path and the action's label and
+  directly above Send Request (#115, #122).
   Add Server says where a link's address goes above the sign-in fields, and a typed one's when the field might
   not show it (#121). A server's own address is in its `xn--` form in lists too (#118). A server's
   reported `base_url` is shown only as a parsed address, accepted or not (#98, #121), and a relay's error only as a
   short code (#98).
   Enforced: `Pondping/Networking/UntrustedText.swift` `ForeignName`;
-  `Pondping/Networking/WebOrigin.swift` `shown`, `shownAddress`, `shownDestination`, `maxShownHost`;
+  `Pondping/Networking/WebOrigin.swift` `shown`, `shownAddress`, `shownDestination`, `maxShownHost`,
+  `breakingBeforePort`;
   `Pondping/Features/Subscriptions/AddServerForm.swift` `destination`;
   `Pondping/Features/Subscriptions/AddServerView.swift` `destination`;
   `Pondping/Persistence/Snapshots.swift` `AttachmentSnapshot`, `customDisplayName`;

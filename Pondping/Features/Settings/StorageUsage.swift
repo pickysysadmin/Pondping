@@ -24,6 +24,13 @@ nonisolated struct TopicStorageUsage: Identifiable, Hashable, Sendable {
         return "\(messages), \(attachmentBytes.formatted(.byteCount(style: .file)))"
     }
 
+    /// `host` as the page draws it: a port that wraps stays whole (#134).
+    /// Everything else uses `host`.
+    var drawnHost: String { WebOrigin.breakingBeforePort(host) }
+
+    /// The whole row, for VoiceOver, with the address as it is.
+    var spokenLabel: String { "\(title), \(host), \(summary)" }
+
     /// In sidebar order: servers as the store lists them, then topics.
     static func load(
         subscriptions: any SubscriptionStore,

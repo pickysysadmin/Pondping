@@ -140,6 +140,24 @@ nonisolated struct WebOrigin: Sendable, CustomStringConvertible {
 
     private var shownAuthority: String { Self.end(of: host) + (hasDefaultPort ? "" : ":\(port)") }
 
+    /// `address` with a place to wrap between its last colon and the port, for
+    /// drawing where it can take two lines (#134). Text has no other place to
+    /// break an address, so at the largest text size `ntfy.example:8443` came
+    /// out as `:844` and `3`, which reads as port 844.
+    ///
+    /// **Only for a `Text`.** The zero-width space is part of the string, so
+    /// VoiceOver, copying, identifiers and comparisons take the address as it
+    /// is. The app puts the break before a port and nowhere else: whoever
+    /// wrote the address can't choose where it goes (G5).
+    static func breakingBeforePort(_ address: String) -> String {
+        guard let colon = address.lastIndex(of: ":") else { return address }
+        let port = address[address.index(after: colon)...]
+        // Not an IPv6 address's last group, which ends in a bracket, and not
+        // the colon after a scheme.
+        guard !port.isEmpty, port.utf8.allSatisfy({ (0x30...0x39).contains($0) }) else { return address }
+        return address[...colon] + "\u{200B}" + port
+    }
+
     fileprivate static func end(of host: String) -> String {
         guard host.count > maxShownHost else { return host }
         // Not "….evil.example", when the cut falls on a dot.

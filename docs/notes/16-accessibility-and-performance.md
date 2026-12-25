@@ -110,8 +110,37 @@ another screen. It could hide up to two real clips on this one page.
 audit: the summary squeezed into a 20-point clipped frame, and the host limited to one
 line. All four runs passed. A change to this page's rows has to be looked at.
 
-The port does split as `:844` / `3`. It's readable but easy to misread. #128 didn't change
-how an address is shown.
+### A port that wraps stays whole (#134)
+
+The host on that page used to split as `:844` / `3`, which reads as port 844. Text breaks a
+long address wherever the line ends, so any address with a port could do it at the largest
+text size. `WebOrigin.breakingBeforePort` puts a zero-width space between the last colon and
+the port. It goes only into the `Text`: VoiceOver's label, identifiers, copying and
+comparisons keep the plain address. The app chooses the place, never the server (G5).
+
+**The `Text` needs its own plain label**, even inside an element that ignores its children.
+Without one, the audit still saw the sidebar's text, with the break in its label, and
+reported it as clipped on both devices, though it was drawn whole. With
+`.accessibilityLabel(section.host)` the audit passes. Usage by Topic's two reports (#128) stay
+exempt: they name no element and predate the break.
+
+"Before" was seen on an iPhone simulator at AX5, and "Now" on iPhone and iPad:
+
+| Where | Before | Now |
+|---|---|---|
+| Usage by Topic | split on the iPad (#128) | whole |
+| The sidebar's server header | `:84` / `43` | whole |
+| Add Server's "Connects to" | `:8` / `443` for `nas.example:8443` | whole |
+| The `http` confirmation | `:6` / `5535` | whole |
+| Settings' server row | one line, cut in the middle (`ntfy…43`) | unchanged |
+| "Remove … ?" | didn't split for the fixture's host | unchanged |
+
+**Left alone:** the "Remove … ?" dialogs, and sentences with an address in them (an external
+attachment's host, a refused redirect, Subscribe's paste message). They could still split at
+an unlucky width. A system dialog's title has no separate label, so the break would be in
+what VoiceOver gets.
+
+The hyphen iOS adds where a host wraps (`ex-` / `ample`) is still open (`56`, `78`).
 
 ### The message list and the time of day (#128)
 

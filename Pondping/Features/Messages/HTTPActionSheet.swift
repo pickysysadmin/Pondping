@@ -50,7 +50,10 @@ struct HTTPActionSheet: View {
                             Text("Sends a \(request.method) request to")
                                 .font(.subheadline)
                                 .foregroundStyle(Palette.secondaryText)
-                            Text(verbatim: request.destination)
+                            // Drawn so that a port that wraps stays whole,
+                            // and read out as it is (#134).
+                            Text(verbatim: WebOrigin.breakingBeforePort(request.destination))
+                                .accessibilityLabel(Text(verbatim: request.destination))
                                 .font(.headline)
                                 .foregroundStyle(Palette.primaryText)
                                 .fixedSize(horizontal: false, vertical: true)

@@ -96,6 +96,9 @@ nonisolated final class SettingsTests: XCTestCase {
         let row = UITest.element("settings.usage.topic.\(UITest.Fixture.renamedTitle)", in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 10), "the page should list \(UITest.Fixture.renamedTitle)")
         XCTAssertTrue(row.text.contains("messages"), row.text)
+        // The address as it is: the page draws it with an invisible break
+        // before the port, which VoiceOver mustn't get (#134).
+        XCTAssertTrue(row.text.contains("\(UITest.Fixture.renamedTitle), ntfy.pond.example:8443, "), row.text)
 
         XCTAssertTrue(UITest.leaveUsageByTopic(in: app), "Back should return to Settings")
         XCTAssertTrue(UITest.element("settings.usage.byTopic", in: app).exists)

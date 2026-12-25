@@ -118,6 +118,37 @@ struct WebOriginTests {
         #expect(shown.count <= WebOrigin.maxShownHost + 20)
     }
 
+    // THREAT-MODEL G5
+    /// `ntfy.pond.example:8443` wrapped as `:844` and `3`, which reads as port
+    /// 844 (#134).
+    @Test("A drawn address can wrap before its port, and nowhere else the app adds", arguments: [
+        ("ntfy.example:8443", "ntfy.example:|8443"),
+        ("http://nas.local:8123", "http://nas.local:|8123"),
+        ("http://…w.evil.example:65535", "http://…w.evil.example:|65535"),
+        ("[fe80::1]:8080", "[fe80::1]:|8080"),
+        // A server stored before such a port was refused.
+        ("https://h.example:80000", "https://h.example:|80000"),
+        // No port, so nothing: an IPv6 address's own colons aren't one.
+        ("ntfy.sh", "ntfy.sh"), ("[fe80::1]", "[fe80::1]"), ("[::1]", "[::1]"),
+        ("https://h.example", "https://h.example"), ("h.example:99999…", "h.example:99999…"),
+        ("h.example:", "h.example:"), ("h.example:\u{664}\u{664}\u{663}", "h.example:\u{664}\u{664}\u{663}"), ("", ""),
+    ])
+    func breaksBeforeThePort(address: String, drawn: String) {
+        let result = WebOrigin.breakingBeforePort(address)
+        #expect(result == drawn.replacingOccurrences(of: "|", with: "\u{200B}"))
+        #expect(result.replacingOccurrences(of: "\u{200B}", with: "") == address)
+    }
+
+    /// VoiceOver keeps the plain address; only what's drawn has the break
+    /// (#134). `SettingsTests.testUsageByTopicIsItsOwnPage` checks the row.
+    @Test("A Usage by Topic row is read out with the address as it is")
+    func usageRowLabel() {
+        let row = TopicStorageUsage(id: UUID(), title: "Backups", host: "ntfy.example:8443", messageCount: 24, attachmentBytes: 0)
+        #expect(row.spokenLabel == "Backups, ntfy.example:8443, 24 messages")
+        #expect(row.host == "ntfy.example:8443")
+        #expect(row.drawnHost == "ntfy.example:\u{200B}8443")
+    }
+
     // MARK: X-bf05050bb9
 
     // THREAT-MODEL I14, I15, I15a

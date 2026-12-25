@@ -81,6 +81,8 @@ iPhone's screen. This replaces the "nothing is removed" rule in `73-foreign-name
   the port and `http`.
 - **The `http` confirmation** shows `WebOrigin.shown` in the app's own sheet since #122, and `URL.shownHost`
   is gone (`56-http-action-confirmation.md`).
+- **A port that wraps is kept whole** by `breakingBeforePort`, for drawing only (#134,
+  `16-accessibility-and-performance.md`).
 - **A server's name in lists** (`displayName`) is unchanged: the reader has already added it.
 
 ## Tests

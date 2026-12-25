@@ -345,7 +345,10 @@ struct SubscriptionSidebarView: View {
             // into one element with both identifiers glued together, so the
             // dot was unaddressable on the Mac (#6's live test).
             HStack(spacing: Spacing.tight) {
-                Text(section.host)
+                // Wraps at the accessibility sizes, so the port needs keeping
+                // whole (#134). The label and identifier have the plain host.
+                Text(WebOrigin.breakingBeforePort(section.host))
+                    .accessibilityLabel(section.host)
                     .font(Typography.serverName)
                     .foregroundStyle(Palette.secondaryText)
                     .textCase(nil)
