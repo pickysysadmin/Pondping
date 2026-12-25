@@ -52,6 +52,14 @@ So **a failed poll is now tried again while the stream is up**, after 30 s, 60 s
 until it works. `61-sync-marker.md` said there was no timer. This also fetches what the topic missed. A
 backlog cut off after four polls isn't tried again: each try could be another 64 MiB.
 
+**A refresh during the stream's catch-up was a way around that** (#139, F-d71aabb7a5, audit 6). It could open a
+topic for 30 s only, because the stream wasn't being read yet. If the stream's catch-up then failed before
+that topic, nothing made it lasting, and the retry skipped it because it was no longer behind. Now, when the
+stream's catch-up is over, **every topic that isn't behind opens for as long as the stream lasts**, whoever caught
+it up and whether or not its 30 s have run out. That's safe because only a complete poll that began after the
+stream connected clears `topicsBehind`. The ticket is from the last gap, so a later gap still wins. Polling those
+topics again on the retry timer would have worked too, at the cost of a poll that isn't needed.
+
 ## Which row
 
 `OutboxItem.row` is a `PendingClear`'s own id in the store, or a tombstone's message id and `deletedAt`.
@@ -77,7 +85,8 @@ No schema change: a cancelled clear is deleted, and its id isn't given to anothe
 
 - **An update published after the catch-up and before the request** can still be lost. ntfy has no
   conditional delete or clear. The same goes for one that has arrived but isn't stored yet, and one on a
-  connection that died without a word, which the stream notices after 90 s.
+  connection that died without a word, which the stream notices after 90 s. "Not stored yet" can be the whole
+  120 s of the stream's catch-up, because no event is taken from the stream until it's over (F-f1016011b6).
 - **The stream's buffer overflowing** (`38-floods.md`) reconnects without a poll, and doesn't close the
   gate. Closing it would need a poll each time.
 

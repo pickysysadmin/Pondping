@@ -805,6 +805,8 @@ final class SyncEngine {
         // At first, and after every dropped connection.
         var mayHaveGap = true
         var isFirstConnection = true
+        /// The gate's, from just after the last gap that put every topic behind.
+        var ticketSinceGap = gate.ticket
 
         for await event in events {
             if Task.isCancelled { return }
@@ -821,7 +823,10 @@ final class SyncEngine {
                 // overflowed, #70) only polls topics still behind (#100): a
                 // busy stream does that over and over. Not a refused topic on
                 // any reconnect, which waits for a refresh.
-                if mayHaveGap { topics.forEach { markBehind($0.id) } }
+                if mayHaveGap {
+                    topics.forEach { markBehind($0.id) }
+                    ticketSinceGap = gate.ticket
+                }
                 let behind = topics.filter {
                     topicsBehind[$0.id] != nil && (isFirstConnection || topicProblems[$0.id] == nil)
                 }
@@ -851,9 +856,20 @@ final class SyncEngine {
                     // Only now, not as each topic is done: what the stream
                     // brought during the catch-up is still waiting to be read.
                     streamedTopics[server.id] = Set(topics.map(\.id))
+                    // Also what a refresh fetched to the end meanwhile (#139,
+                    // F-d71aabb7a5). It could only open those for
+                    // `unstreamedLease`, and `owed` leaves them out, so if this
+                    // pass didn't get to them they'd stay shut until the stream
+                    // dropped. Not being behind is the test, not an open gate:
+                    // the lease may have run out already, and the stream has
+                    // been connected since before the poll. The ticket is from
+                    // the gap, so a later one still wins.
+                    let caughtUp = topics.filter { topicsBehind[$0.id] == nil }.map {
+                        SettledTopic(id: $0.id, ticket: ticketSinceGap, isRefused: false)
+                    }
                     // And the refused ones, which a reconnect doesn't poll.
                     release(
-                        settled.all + topics.filter { topicProblems[$0.id] != nil }.map { refusal(of: $0.id) },
+                        settled.all + caughtUp + topics.filter { topicProblems[$0.id] != nil }.map { refusal(of: $0.id) },
                         on: server.id
                     )
                     retryCatchUp(server, topics)

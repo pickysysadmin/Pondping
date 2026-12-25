@@ -173,14 +173,18 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     `withBoundedChunks`), and so do a server's catch-up, a clear or delete, a push check's steps and an automatic
     download (`withDeadline`) (#81). Storing an answer goes in calls of at most `storeChunk` (500) events and stops
     between them when cancelled, and a server's stream reloads the panes at most every `arrivalInterval` (250 ms)
-    (#105). A stream's own catch-up has the server's deadline too, so a topic that fills it can't hold back the
-    server's live messages any longer, and the retry that follows starts from a different topic each time. Mark as
+    (#105). A stream's own catch-up has the server's deadline too, which bounds how long one catch-up holds back the
+    server's live messages, and the retry that follows starts from a different topic each time. It bounds each
+    catch-up, not a run of them: see the accepted delay below (#139). Mark as
     Read on a notification waits 5 s for its clear and leaves the rest queued (#127). The relay counts as a server
     here: the panes' reload and the return to the front don't wait for it, a
     wait for a registration ends when its caller is cancelled, and an old relay's `DELETE` doesn't hold up the
     relay in use (#102).
     Accepted delay: iOS's background refresh takes its steps in turn within about 30 s, so a server that stalls can
     use up a step's limit (8 s for catch-up, 3 s for each outbox, 10 s for the relay) before the next step starts.
+    A publisher who keeps a topic behind and floods it can overflow the stream's buffer over and over, and each
+    reconnect starts another catch-up of up to 120 s, so the same server's other live messages arrive late, in small
+    groups. None are lost (#139).
     A pull-to-refresh ends with its slowest server (120 s at most), but the others' messages show as they arrive.
     Push checks run one at a time (30 s a step). A download holds the disk room reserved for it (G3) until its
     deadline (30 minutes at most), which others notice only when room is short. Enforced:
@@ -218,7 +222,8 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     connected, a catch-up counts for 30 s. Only a topic the server refuses to let the reader read (401, 403, or 400
     for every marker) is let go without one. Just before each request the store is asked whether that exact row is
     still queued, and only that row is finished (#123). Not covered: an update the app hasn't stored when the request
-    goes: published after the catch-up, lost on a connection that hasn't been noticed as dead (90 s at most), or
+    goes: published after the catch-up, waiting to be read while the stream's own catch-up runs (120 s at most),
+    lost on a connection that hasn't been noticed as dead (90 s at most), or
     skipped when the stream reconnects after its buffer overflowed, which doesn't poll. ntfy has no conditional delete
     or clear. Enforced: `Pondping/Persistence/SwiftDataStore.swift` `upsert`,
     `isSuperseded`, `deleteMessages`, `markRead`, `isQueued`, `finishPendingDeletes`, `removePendingClears`,

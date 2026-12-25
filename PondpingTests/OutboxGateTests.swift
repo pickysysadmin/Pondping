@@ -26,6 +26,7 @@ struct OutboxGateTests {
     private actor Gate {
         private var waiting: [CheckedContinuation<Void, Never>] = []
         func wait() async { await withCheckedContinuation { waiting.append($0) } }
+        var isWaiting: Bool { !waiting.isEmpty }
         /// False if nobody was waiting yet.
         func open() -> Bool {
             defer { waiting = [] }
@@ -387,6 +388,51 @@ struct OutboxGateTests {
         #expect(await eventually { await time.retry.open() })
 
         #expect(await eventually { sent == ["bgone", "bread", "gone", "read"] })
+        #expect(engine.state(for: server.id) == .live)
+        engine.stopLive()
+    }
+
+    /// The stream's pass used to open only what it had settled itself, so a
+    /// topic a refresh got to first kept the refresh's 30 s and was never
+    /// polled again (#139). Whether those ran out before the pass ended or
+    /// after makes no difference.
+    @Test("F-d71aabb7a5: a topic a refresh settles during the stream's catch-up stays open once that fails",
+          .timeLimit(.minutes(1)), arguments: [false, true])
+    func F_d71aabb7a5_settledByRefresh(leaseEndsFirst: Bool) async throws {
+        let engine = makeEngine()
+        let send = connect(engine)
+        let gate = Gate()
+        stub.pollGate = { _ in
+            await gate.wait()
+            throw NtfyError.httpFailure(status: 503)
+        }
+        await engine.startLive()
+        stub.send(.connected)
+        #expect(await eventually { stub.polls.count == 1 })
+
+        // The refresh finishes backups, and leaves alerts behind.
+        stub.pollGate = { _ in }
+        stub.truncates = { $0.topics == ["alerts"] }
+        await engine.refresh()
+        #expect(!engine.holdsOutbox(of: backups.id))
+        if leaseEndsFirst {
+            time.instant += SyncEngine.unstreamedLease
+            #expect(engine.holdsOutbox(of: backups.id), "the stream isn't being read yet")
+        }
+        let polls = stub.polls.count
+        // Fails on alerts, so the stream's own pass never gets to backups.
+        #expect(await gate.open())
+        // Waiting to retry alerts, so the pass is over.
+        #expect(await eventually { await time.retry.isWaiting })
+        time.instant += SyncEngine.unstreamedLease
+
+        try await queue()
+        try await queue("b", in: backups)
+        await send()
+
+        #expect(sent == ["bgone", "bread"], "alerts is still behind")
+        #expect(engine.holdsOutbox(of: alerts.id))
+        #expect(stub.polls.count == polls, "backups needed no other poll")
         #expect(engine.state(for: server.id) == .live)
         engine.stopLive()
     }

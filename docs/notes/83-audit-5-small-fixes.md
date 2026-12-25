@@ -19,6 +19,9 @@ Written 2026-12-24. All seven findings held against the code, which eight issues
 - **The reopen only follows a refresh**, the reader's or a background one, so a server that alternates 403
   and 200 costs one reopen a refresh. A 403 on the reopened stream still goes through
   `isolateForbiddenTopics`, which drops at least one topic or stops.
+- **The stream's deadline bounds each catch-up, not a run of them.** After a buffer overflow the stream reconnects
+  and starts another for a topic still behind, so X-588bfb5c95 can still happen in pieces under a sustained flood.
+  Accepted in #139 (F-2481bb9c4f, `38-floods.md`).
 - **A topic cut off by the deadline** stays in `topicsBehind`, so its marker doesn't move and its queued rows
   wait. Without the rotation in `retryCatchUp`, a topic that fills the deadline every time was polled first
   every time, and the ones after it never.

@@ -110,6 +110,17 @@ second while Pondping is running.
   now bounded by the consumer's pace. (Since #105 those reloads are also 250 ms apart,
   `66-bounded-work.md`.)
 
+## Accepted: repeated catch-ups after an overflow (#139, F-2481bb9c4f)
+
+After an overflow the stream reconnects at once, and each reconnect starts another catch-up for a topic that's
+still behind, up to 120 s, during which no live message is taken (#127). So a publisher who keeps a topic behind
+and floods it can hold back the server's other live messages again and again. They arrive late, in small groups.
+None of those are lost, and other servers aren't affected. The flooded topic itself can miss its oldest messages
+past ntfy's 10 MB cap (`61-sync-marker.md`).
+
+Eric decided on 2026-12-24 to **document this and not fix it**. It takes a sustained flood and a backlog that one
+catch-up can't finish, and changing the reconnect logic risks more than it fixes.
+
 ## The invariant
 
 I3 now covers the buffer as well as the line cap (approved by Eric on #70): at most
