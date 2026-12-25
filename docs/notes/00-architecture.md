@@ -115,7 +115,7 @@ flowchart LR
 
 Apple only delivers a push to the app whose APNs key signed it. A third-party app can't
 use ntfy.sh's APNs credentials, so Pondping runs **its own relay**: a Cloudflare Worker
-backed by D1, in [eric/Pondping-Relay](https://git.pickysysadmin.ca/eric/Pondping-Relay).
+backed by D1, in [eric/Pondping-Relay](https://github.com/pickysysadmin/Pondping-Relay).
 On the self-hosted ntfy server, the relay takes ntfy.sh's place as the upstream.
 
 ```mermaid
@@ -218,9 +218,9 @@ These were made while scaffolding, on 2026-11-25.
   nothing else yet. `aps-environment` and time-sensitive notifications arrived with #12,
   and the critical-alerts entitlement comes with #15 once Apple approves it.
 - **License.** GPL-3.0-or-later, the same as Pondscroll. `CONTRIBUTING.md` asks
-  contributors for the same App Store distribution grant. `SECURITY.md` waits until the
-  repository is public, because its "known limitations" section needs Pondping's own
-  content (the relay's metadata, the topic-hash brute-force caveat).
+  contributors for the same App Store distribution grant. `SECURITY.md` was
+  added on 2026-12-25, before the public GitHub mirror. Its "known limitations" section
+  sums up the risks accepted in `THREAT-MODEL.md`, so update the two together.
 - **App icon.** It hasn't been designed yet. `AppIcon.appiconset` has its iOS and Mac
   slots but no images. It's needed before App Store prep (#18).
 - **macOS sandbox.** The app is sandboxed with the hardened runtime and has outgoing

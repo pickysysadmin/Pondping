@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Help using Pondping
+    url: https://pondping.pickysysadmin.ca/support/
+    about: Setup questions and how-tos are on the website.
+  - name: Report a security problem
+    url: https://github.com/pickysysadmin/Pondping/security/advisories/new
+    about: Please report security issues privately, not as a public issue. See SECURITY.md for other ways.

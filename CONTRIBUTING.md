@@ -2,14 +2,33 @@
 
 Thanks for your interest in Pondping. Bug reports, fixes and improvements are welcome.
 
-## Bugs, ideas and patches
+## Bugs and ideas
 
-There's no public issue tracker yet. Email `eric@pickysysadmin.ca` with the app version
-and build (shown in Settings), your device and OS version, and your ntfy server version.
-For anything bigger than a small fix, please get in touch first so we can agree on the
-approach before you put time into it.
+Open an issue at
+[github.com/pickysysadmin/Pondping/issues](https://github.com/pickysysadmin/Pondping/issues).
+The bug report form asks for the app version and build (shown in Settings), your device
+and OS version, and your ntfy server version. If you'd rather not use GitHub, email
+`eric@pickysysadmin.ca` with the same details.
 
-Report security problems privately to the same address, and don't post them publicly.
+Problems with the push relay itself belong in
+[Pondping-Relay](https://github.com/pickysysadmin/Pondping-Relay/issues). If you're not
+sure which one it is, open the issue here.
+
+## Pull requests
+
+Pull requests are welcome on GitHub. For anything bigger than a small fix, please open an
+issue first so we can agree on the approach before you put time into it.
+
+The GitHub repository is a mirror. Accepted changes are merged into the main repository
+and then pushed back to GitHub, which marks the pull request as merged. Your commits
+keep your name. Issue numbers in the code, docs and commit messages (`#17`) come from the
+main repository's private tracker, not from GitHub.
+
+Before sending a pull request, run `scripts/run-tests.sh unit`. It must pass, and the
+build must have no warnings.
+
+Security problems are the exception: please report them privately, as described in
+[SECURITY.md](SECURITY.md), and don't open a public issue.
 
 ## Licensing of contributions
 

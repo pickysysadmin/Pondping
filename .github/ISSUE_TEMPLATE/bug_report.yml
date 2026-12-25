@@ -1,0 +1,70 @@
+name: Bug report
+description: Something in Pondping doesn't work the way it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. Please don't include your ntfy
+        server address, topic names, username, password or token. For a security problem,
+        don't open an issue: follow [SECURITY.md](https://github.com/pickysysadmin/Pondping/blob/main/SECURITY.md).
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a topic with …
+        2. Tap …
+        3. See …
+  - type: input
+    id: app-version
+    attributes:
+      label: Pondping version and build
+      description: Shown in Settings, for example 1.0 (1).
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Device
+      options:
+        - iPhone
+        - iPad
+        - Mac
+    validations:
+      required: true
+  - type: input
+    id: os-version
+    attributes:
+      label: OS version
+      placeholder: iOS 27.1
+    validations:
+      required: true
+  - type: input
+    id: ntfy-version
+    attributes:
+      label: ntfy server version
+      description: Or "ntfy.sh" if it happens with a topic there.
+      placeholder: 2.16.0
+  - type: dropdown
+    id: relay
+    attributes:
+      label: Instant push
+      description: Only if the problem is about notifications.
+      options:
+        - The server uses the hosted Pondping relay
+        - The server uses my own relay
+        - Not set up, or an ntfy.sh topic
+        - I don't know
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Screenshots (with addresses and topics hidden), the message's JSON if one message causes it, or anything else that helps.

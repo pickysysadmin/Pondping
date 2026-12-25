@@ -47,6 +47,28 @@ servers.
   Store distribution grant. Code borrowed from ntfy-ios (MIT) is compatible, and needs
   attribution in Acknowledgements.
 
+## GitHub mirror
+
+`github.com/pickysysadmin/Pondping` is the public, read-only mirror of this repo (Eric sets
+it up on Forgejo). Forgejo is the main repository, and it's private.
+
+- **Treat every push to `main` as public right away.** Never put secrets, or details of a
+  security problem that isn't fixed and released yet, in a commit, its message or a doc.
+- **Once the app is on the App Store, a security fix waits off `main`.** Commit it, with its
+  test and notes, to a `security/<issue>` branch on Forgejo, and leave the issue open. It's
+  merged when Eric says the release with the fix is available. Until then `main` would tell
+  everyone about a hole that readers can't update away from.
+- Only `main` is mirrored (the push mirror's branch filter), so other branches stay
+  private. Keep the filter: SECURITY.md promises that fixes are worked on in private.
+- **Never merge or push on GitHub.** The mirror overwrites it. Public bug reports and pull
+  requests arrive there. Read an outside pull request before building or testing it, and
+  merge it here.
+- Issue numbers in commits and docs (`#17`) mean Forgejo issues, not GitHub ones.
+- `SECURITY.md` sums up the accepted risks in `THREAT-MODEL.md`. When one changes, check
+  the other.
+- If GitHub falls behind, look at `last_error` in
+  `gt api repos/eric/Pondping/push_mirrors`. An expired GitHub token is the likely cause.
+
 ## Stack
 
 - Swift 6 with `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor` and approachable concurrency.
@@ -280,4 +302,5 @@ settled.
 Eric has approved steps 5 and 6 in advance: once the tests are green, commit, push to
 `origin main`, close the issue and tick it in #20 without asking. For those actions this
 overrides the `gt` skill's rule to ask first. It doesn't cover force pushes, history
-rewrites, deleting branches or anything on GitHub.
+rewrites, deleting branches or anything on GitHub, or pushing a security fix to `main`
+before its release ("GitHub mirror", above).
