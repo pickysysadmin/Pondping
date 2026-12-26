@@ -40,7 +40,8 @@ NSE: store the message, rewrite the notification, set the badge
   (#27, `18-mac-extension-startup.md`). Both sit at the repo root, like the app's, because anything inside a
   synchronized folder is copied into the bundle.
 - The extension has its own `PrivacyInfo.xcprivacy` (UserDefaults, reason `1C8F.1`, for
-  the App Group suite). The app's manifest gained `1C8F.1` next to `CA92.1`.
+  the App Group suite). The app's manifest gained `1C8F.1` next to `CA92.1`. Since #18 both
+  also declare file timestamps and disk space (`90-app-store-submission.md`).
 
 ## Entitlements and signing
 

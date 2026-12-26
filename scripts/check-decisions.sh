@@ -181,6 +181,35 @@ gate="$(section "$SERVICE" 'private static func criticalAlertGate' '^    }' | un
 [[ "$(code 'extensionReload = CoalescedReload\(minimumInterval: \.seconds\(1\)\)' | count)" == 1 ]] \
   || fail "$ENV: extensionReload needs its 1 s gap; any app can post the signal (#70)."
 
+# --- The privacy manifests say what the code does (#18,
+# docs/notes/90-app-store-submission.md). App Store Connect refuses a build that
+# calls one of these APIs undeclared. The extension compiles some of the app's
+# files, so its own manifest declares what those call too.
+APP_PRIVACY=Pondping/Resources/PrivacyInfo.xcprivacy
+NSE_PRIVACY=PondpingNotificationService/PrivacyInfo.xcprivacy
+nse_files=(${(f)"$(grep -oE '^ *"[A-Za-z]+(/[A-Za-z]+)+\.swift"' "$PROJECT" | tr -d ' "' | sed 's|^|Pondping/|')"} $NSE/*.swift)
+(( ${#nse_files} > 10 )) && [[ -z "$(ls "${nse_files[@]}" 2>&1 >/dev/null)" ]] \
+  || fail "$PROJECT: can't read the extension's file list; update this check (#18)."
+for rule in \
+  'FileTimestamp:contentModificationDate|creationDate(Key)?\b|\.modificationDate\b|fileModificationDate|\b[fl]?stat(at)?\(|getattrlist' \
+  'DiskSpace:volumeAvailableCapacity|volumeTotalCapacity|systemFreeSize|systemSize\b|\bf?statv?fs\(' \
+  'SystemBootTime:systemUptime|mach_absolute_time' \
+  'ActiveKeyboards:activeInputModes' \
+  'UserDefaults:\bUserDefaults\b'; do
+  category="NSPrivacyAccessedAPICategory${rule%%:*}"
+  pattern="${rule#*:}"
+  [[ -z "$(code "$pattern")" ]] || grep -qF "<string>$category</string>" "$APP_PRIVACY" \
+    || fail "$APP_PRIVACY: declare $category; the app uses it (#18)."
+  [[ -z "$(grep -hE "$pattern" "${nse_files[@]}" | uncommented)" ]] || grep -qF "<string>$category</string>" "$NSE_PRIVACY" \
+    || fail "$NSE_PRIVACY: declare $category; the extension uses it (#18)."
+done
+# The relay keeps the push token and the topic hashes, so the label isn't
+# "Data Not Collected".
+for type in DeviceID OtherDataTypes; do
+  grep -qF "<string>NSPrivacyCollectedDataType$type</string>" "$APP_PRIVACY" \
+    || fail "$APP_PRIVACY: declare NSPrivacyCollectedDataType$type; the relay stores it (#18)."
+done
+
 if (( failures > 0 )); then
   print -u2 "\n$failures settled decision(s) undone. See docs/notes/70-unpinned-decisions.md."
   exit 1

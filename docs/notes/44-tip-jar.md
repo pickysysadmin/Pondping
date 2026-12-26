@@ -51,7 +51,8 @@ server of ours.
 - **`check-network-rules.sh`** doesn't flag StoreKit: it isn't `URLSession`, so no
   `// network-rule:` marker was needed. The one `Data(contentsOf:)` is in `TipStoreTests`,
   reading the bundled `.storekit` file, and the check doesn't scan tests.
-- **App Store privacy label: unchanged, "Data Not Collected"** (noted on #18). Apple's
+- **App Store privacy label: tips add nothing to it.** (The label itself is no longer "Data
+  Not Collected", because of what the relay stores: `90-app-store-submission.md`, #18.) Apple's
   "collect" means sent off the device where the developer or a partner can read it.
   Purchases are handled by Apple, and the developer sees only App Store Connect's
   aggregate sales, as with Pondscroll, whose label is the same.
