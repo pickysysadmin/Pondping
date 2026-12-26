@@ -1,6 +1,7 @@
 # Submitting to the App Store (#18)
 
-Written 2026-12-25. The listing, the review notes and the answers for App Store Connect are in
+Written 2026-12-25. **1.0 build 1 was submitted for iOS and macOS that day**, built from `0c6c695`, with the
+five tips. The listing, the review notes and the answers for App Store Connect are in
 `docs/appstore/listing.md`.
 
 ## The privacy label declares what the relay stores
