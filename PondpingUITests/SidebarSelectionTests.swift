@@ -46,6 +46,7 @@ nonisolated final class SidebarSelectionTests: XCTestCase {
             ("sidebar.row.priority.urgent", "Urgent", 3),
             ("sidebar.row.priority.high", "High", 3),
             // Its monogram's tile has a background of its own, so it isn't counted.
+            // The Mac's screenshot of the row starts after it (#18).
             ("sidebar.topic.ci-builds", "CI", 4),
         ]
         for (identifier, title, pieces) in rows {
@@ -60,7 +61,9 @@ nonisolated final class SidebarSelectionTests: XCTestCase {
 
             let row = try XCTUnwrap(RowPixels(png: screenshot.pngRepresentation))
             var contrasts = row.pieceContrasts()
+            #if !os(macOS)
             if identifier.hasPrefix("sidebar.topic.") { contrasts.removeFirst() }
+            #endif
             print("[Pondping UI test] \(theme) \(title): background \(row.background), \(contrasts)")
             // Or it measured the grey selection, which was never the problem.
             XCTAssertGreaterThan(row.background.max()! - row.background.min()!, 100,
@@ -110,12 +113,18 @@ private struct RowPixels {
     /// The best contrast in each piece, left to right. A piece is a run of
     /// columns with something drawn in them. Runs closer than a tenth of the
     /// row's height are one piece: the letters of a word, not the gap between
-    /// a title and an icon.
+    /// a title and an icon. A fifth on the Mac, whose rows are shorter: a tenth
+    /// split Urgent's "!!" in two (#18).
     ///
     /// Only the middle half of the height, a little in from the sides: the
     /// selection's corners are round, and what shows past them isn't on it.
     nonisolated func pieceContrasts() -> [Double] {
         let base = Self.luminance(background)
+        #if os(macOS)
+        let gap = height / 5
+        #else
+        let gap = height / 10
+        #endif
         var pieces: [Double] = []
         var lastInk = -height
         for x in height / 8..<width - height / 8 {
@@ -125,7 +134,7 @@ private struct RowPixels {
                 return (max(luminance, base) + 0.05) / (min(luminance, base) + 0.05)
             }.max() ?? 1
             guard best > 1.1 else { continue }
-            if x - lastInk > height / 10 {
+            if x - lastInk > gap {
                 pieces.append(best)
             } else {
                 pieces[pieces.count - 1] = max(pieces[pieces.count - 1], best)

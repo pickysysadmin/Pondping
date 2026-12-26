@@ -40,6 +40,8 @@ accent (or pink, in light mode): white on yellow is 2.1:1. One of the two always
   sidebar is exempt (`16-accessibility-and-performance.md`).
 - `PondpingUITests/SidebarSelectionTests` measures the title, icons and count on the iPad, in light and dark, on
   Unread, Urgent, High and a topic that's muted with its own retention. It skips on iPhone.
+  It runs on the Mac too since #18, where a row's screenshot leaves the monogram out and "!!" needs a wider gap to count
+  as one piece.
 - `PondpingTests/SidebarSelectionTests` draws the real sidebar on the Mac with its row focused, and needs nobody at the
   machine. It also checks the text on any fill.
 - **The grey selection is unchanged**, as #143 asked. The count on it is a little under 4.5:1: 4.2:1 and 3.8:1 on the
