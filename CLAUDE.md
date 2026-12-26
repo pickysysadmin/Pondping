@@ -19,8 +19,9 @@ servers.
 
 ## Where things are
 
-- **Roadmap:** the tracking issue eric/Pondping#20 lists every issue in order, with the
-  **Decisions** every session follows. Work one issue per session.
+- **Roadmap:** the open issues, by milestone (`1.1` is next). The v1 roadmap,
+  eric/Pondping#20, is closed, but its **Decisions** still apply to every session. Work one
+  issue per session.
 - **Architecture:** `docs/notes/00-architecture.md`. Read it before starting. The
   `docs/README.md` index lists the other notes.
 - **Reference app:** Pondscroll (`~/Documents/Gitrepos/Pondscroll`) is the model for
@@ -300,10 +301,10 @@ settled.
 5. Commit with a message that references the issue, for example `Scaffold the project
    (#2)`, then push to `origin main`. Keep one commit per issue, so a bad one can be
    reverted on its own.
-6. Close the issue with `gt issue close <n>` and tick it in #20.
+6. Close the issue with `gt issue close <n>`.
 
 Eric has approved steps 5 and 6 in advance: once the tests are green, commit, push to
-`origin main`, close the issue and tick it in #20 without asking. For those actions this
+`origin main` and close the issue without asking. For those actions this
 overrides the `gt` skill's rule to ask first. It doesn't cover force pushes, history
 rewrites, deleting branches or anything on GitHub, or pushing a security fix to `main`
 before its release ("GitHub mirror", above).

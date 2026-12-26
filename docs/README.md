@@ -6,7 +6,8 @@ Nothing here is referenced by `Pondping.xcodeproj`. The Xcode project uses file-
 synchronized groups, which add anything inside `Pondping/` to the app target, so design
 documents live here at the repo root instead.
 
-The roadmap and its decisions live in the tracking issue, eric/Pondping#20. The original
+The v1 roadmap and its decisions live in the tracking issue, eric/Pondping#20, closed when 1.0
+was submitted. The decisions still apply. The original
 outline is eric/Pondping#1. Both are in the private Forgejo tracker, as is every issue
 number in these notes (`#17`), so they aren't GitHub issues.
 
