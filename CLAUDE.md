@@ -27,6 +27,9 @@ servers.
   layout, design tokens, settings and test scripts. Before writing anything Pondscroll
   already has, read its version and copy and adapt it.
 - **Push relay:** a separate repo, eric/Pondping-Relay (Cloudflare Worker + D1).
+- **Website:** a separate repo, eric/Pondping-Website (`~/Documents/Gitrepos/Pondping-Website`),
+  live at <https://pondping.pickysysadmin.ca>. When Eric says "the website", he means this
+  one, not Pondscroll's. Every push to its `main` deploys the live site.
 - **Issues** are on Forgejo at `git.pickysysadmin.ca`, which is also the git remote. It
   isn't GitHub, so `gh` doesn't work here. Use the `gt` CLI (gitea-cli 2.x, which
   replaced `tea`; see the global `gt` skill). It's logged in and picks the repo up from
