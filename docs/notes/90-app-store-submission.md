@@ -4,6 +4,15 @@ Written 2026-12-25. **1.0 build 1 was submitted for iOS and macOS that day**, bu
 five tips. The listing, the review notes and the answers for App Store Connect are in
 `docs/appstore/listing.md`.
 
+**1.0 was approved and went on sale on 2026-12-27**:
+<https://apps.apple.com/app/pondping/id6852267016>. Link to it without a country code (`/ca/`),
+so it isn't tied to one country's store. From here on, a security fix waits off `main` until
+its release is available (`CLAUDE.md`, "GitHub mirror").
+
+On that day the public listing offered the Mac only the iPad app ("Designed for iPad. Not
+verified for macOS"), and Apple's lookup API didn't list `MacDesktop` as it does for
+Pondscroll. Check the macOS version's status in App Store Connect before saying it's out.
+
 ## The privacy label declares what the relay stores
 
 **Decision (Eric, 2026-12-25):** Device ID (the APNs push token) and Other Data Types (the

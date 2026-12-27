@@ -58,10 +58,11 @@ it up on Forgejo). Forgejo is the main repository, and it's private.
 
 - **Treat every push to `main` as public right away.** Never put secrets, or details of a
   security problem that isn't fixed and released yet, in a commit, its message or a doc.
-- **Once the app is on the App Store, a security fix waits off `main`.** Commit it, with its
-  test and notes, to a `security/<issue>` branch on Forgejo, and leave the issue open. It's
-  merged when Eric says the release with the fix is available. Until then `main` would tell
-  everyone about a hole that readers can't update away from.
+- **A security fix waits off `main`**, because the app is on the App Store (since
+  2026-12-27). Commit it, with its test and notes, to a `security/<issue>` branch on
+  Forgejo, and leave the issue open. It's merged when Eric says the release with the fix is
+  available. Until then `main` would tell everyone about a hole that readers can't update
+  away from.
 - Only `main` is mirrored (the push mirror's branch filter), so other branches stay
   private. Keep the filter: SECURITY.md promises that fixes are worked on in private.
 - **Never merge or push on GitHub.** The mirror overwrites it. Public bug reports and pull

@@ -8,6 +8,9 @@ Pondping is private by design. There are no analytics and no cloud sync. Instant
 through [a content-blind relay](https://github.com/pickysysadmin/Pondping-Relay) that never
 sees your messages.
 
+**[Download Pondping on the App Store](https://apps.apple.com/app/pondping/id6852267016)**.
+It's free, and needs version 27 or later of the operating system.
+
 - [Website](https://pondping.pickysysadmin.ca/), with
   [support](https://pondping.pickysysadmin.ca/support/) and the
   [privacy policy](https://pondping.pickysysadmin.ca/privacy/)

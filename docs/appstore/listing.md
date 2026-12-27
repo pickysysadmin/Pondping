@@ -7,6 +7,7 @@ lengths against Apple's limits. The reasons behind the choices are in
 | Field | Value |
 |---|---|
 | Bundle ID | `ca.pickysysadmin.Pondping` |
+| App Store link | <https://apps.apple.com/app/pondping/id6852267016> (Apple ID `6852267016`). No country code, so it works everywhere |
 | Platforms | iOS (iPhone and iPad) and macOS, one app record |
 | Primary category | Utilities (matches `LSApplicationCategoryType`) |
 | Secondary category | Developer Tools, or none |
