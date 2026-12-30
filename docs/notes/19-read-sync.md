@@ -133,6 +133,7 @@ per batch, and reloads servers and subscriptions for each batch. Responses:
 |---|---|
 | 2xx | The row goes |
 | 401/403 | The row goes, and the topic is skipped **for this launch**. Read-only credentials are the server's choice, not an error to show |
+| 403 with code 40303, the terms of service (#145) | Like a 429: the rows stay, and it's tried again. The reader can put that right (`92-terms-of-service.md`) |
 | 404/405 | The row goes, and the whole server is skipped for this launch. It's older than 2.16 |
 | Another non-retryable 4xx, or an invalid sequence id | The row goes |
 | 429, 5xx, 408, `URLError` | That server's rows stay and are skipped for the rest of the drain; once it's done, a retry is scheduled after 30 s, 60 s, 2, 5, then 10 min |

@@ -31,6 +31,7 @@
             "Features/Messages/MessageText.swift",
             "Features/Settings/SettingsStoring.swift",
             "Networking/BoundedRead.swift",
+            "Networking/Deadline.swift",
             "Networking/NetworkNumbers.swift",
             "Networking/NtfyClient.swift",
             "Networking/NtfyCredentialStore.swift",

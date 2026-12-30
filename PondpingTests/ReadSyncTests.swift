@@ -178,6 +178,23 @@ struct ReadSyncTests {
         #expect(!sender.isRetryScheduled)
     }
 
+    @Test("Terms not accepted keeps the clears for later, unlike read-only credentials (#145)")
+    func termsNotAccepted() async throws {
+        stub.clearHandler = { _ in throw NtfyError.termsNotAccepted }
+        try await store.upsert([ntfyEvent("a1"), ntfyEvent("a2", time: 1_700_000_100)], subscriptionID: alerts.id, advancesSyncMarker: true)
+        try await store.setRead([id("a1"), id("a2")], true)
+        let sender = makeSender()
+
+        await sender.send()
+        #expect(stub.clears.count == 1, "the server refuses every topic alike, so one is enough")
+        #expect(try await queued().count == 2)
+        #expect(sender.isRetryScheduled)
+
+        stub.clearHandler = { _ in }
+        await sender.send()
+        #expect(try await queued().isEmpty)
+    }
+
     @Test("A server without the clear route is skipped for the launch")
     func unsupportedServer() async throws {
         stub.clearHandler = { _ in throw NtfyError.httpFailure(status: 404) }

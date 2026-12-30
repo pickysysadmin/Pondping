@@ -476,6 +476,40 @@ struct SyncEngineTests {
         #expect(engine.topicProblems[alerts.id] == .forbidden)
     }
 
+    /// The terms are the account's, so every topic is refused, and a refresh
+    /// after they're accepted brings them all back (#145). Nothing queued goes
+    /// out meanwhile: the server would only refuse it.
+    @Test("Terms not accepted flags each topic, holds its outbox, and a refresh recovers (#145)")
+    func termsNotAccepted() async throws {
+        let accepted = LockedCounter()
+        stub.pollHandler = { _ in
+            if accepted.count == 0 { throw NtfyError.termsNotAccepted }
+            return []
+        }
+        let engine = makeEngine()
+        await engine.startLive()
+        stub.send(.failed(.termsNotAccepted))
+
+        #expect(await eventually { engine.topicProblems.count == 2 })
+        #expect(engine.topicProblems[alerts.id] == .termsNotAccepted)
+        #expect(engine.topicProblems[backups.id] == .termsNotAccepted)
+        #expect(await eventually { engine.state(for: server.id) == .idle }, "no topic is left to stream")
+        #expect(engine.holdsOutbox(of: alerts.id), "a clear waits until the terms are accepted")
+        #expect(stub.streams.count == 1)
+
+        await engine.refresh()
+        #expect(engine.topicProblems[alerts.id] == .termsNotAccepted)
+        #expect(engine.holdsOutbox(of: alerts.id))
+
+        _ = accepted.next()
+        await engine.refresh()
+        #expect(engine.topicProblems.isEmpty)
+        #expect(await eventually { stub.streams.count == 2 })
+        #expect(stub.streams.last?.topics == ["alerts", "backups"])
+        stub.send(.connected)
+        #expect(await eventually { !engine.holdsOutbox(of: alerts.id) })
+    }
+
     @Test("A refused sign-in on the stream fails the server without retrying")
     func unauthorizedStream() async throws {
         let engine = makeEngine()
@@ -622,6 +656,7 @@ struct SyncProblemTests {
         arguments: [
             (NtfyError.unauthorized(status: 401) as any Error, SyncProblem.unauthorized),
             (NtfyError.unauthorized(status: 403), .forbidden),
+            (NtfyError.termsNotAccepted, .termsNotAccepted),
             (URLError(.cannotConnectToHost), .unreachable),
             (URLError(.timedOut), .unreachable),
             (URLError(.notConnectedToInternet), .unreachable),

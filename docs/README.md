@@ -115,6 +115,7 @@ number in these notes (`#17`), so they aren't GitHub issues.
 | `89-sidebar-selection.md` | The sidebar's focused selection (#143): why white text needed a darker fill, how rows follow it with `SidebarRowStyle`, any Mac accent colour, and the tests that measure it |
 | `90-app-store-submission.md` | Submitting to the App Store (#18): why the privacy label declares the push token and the topic hashes, the required-reason APIs both manifests were missing and the check for them, 1.0 without critical alerts, the reviewer account and its three-day messages, and how to archive and upload |
 | `91-markdown-attachments.md` | Long messages that arrive as a text file (#147): why Apprise and ntfy send them, how Open tells the file is markdown and why a caption means it isn't, the page that draws it, and the 64 KB limit |
+| `92-terms-of-service.md` | A server that wants its terms of service accepted (#145): ntfy's code 40303, why nothing links to the terms, why queued clears and deletes wait, and how a 403's body is read |
 | `server-setup.md` | For ntfy server admins: `upstream-base-url`, why `base-url` must match the address users type, the trade-off with the official iOS app, privacy, load, and checking it works |
 
 ## Conventions

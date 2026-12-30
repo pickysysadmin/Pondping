@@ -146,6 +146,20 @@ nonisolated extension URLSession {
     }
 }
 
+/// Thrown by a `checkResponse` whose error depends on the refusal's body: the
+/// start of it is read before the exchange fails (#145).
+///
+/// Every other refusal still fails on its headers, with the body unread. The
+/// deadline and the redirect rule are the request's own, and `limit` replaces
+/// its body limit, so a refusal never costs more than a small answer.
+nonisolated struct RefusedResponse: Error {
+    /// The most of the body read.
+    let limit: Int
+    /// What to throw, from as much of the body as arrived. It may be empty or
+    /// cut off anywhere.
+    let error: @Sendable (Data) -> any Error
+}
+
 /// How many pieces of memory-hungry work run at once, app-wide (#114).
 ///
 /// **Never hold it while waiting for a server.** Then a few servers that stall
@@ -229,6 +243,8 @@ nonisolated final class BoundedChunkReader: NSObject, URLSessionDataDelegate, Se
     }
 
     private struct State {
+        /// Set instead of `response` when the body only explains a refusal.
+        var refusal: (response: RefusedResponse, body: Data)?
         var response: URLResponse?
         var waiting: [Data] = []
         var waitingBytes = 0
@@ -320,8 +336,14 @@ nonisolated final class BoundedChunkReader: NSObject, URLSessionDataDelegate, Se
 
     /// The deadline passed. Without a response there's no status to act on.
     fileprivate func expire() {
+        if let error = refusalError() { return finish(.failed(error)) }
         let hasResponse = state.withLock { $0.response != nil }
         finish(hasResponse ? .truncated : .failed(URLError(.timedOut)))
+    }
+
+    /// What a refused response fails with, from what has arrived of its body.
+    private func refusalError() -> (any Error)? {
+        state.withLock { $0.refusal }.map { $0.response.error($0.body) }
     }
 
     /// Ends the body, once: what follows (the cancellation of a cut-off read,
@@ -369,6 +391,9 @@ nonisolated final class BoundedChunkReader: NSObject, URLSessionDataDelegate, Se
     ) {
         do {
             try checkResponse(response)
+        } catch let refusal as RefusedResponse {
+            state.withLock { $0.refusal = (refusal, Data()) }
+            return completionHandler(.allow)
         } catch {
             finish(.failed(error))
             completionHandler(.cancel)
@@ -384,6 +409,15 @@ nonisolated final class BoundedChunkReader: NSObject, URLSessionDataDelegate, Se
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        let isRefusalRead: Bool? = state.withLock { state in
+            guard var refusal = state.refusal else { return nil }
+            defer { state.refusal = refusal }
+            return refusal.body.appendUp(to: refusal.response.limit, data)
+        }
+        if let isFull = isRefusalRead {
+            if isFull, let error = refusalError() { finish(.failed(error)) }
+            return
+        }
         // Resumed outside the lock, with what fitted.
         let (continuation, kept, isOver) = state.withLock { state in
             guard state.end == nil else { return (nil as CheckedContinuation<Data?, any Error>?, Data(), false) }
@@ -409,7 +443,7 @@ nonisolated final class BoundedChunkReader: NSObject, URLSessionDataDelegate, Se
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
-        finish(error.map(End.failed) ?? .complete)
+        finish((refusalError() ?? error).map(End.failed) ?? .complete)
     }
 }
 
@@ -423,6 +457,8 @@ nonisolated private final class BoundedBodyReader: NSObject, URLSessionDataDeleg
         var continuation: CheckedContinuation<Result, any Error>?
         var response: URLResponse?
         var body = Data()
+        /// Set when the body only explains a refusal.
+        var refusal: RefusedResponse?
     }
 
     private let limit: Int
@@ -469,6 +505,9 @@ nonisolated private final class BoundedBodyReader: NSObject, URLSessionDataDeleg
             if overflow == .fail, response.expectedContentLength > Int64(limit) {
                 throw URLError(.dataLengthExceedsMaximum)
             }
+        } catch let refusal as RefusedResponse {
+            state.withLock { $0.refusal = refusal }
+            return completionHandler(.allow)
         } catch {
             finish(.failure(error))
             completionHandler(.cancel)
@@ -488,6 +527,9 @@ nonisolated private final class BoundedBodyReader: NSObject, URLSessionDataDeleg
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         let outcome: Swift.Result<Result, any Error>? = state.withLock { state in
             guard state.continuation != nil else { return nil }
+            if let refusal = state.refusal {
+                return state.body.appendUp(to: refusal.limit, data) ? .failure(refusal.error(state.body)) : nil
+            }
             let room = limit - state.body.count
             if data.count <= room {
                 state.body.append(data)
@@ -508,6 +550,10 @@ nonisolated private final class BoundedBodyReader: NSObject, URLSessionDataDeleg
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        if let refused = state.withLock({ state in state.refusal.map { $0.error(state.body) } }) {
+            finish(.failure(refused))
+            return
+        }
         if let error {
             finish(.failure(error))
             return
@@ -528,6 +574,7 @@ nonisolated private final class BoundedBodyReader: NSObject, URLSessionDataDeleg
     func expire(_ task: URLSessionTask) {
         let outcome = state.withLock { state -> Swift.Result<Result, any Error>? in
             guard state.continuation != nil else { return nil }
+            if let refusal = state.refusal { return .failure(refusal.error(state.body)) }
             if overflow == .truncate, let response = state.response ?? task.response {
                 return .success((state.body, response, true))
             }
@@ -547,5 +594,13 @@ nonisolated private final class BoundedBodyReader: NSObject, URLSessionDataDeleg
             return state.continuation
         }
         continuation?.resume(with: result)
+    }
+}
+
+nonisolated private extension Data {
+    /// Appends what fits under `limit`. True once it's full.
+    mutating func appendUp(to limit: Int, _ data: Data) -> Bool {
+        append(data.prefix(Swift.max(0, limit - count)))
+        return count >= limit
     }
 }

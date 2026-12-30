@@ -365,7 +365,20 @@ nonisolated struct NtfyClient: Sendable {
                     let redirects = SameOriginRedirectPolicy(origin: server.url, allowsHTTPSUpgrade: credentials == nil)
                     // network-rule: a stream keeps no body; each line is capped at 1 MiB below.
                     let (bytes, response) = try await session.bytes(for: request, delegate: redirects)
-                    try Self.check(response)
+                    do {
+                        try Self.check(response)
+                    } catch let refusal as RefusedResponse {
+                        // A stream has no deadline, so this read gets one.
+                        let body = try? await withDeadline(requestDeadline) {
+                            var body = Data()
+                            for try await byte in bytes {
+                                body.append(byte)
+                                if body.count >= refusal.limit { break }
+                            }
+                            return body
+                        }
+                        throw refusal.error(body ?? Data())
+                    }
 
                     var line: [UInt8] = []
                     for try await byte in bytes {
@@ -412,7 +425,7 @@ nonisolated struct NtfyClient: Sendable {
 
     /// Every request that reads a body goes through here, so none can be
     /// read into memory without a cap (#48). The status is checked on the
-    /// headers, before the body. An oversized body becomes the same
+    /// headers, before the body, and only a 403's is looked at (#145). An oversized body becomes the same
     /// `malformedResponse` the stream's line cap throws.
     private func read(_ request: URLRequest, limit: Int, overflow: BodyOverflow) async throws -> (data: Data, response: URLResponse, isTruncated: Bool) {
         do {
@@ -472,13 +485,31 @@ nonisolated struct NtfyClient: Sendable {
         return "Pondping/\(version)"
     }()
 
+    /// The most of a 403's body read, to tell why (#145). ntfy's is a few
+    /// hundred bytes; the terms' address in it is the admin's to choose.
+    static let refusalBodyLimit = 4 << 10
+
+    /// ntfy's code for "accept the terms of service first" (2.41+,
+    /// `errHTTPForbiddenTermsNotAccepted` in its `server/errors.go`).
+    private static let termsNotAcceptedCode = 40303
+
+    /// Why a 403 was sent. Only the code is read: the answer's words and link
+    /// are the server's to choose, and never shown or opened (#54). Anything
+    /// that isn't ntfy's error, or was cut off, is an ordinary 403.
+    private static func forbidden(_ body: Data) -> NtfyError {
+        struct Refusal: Decodable { let code: Int }
+        let code = try? JSONDecoder().decode(Refusal.self, from: body).code
+        return code == termsNotAcceptedCode ? .termsNotAccepted : .unauthorized(status: 403)
+    }
+
     private static func check(_ response: URLResponse) throws {
         guard let http = response as? HTTPURLResponse else {
             throw NtfyError.malformedResponse("not an HTTP response")
         }
         switch http.statusCode {
         case 200..<300: return
-        case 401, 403: throw NtfyError.unauthorized(status: http.statusCode)
+        case 401: throw NtfyError.unauthorized(status: 401)
+        case 403: throw RefusedResponse(limit: refusalBodyLimit) { forbidden($0) }
         default: throw NtfyError.httpFailure(status: http.statusCode)
         }
     }

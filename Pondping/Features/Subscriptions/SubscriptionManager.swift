@@ -273,7 +273,7 @@ final class SubscriptionManager {
             return true
         } catch {
             let problem = SyncProblem(error)
-            if problem == .unauthorized || problem == .forbidden { throw problem }
+            if problem == .unauthorized || problem.isTopicRefusal { throw problem }
             return problem != .unreachable
         }
     }

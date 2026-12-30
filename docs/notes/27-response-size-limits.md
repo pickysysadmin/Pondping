@@ -15,7 +15,8 @@ throws `URLError(.dataLengthExceedsMaximum)` (`.fail`) or returns the first `lim
 marked truncated (`.truncate`). Stopping early cancels the task, so the rest is never
 downloaded. A declared `Content-Length` over the limit is refused before reading under
 `.fail`. `checkResponse` runs on the headers, so a refused status throws as itself and its
-error page is never read.
+error page is never read. A 403 from an ntfy server is the one exception (#145): its first 4 KiB are
+read for ntfy's error code, under the same deadline (`RefusedResponse`, `92-terms-of-service.md`).
 
 Every request that keeps a body in memory goes through it: `NtfyClient` (through one
 private `read`), `RelayClient` and the `http` action. The stream and `AttachmentFetcher`
@@ -40,6 +41,7 @@ believing it.) A unit test checks it on
 | `/v1/config`, publish | 1 MiB, the same as a stream line | `NtfyError.malformedResponse` |
 | Clear, delete, `/v1/account` (status only) | 64 KiB | the rest dropped unread |
 | Relay registration (only the error code is read) | 64 KiB | truncated; it fails to decode and the status decides |
+| A 403 from an ntfy server (only the error code is read, #145) | 4 KiB | the rest dropped unread; without a code it's an ordinary 403 |
 | `http` action (status only) | 64 KiB, and a 60 s resource timeout | the rest dropped unread |
 
 ntfy's message limit is 4 KB by default (`message-size-limit`), and a longer body becomes

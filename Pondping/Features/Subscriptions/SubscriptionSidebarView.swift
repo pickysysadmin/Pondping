@@ -434,10 +434,18 @@ struct SubscriptionSidebarView: View {
         ["Server \(host)", connectionWord(state)].compactMap(\.self).joined(separator: ", ")
     }
 
+    /// What the notes row explains: the server's own problem, or the terms of
+    /// service when a topic is waiting for them (#145). ntfy refuses topics
+    /// one at a time for it, but it's the account that has to accept, and a
+    /// topic's row has only a triangle, which says nothing about how.
+    nonisolated static func notedProblem(state: SyncEngine.ServerState, topicProblems: [SyncProblem]) -> SyncProblem? {
+        state.problem ?? topicProblems.first { $0 == .termsNotAccepted }
+    }
+
     /// The server's problem and its no-instant-push label, when it has either.
     @ViewBuilder
     private func serverNotes(_ section: SidebarModel.ServerSection, state: SyncEngine.ServerState) -> some View {
-        let problem = state.problem
+        let problem = Self.notedProblem(state: state, topicProblems: section.topics.compactMap { sync.topicProblems[$0.id] })
         if problem != nil || section.lacksInstantPush {
             VStack(alignment: .leading, spacing: Spacing.tight) {
                 if let problem {

@@ -30,6 +30,7 @@ path that forgets the rule sends nothing.
 | A live message that couldn't be stored | That topic closed |
 | A Mac that slept with its streams open | Closed, and the streams are opened again |
 | 401, 403, or 400 for every marker | Open: no catch-up will ever come (`60-sequence-order.md`) |
+| 403 because the terms of service aren't accepted (#145) | Closed until a catch-up works: one will, once they are |
 | Unreachable, 5xx, 429, any other refusal | Closed until a catch-up works |
 | An address that's now refused (#121) | The rows are dropped. The server isn't contacted |
 

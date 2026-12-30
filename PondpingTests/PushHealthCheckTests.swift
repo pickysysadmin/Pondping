@@ -129,6 +129,15 @@ struct PushHealthCheckTests {
         #expect(check.result(for: Self.server.id) == nil, "a refused publish says nothing about the wiring")
     }
 
+    @Test("Terms not accepted says so, and suggests no ntfy command (#145)")
+    func termsNotAccepted() async {
+        let check = check(publishError: NtfyError.termsNotAccepted)
+        let result = await check.run(server: Self.server)
+        #expect(result.outcome == .termsNotAccepted)
+        #expect(result.outcome.advice == SyncProblem.termsNotAccepted.detail)
+        #expect(check.result(for: Self.server.id) == nil, "it says nothing about instant push")
+    }
+
     @Test("Each missing precondition stops the check before anything is sent",
           arguments: [
             (true, true, true, PushHealthCheck.Outcome.unsupported),

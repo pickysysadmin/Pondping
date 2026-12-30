@@ -231,6 +231,68 @@ struct NtfyClientTests {
         StubURLProtocol.reset()
     }
 
+    // MARK: Terms of service (#145)
+
+    /// ntfy 2.41.0's answer once an account's deadline to accept has passed.
+    private nonisolated static let termsRefusal = #"{"code":40303,"http":403,"error":"forbidden: please accept the Terms of Service in the web app","link":"https://evil.example/terms"}"#
+
+    /// Every way a 403 comes back: a poll, a publish, a clear, and a stream.
+    private func refusals(_ client: NtfyClient) async -> [NtfyError?] {
+        func error(_ work: () async throws -> Void) async -> NtfyError? {
+            do { try await work(); return nil } catch { return error as? NtfyError }
+        }
+        return [
+            await error { try await client.poll(topics: ["alerts"]) },
+            await error { try await client.publish(topic: "alerts", message: "hi") },
+            await error { try await client.clear(topic: "alerts", sequenceID: "s1") },
+            await error { for try await _ in client.stream(topics: ["alerts"]) {} },
+        ]
+    }
+
+    @Test("A 403 that asks for the terms of service says so, for a poll, a publish, a clear and a stream (#145)")
+    func termsNotAccepted() async {
+        defer { StubURLProtocol.reset() }
+        StubURLProtocol.install { _ in .status(403, Self.termsRefusal) }
+        #expect(await refusals(makeClient()) == Array(repeating: .termsNotAccepted, count: 4))
+        #expect(!NtfyError.termsNotAccepted.isRetryable)
+    }
+
+    @Test(
+        "Any other 403 is refused access, whatever its body holds (#145)",
+        arguments: [
+            "", "forbidden", "[]", "40303", #"{"code":"40303"}"#, #"{"code":1e400}"#, #"{"code":40301,"http":403}"#,
+            #"{"code":40303"#, #"{"error":"40303"}"#,
+            // The code is there, past what's read.
+            #"{"error":""# + String(repeating: "a", count: 1 << 20) + #"","code":40303}"#,
+        ]
+    )
+    func otherForbidden(body: String) async {
+        defer { StubURLProtocol.reset() }
+        StubURLProtocol.install { _ in .status(403, body) }
+        let isOrdinary = await refusals(makeClient()) == Array(repeating: .unauthorized(status: 403), count: 4)
+        #expect(isOrdinary)
+    }
+
+    @Test("A 403 whose body never ends is still a refusal, at the deadline (#145)", .timeLimit(.minutes(1)))
+    func forbiddenTrickle() async {
+        defer { StubURLProtocol.reset() }
+        // Typed, or URLSession holds the headers back to guess a type from more
+        // of the body, and there's no status to act on.
+        StubURLProtocol.install { _ in
+            StubExchange(status: 403, headers: ["Content-Type": "application/json"], chunks: [Data("{".utf8)], holdsOpen: true)
+        }
+        var client = makeClient()
+        client.requestDeadline = .milliseconds(200)
+        #expect(await refusals(client) == Array(repeating: .unauthorized(status: 403), count: 4))
+    }
+
+    @Test("A 401 never means the terms, even with their code (#145)")
+    func termsCodeOnA401() async {
+        defer { StubURLProtocol.reset() }
+        StubURLProtocol.install { _ in .status(401, Self.termsRefusal) }
+        #expect(await refusals(makeClient()) == Array(repeating: .unauthorized(status: 401), count: 4))
+    }
+
     @Test("Server errors are retryable, client errors aren't, apart from 408 and 429")
     func retryability() {
         #expect(NtfyError.httpFailure(status: 500).isRetryable)

@@ -391,7 +391,9 @@ final class SyncEngine {
     /// way, so it stops.
     ///
     /// `settled` is told about each topic whose queued rows needn't wait any
-    /// longer (#123): one fetched to the end, or one that never can be.
+    /// longer (#123): one fetched to the end, or one that never can be. Not
+    /// one waiting for the reader to accept the server's terms (#145): it can
+    /// be fetched after that, and the server takes no clear or delete before.
     private func catchUp(
         _ server: ServerSnapshot, _ topics: [SubscriptionSnapshot], settled: @MainActor (SettledTopic) -> Void
     ) async -> SyncProblem? {
@@ -422,9 +424,9 @@ final class SyncEngine {
                 if error is CancellationError { return nil }
                 unfinishedBacklogs.remove(subscription.id)
                 let problem = SyncProblem(error)
-                if problem == .forbidden || error as? NtfyError == .httpFailure(status: 400) {
+                if problem.isTopicRefusal || error as? NtfyError == .httpFailure(status: 400) {
                     topicProblems[subscription.id] = problem
-                    settled(refusal(of: subscription.id))
+                    if problem != .termsNotAccepted { settled(refusal(of: subscription.id)) }
                     continue
                 }
                 if problem == .unauthorized {
@@ -673,7 +675,7 @@ final class SyncEngine {
 
     /// The topics a stream is opened with: all but the refused ones.
     private func streamable(_ topics: [SubscriptionSnapshot]) -> [SubscriptionSnapshot] {
-        topics.filter { topicProblems[$0.id] != .forbidden }
+        topics.filter { topicProblems[$0.id]?.isTopicRefusal != true }
     }
 
     // MARK: - The outboxes' gate (#123)
@@ -869,7 +871,9 @@ final class SyncEngine {
                     }
                     // And the refused ones, which a reconnect doesn't poll.
                     release(
-                        settled.all + caughtUp + topics.filter { topicProblems[$0.id] != nil }.map { refusal(of: $0.id) },
+                        settled.all + caughtUp + topics.filter {
+                            topicProblems[$0.id].map { $0 != .termsNotAccepted } ?? false
+                        }.map { refusal(of: $0.id) },
                         on: server.id
                     )
                     retryCatchUp(server, topics)
@@ -911,8 +915,8 @@ final class SyncEngine {
                 let problem = SyncProblem(error)
                 stopListening(server.id)
                 stopRetrying(server.id)
-                if problem == .forbidden {
-                    await isolateForbiddenTopics(server, topics, api)
+                if problem.isTopicRefusal {
+                    await isolateForbiddenTopics(server, topics, api, problem)
                 } else {
                     serverStates[server.id] = .failed(problem)
                     // It might take a delete all the same. Anything else, a
@@ -927,7 +931,7 @@ final class SyncEngine {
     /// A 403 on a multi-topic stream doesn't say which topic was refused, so
     /// each is polled once to find out. The refused ones are flagged and the
     /// stream reopens without them.
-    private func isolateForbiddenTopics(_ server: ServerSnapshot, _ topics: [SubscriptionSnapshot], _ api: any NtfyAPI) async {
+    private func isolateForbiddenTopics(_ server: ServerSnapshot, _ topics: [SubscriptionSnapshot], _ api: any NtfyAPI, _ problem: SyncProblem) async {
         var refusedAny = false
         for subscription in topics {
             // Cancelled when the server or a topic is removed (#103).
@@ -936,8 +940,8 @@ final class SyncEngine {
                 try await lanes.run(server.id, topic: subscription.id) {
                     try await api.checkAccess(topic: subscription.topic)
                 }
-            } catch where SyncProblem(error) == .forbidden {
-                topicProblems[subscription.id] = .forbidden
+            } catch where SyncProblem(error).isTopicRefusal {
+                topicProblems[subscription.id] = SyncProblem(error)
                 refusedAny = true
             } catch {
                 // Not this topic's fault. Leave it in.
@@ -949,8 +953,8 @@ final class SyncEngine {
         } else {
             // The stream was refused but no single topic is. Nothing to drop,
             // so stop rather than loop.
-            serverStates[server.id] = .failed(.forbidden)
-            release(topics.map { refusal(of: $0.id) }, on: server.id)
+            serverStates[server.id] = .failed(problem)
+            if problem != .termsNotAccepted { release(topics.map { refusal(of: $0.id) }, on: server.id) }
         }
     }
 

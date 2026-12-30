@@ -215,6 +215,16 @@ struct SubscriptionManagerTests {
         #expect(try await eventually { try await store.lastMessageID(for: subscription.id) == "cached" })
     }
 
+    @Test("Subscribing before the server's terms are accepted stops with that, and adds nothing (#145)")
+    func subscribeTermsNotAccepted() async throws {
+        let server = try await manager.addServer(try await manager.testConnection(address: "ntfy.example.com", auth: .none))
+        stub.pollHandler = { _ in throw NtfyError.termsNotAccepted }
+        await #expect(throws: SyncProblem.termsNotAccepted) {
+            try await manager.subscribe(topic: "alerts", serverID: server.id)
+        }
+        #expect(try await store.subscriptions().isEmpty)
+    }
+
     @Test("A refused topic isn't added; an unreachable server doesn't block it")
     func subscribeRefused() async throws {
         let server = try await manager.addServer(try await manager.testConnection(address: "ntfy.example.com", auth: .none))

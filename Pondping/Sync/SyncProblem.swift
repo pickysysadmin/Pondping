@@ -19,6 +19,10 @@ nonisolated enum SyncProblem: Error, Sendable, Equatable {
     /// 403: signed in (or anonymous), but not allowed to read this topic.
     /// Affects one topic, so sync carries on with the others.
     case forbidden
+    /// The account hasn't accepted the server's terms of service (#145).
+    /// ntfy refuses every topic for it, one request at a time, so it's
+    /// flagged on each topic like `forbidden`.
+    case termsNotAccepted
     /// DNS, refused connection, timeout, no network.
     case unreachable
     /// The certificate was untrusted, expired, for another host, or the
@@ -38,6 +42,7 @@ nonisolated enum SyncProblem: Error, Sendable, Equatable {
         if let ntfy = error as? NtfyError {
             switch ntfy {
             case .unauthorized(let status): self = status == 403 ? .forbidden : .unauthorized
+            case .termsNotAccepted: self = .termsNotAccepted
             default: self = .other(ntfy.localizedDescription)
             }
             return
@@ -64,11 +69,19 @@ nonisolated enum SyncProblem: Error, Sendable, Equatable {
         }
     }
 
+    /// The server won't let this account read the topic asked about. Sync
+    /// leaves it out of the stream and carries on with the others, and only a
+    /// refresh asks again.
+    var isTopicRefusal: Bool {
+        self == .forbidden || self == .termsNotAccepted
+    }
+
     /// The short form, for a section header.
     var title: String {
         switch self {
         case .unauthorized: "Sign-in refused"
         case .forbidden: "Access refused"
+        case .termsNotAccepted: "Terms not accepted"
         case .unreachable: "Can't reach server"
         case .tls: "Certificate problem"
         case .insecureConnection: "Needs HTTPS"
@@ -83,6 +96,9 @@ nonisolated enum SyncProblem: Error, Sendable, Equatable {
             "The server refused these credentials. Check the username and password or the access token."
         case .forbidden:
             "This account isn't allowed to read this topic. Check its access on the server."
+        case .termsNotAccepted:
+            // No link: the only one in the answer is the server's to choose.
+            "This server needs your account to accept its terms of service. Sign in to its web app, accept them there, then refresh or try again."
         case .unreachable:
             "The server didn't answer. Check the address and your network connection."
         case .tls:

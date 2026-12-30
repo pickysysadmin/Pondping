@@ -26,6 +26,8 @@ import Foundation
 /// - 401/403: the credentials can read but not write. The row is done, and
 ///   the rest of that topic's are dropped for this launch without asking
 ///   again. It's read-only by the server's choice, not an error to show.
+/// - 403 because the server's terms of service aren't accepted (#145): kept
+///   and tried again, like a 429. The reader can put that right.
 /// - 404/405: a server older than ntfy 2.16, which has neither route. The
 ///   same, for the whole server.
 /// - Any other refusal that retrying can't fix: the row is done.
@@ -255,6 +257,8 @@ final class OutboxSender {
             switch error {
             case .unauthorized:
                 return .refused
+            case .termsNotAccepted:
+                return .retryLater
             case .httpFailure(let status) where status == 404 || status == 405:
                 return .unsupported
             default:

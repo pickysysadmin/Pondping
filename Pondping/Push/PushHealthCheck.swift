@@ -38,6 +38,8 @@ final class PushHealthCheck {
         case notConfigured
         /// The server refused to let this account publish to a new topic.
         case publishRefused
+        /// The account has to accept the server's terms first (#145).
+        case termsNotAccepted
         case publishFailed
         case relayFailed
         case notificationsOff
@@ -183,6 +185,8 @@ final class PushHealthCheck {
             }
         } catch NtfyError.unauthorized {
             return finish(.publishRefused)
+        } catch NtfyError.termsNotAccepted {
+            return finish(.termsNotAccepted)
         } catch {
             return finish(.publishFailed, detail: SyncProblem(error).detail)
         }
@@ -266,6 +270,7 @@ nonisolated extension PushHealthCheck.Outcome {
         case .working: "Working"
         case .notConfigured: "Not configured"
         case .publishRefused: "Couldn't publish a test message"
+        case .termsNotAccepted: SyncProblem.termsNotAccepted.title
         case .publishFailed: "Couldn't reach the server"
         case .relayFailed: "Couldn't reach the relay"
         case .notificationsOff: "Notifications are off"
@@ -283,6 +288,8 @@ nonisolated extension PushHealthCheck.Outcome {
             "The test message was published, but no push came back. Check that server.yml has the upstream-base-url below, that its base-url is exactly the address you added in Pondping, and that ntfy was restarted."
         case .publishRefused:
             "Your account isn't allowed to publish to a new topic, so the check can't run. An admin can allow it with: ntfy access <user> 'pondping-check-*' write-only"
+        case .termsNotAccepted:
+            SyncProblem.termsNotAccepted.detail
         case .publishFailed:
             "Pondping couldn't publish its test message to your server."
         case .relayFailed:

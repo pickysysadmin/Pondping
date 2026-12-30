@@ -112,6 +112,19 @@ struct SidebarModelTests {
         #expect(topic("---").monogram == "#")
     }
 
+    /// A flagged topic's row is only a triangle, so without this an iPhone
+    /// never said what to do about the terms.
+    @Test("Terms not accepted is explained under the server's name; one refused topic isn't (#145)")
+    func notedProblem() {
+        func noted(_ state: SyncEngine.ServerState, _ topics: [SyncProblem]) -> SyncProblem? {
+            SubscriptionSidebarView.notedProblem(state: state, topicProblems: topics)
+        }
+        #expect(noted(.idle, [.termsNotAccepted, .termsNotAccepted]) == .termsNotAccepted)
+        #expect(noted(.live, [.forbidden, .termsNotAccepted]) == .termsNotAccepted)
+        #expect(noted(.live, [.forbidden]) == nil)
+        #expect(noted(.failed(.unauthorized), [.termsNotAccepted]) == .unauthorized, "the server's own problem comes first")
+    }
+
     @Test("Accessibility labels speak the count and muting, and skip zero")
     func accessibilityLabels() {
         #expect(SubscriptionSidebarView.accessibilityLabel(title: "Backups", count: 18, isMuted: false) == "Backups, 18 unread")

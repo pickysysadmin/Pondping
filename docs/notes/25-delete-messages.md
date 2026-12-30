@@ -121,7 +121,8 @@ Checked in ntfy's `server/server.go` on `main`, as #28 did for `clear`:
 - It also removes a *scheduled* message with that sequence, along with its attachment files.
 
 The outbox reuses #28's sender, made generic (`OutboxSender`), with the same responses: a 2xx
-is done; a 401 or 403 skips the topic for the launch; a 404 or 405 skips the server for the
+is done; a 401 or 403 skips the topic for the launch, unless it's about the terms of service, which
+keeps the queue (#145); a 404 or 405 skips the server for the
 launch; 429, 5xx and network errors keep the queue and retry after 30 s, then 60 s, 2, 5 and
 10 min. Switching the setting off empties the queue without sending. The tombstones stay.
 Triggers: the undo window closing, coming to the foreground, the end of a topic's catch-up,

@@ -24,6 +24,10 @@ nonisolated enum NtfyError: Error, Equatable, Sendable {
     /// 401 or 403: the credentials are wrong, or this user can't read the topic.
     case unauthorized(status: Int)
 
+    /// 403 with ntfy's code 40303 (2.41+): the account has to accept the
+    /// server's terms of service before it can read or write any topic (#145).
+    case termsNotAccepted
+
     /// Any other non-2xx response.
     case httpFailure(status: Int)
 
@@ -44,7 +48,7 @@ nonisolated enum NtfyError: Error, Equatable, Sendable {
     /// can't, and retrying one would just hammer the server.
     var isRetryable: Bool {
         switch self {
-        case .invalidServerURL, .invalidTopic, .unauthorized:
+        case .invalidServerURL, .invalidTopic, .unauthorized, .termsNotAccepted:
             false
         case .httpFailure(let status):
             status >= 500 || status == 408 || status == 429
@@ -63,6 +67,8 @@ extension NtfyError: LocalizedError {
             "\"\(topic)\" isn't a valid topic name. Use up to 64 letters, digits, - and _."
         case .unauthorized:
             "The server refused these credentials for this topic."
+        case .termsNotAccepted:
+            "The server needs this account to accept its terms of service."
         case .httpFailure(let status):
             "The server returned an error (HTTP \(status))."
         case .malformedResponse(let detail):
