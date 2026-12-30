@@ -9,6 +9,9 @@ five tips. The listing, the review notes and the answers for App Store Connect a
 so it isn't tied to one country's store. From here on, a security fix waits off `main` until
 its release is available (`CLAUDE.md`, "GitHub mirror").
 
+**1.0.1 build 2 was uploaded for iOS and macOS on 2026-12-30**, built from `01452eb` (#145, #146,
+#147 and the tag icon). Eric submits it.
+
 On that day the public listing offered the Mac only the iPad app ("Designed for iPad. Not
 verified for macOS"), and Apple's lookup API didn't list `MacDesktop` as it does for
 Pondscroll. Check the macOS version's status in App Store Connect before saying it's out.
