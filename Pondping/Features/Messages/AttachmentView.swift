@@ -14,8 +14,8 @@ import UniformTypeIdentifiers
 ///
 /// "Expired" appears only when there's no local copy **and** the server's
 /// copy has expired, which is the bug in the official app this fixes (ntfy-ios
-/// PR 56). An image is drawn inline. Anything else opens in Quick Look or the
-/// share sheet.
+/// PR 56). An image is drawn inline. Open shows a markdown file drawn (#147)
+/// and anything else in Quick Look, and Share hands over the file.
 struct AttachmentSection: View {
 
     @Environment(AppEnvironment.self) private var environment
@@ -25,6 +25,8 @@ struct AttachmentSection: View {
     let typography: ListTypography
 
     @State private var previewURL: URL?
+    /// The markdown file Open is showing (#147).
+    @State private var document: AttachmentDocument?
 
     private var server: ServerSnapshot? {
         environment.sidebar.server(forSubscription: message.subscriptionID)
@@ -85,6 +87,18 @@ struct AttachmentSection: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("detail.attachment")
         .quickLookPreview($previewURL)
+        .sheet(item: $document) { AttachmentTextView(document: $0, typography: typography) }
+    }
+
+    /// Quick Look, unless the file is markdown Pondping can draw (#147) and
+    /// the reader hasn't turned Render Markdown off.
+    private func open(_ url: URL) async {
+        if environment.settings.rendersMarkdown, AttachmentMarkdown.isMarkdown(message, attachment, file: url),
+           let blocks = await AttachmentMarkdown.blocks(of: url) {
+            document = AttachmentDocument(name: attachment.name, file: url, blocks: blocks)
+        } else {
+            previewURL = url
+        }
     }
 
     @ViewBuilder
@@ -105,7 +119,7 @@ struct AttachmentSection: View {
     private func localButtons(_ url: URL) -> some View {
         HStack(spacing: Spacing.small) {
             Button {
-                previewURL = url
+                Task { await open(url) }
             } label: {
                 Label("Open", systemImage: "eye")
             }

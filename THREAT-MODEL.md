@@ -426,6 +426,10 @@ SDKs, no SPM dependencies, no iCloud sync (CLAUDE.md, Principles). Sandboxed wit
     `rowCache`; `scripts/check-decisions.sh`; `Pondping/Features/Messages/LinkAccessibilityActions.swift`
     `offered`; `Pondping/Features/Messages/MarkdownDocument.swift` `drawnBlocks`, `drawable`, `limitingLinks`;
     `Pondping/Features/Messages/AlignedText.swift` `plainBlocks`.
+  - I18d A markdown attachment is drawn only on the reader's tap, and only up to `AttachmentMarkdown.maxBytes`
+    (64 KB), read no further than that and parsed off the main actor under I18 to I18c's limits. A longer one
+    opens in Quick Look (I17a) (#147). Enforced: `Pondping/Features/Messages/AttachmentTextView.swift` `blocks`,
+    `maxBytes`.
   - I19 An `http` action is sent only after the reader confirms it, only to a URL with a clear `WebOrigin`
     (I15a), on an ephemeral session without the reader's credentials and with no cookie store, cache (#73) or
     credential storage (#97), and a redirect is followed only on the confirmed scheme, host and port (#50). The

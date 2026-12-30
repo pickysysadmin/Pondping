@@ -131,7 +131,7 @@ extension installs and records without telling the app. See `48-attachment-queue
 
 | State | Shown |
 |---|---|
-| A local file | An inline image (downsampled to 2048 px, tap for Quick Look), or for other files Open (Quick Look) and Share. The status is "Kept on this device.", plus "The server's copy has expired." when it has |
+| A local file | An inline image (downsampled to 2048 px, tap for Quick Look), or for other files Open (Quick Look, or drawn when it's markdown, #147) and Share. The status is "Kept on this device.", plus "The server's copy has expired." when it has |
 | Downloading | A spinner |
 | No local file, server copy expired | "Expired. The server no longer has this file, and it wasn't downloaded." No button. **The only state that says Expired** |
 | Failed | The reason, and Try Again |

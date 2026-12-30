@@ -203,8 +203,11 @@ enum UITestFixture {
     /// - `fx0m15` has expired with no local copy, the only case that says
     ///   "Expired".
     /// - `fx1m3` is an external link, which waits for a tap.
+    /// - `fx0m9` is a downloaded text file that is the message, in the
+    ///   markdown Apprise writes (#147).
     static let downloadedAttachmentID = messageID(topicIndex: 0, index: 3)
     static let expiredAttachmentID = messageID(topicIndex: 0, index: 15)
+    static let markdownAttachmentID = messageID(topicIndex: 0, index: 9)
     static let externalAttachmentID = messageID(topicIndex: 1, index: 3)
     static let externalAttachmentHost = "files.elsewhere.example"
     /// The one message with an `http` action, after its `view` action (#108).
@@ -239,7 +242,7 @@ enum UITestFixture {
                 try await store.setRead(Array(read), true)
 
                 if topicIndex == 0, let files {
-                    try await installDownloadedAttachment(subscriptionID: subscription.id, store: store, files: files)
+                    try await installDownloadedAttachments(subscriptionID: subscription.id, store: store, files: files)
                 }
             }
         } catch {
@@ -308,13 +311,28 @@ enum UITestFixture {
     }
 
     /// Writes a small generated PNG for `downloadedAttachmentID`, as if the
-    /// downloader had fetched it before the server's copy expired.
-    private static func installDownloadedAttachment(subscriptionID: UUID, store: SwiftDataStore, files: AttachmentFiles) async throws {
-        let id = MessageID(subscriptionID: subscriptionID, ntfyID: downloadedAttachmentID)
-        guard let attachment = try await store.message(id: id)?.attachment,
-              let png = generatedPNG() else { return }
-        let temporary = URL.temporaryDirectory.appending(path: "fixture-\(UUID().uuidString).png")
-        try png.write(to: temporary)
+    /// downloader had fetched it before the server's copy expired, and the
+    /// text file for `markdownAttachmentID`.
+    private static func installDownloadedAttachments(subscriptionID: UUID, store: SwiftDataStore, files: AttachmentFiles) async throws {
+        guard let png = generatedPNG() else { return }
+        try await install(png, for: downloadedAttachmentID, subscriptionID: subscriptionID, store: store, files: files)
+        // As Apprise sends a long one: the title as it is, then the escaped body.
+        let text = #"""
+        Pond report
+        https://pond\.example/water\-level had a change\.
+
+        \(changed\) The \*north\* sluice is open\.
+        """#
+        try await install(Data(text.utf8), for: markdownAttachmentID, subscriptionID: subscriptionID, store: store, files: files)
+    }
+
+    private static func install(
+        _ data: Data, for ntfyID: String, subscriptionID: UUID, store: SwiftDataStore, files: AttachmentFiles
+    ) async throws {
+        let id = MessageID(subscriptionID: subscriptionID, ntfyID: ntfyID)
+        guard let attachment = try await store.message(id: id)?.attachment else { return }
+        let temporary = URL.temporaryDirectory.appending(path: "fixture-\(UUID().uuidString)")
+        try data.write(to: temporary)
         let path = AttachmentFiles.relativePath(for: id, name: attachment.name.text, type: attachment.type)
         try files.install(temporary, at: path)
         try await store.setAttachmentLocalPath(path, id: id, attachmentURL: attachment.url)
@@ -457,6 +475,10 @@ enum UITestFixture {
             if id == externalAttachmentID {
                 fields.append(#""message":"Report linked.""#)
                 fields.append(#""attachment":{"name":"report-\#(index).pdf","url":"https://\#(externalAttachmentHost)/report-\#(index).pdf"}"#)
+            } else if id == markdownAttachmentID {
+                fields.append(#""message":"You received a file: report-\#(index).txt""#)
+                fields.append(#""content_type":"text/markdown""#)
+                fields.append(#""attachment":{"name":"report-\#(index).txt","type":"text/plain; charset=utf-8","size":113,"expires":\#(time + 86_400),"url":"https://ntfy.pond.example:8443/file/\#(id).txt"}"#)
             } else {
                 // The downloaded one expired a minute after it was sent.
                 let expires = id == downloadedAttachmentID ? time + 60 : time + 86_400

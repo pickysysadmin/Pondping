@@ -5,7 +5,7 @@
 
 import XCTest
 
-/// #10's attachment states in the detail, from the fixture's three cases
+/// #10's attachment states in the detail, from the fixture's cases
 /// (`UITestFixture.downloadedAttachmentID` and its neighbours). Offline, as
 /// every seeded run is, so nothing is fetched: the downloaded image was
 /// written by the fixture.
@@ -71,5 +71,20 @@ nonisolated final class AttachmentTests: XCTestCase {
         let became = XCTNSPredicateExpectation(predicate: predicate, object: retry)
         XCTAssertEqual(XCTWaiter().wait(for: [became], timeout: 10), .completed, "an offline fetch should fail and offer Try Again")
         XCTAssertTrue(status(in: app).contains("files.elsewhere.example"), "the host should still be named after the tap (#57)")
+    }
+
+    /// A long message that came as a text file is drawn like a message, not
+    /// shown with its markdown escapes (#147).
+    @MainActor
+    func testMarkdownFileOpensDrawn() {
+        let app = open("fx0m9")
+        UITest.element("detail.attachment.open", in: app).tapOrClick()
+        XCTAssertTrue(UITest.element("attachmentText.done", in: app).waitForExistence(timeout: 10),
+                      "Open should show Pondping's own page, not Quick Look")
+        let words = NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "The *north* sluice is open.", "The *north* sluice is open.")
+        XCTAssertTrue(app.staticTexts.matching(words).firstMatch.waitForExistence(timeout: 5),
+                      "the text should have no backslashes")
+        UITest.element("attachmentText.done", in: app).tapOrClick()
+        XCTAssertTrue(UITest.element("detail.attachment", in: app).waitForExistence(timeout: 5))
     }
 }

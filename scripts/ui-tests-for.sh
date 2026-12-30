@@ -36,7 +36,7 @@ while IFS= read -r file; do
 
     # Messages
     Pondping/Features/Messages/HTTPActionSheet.swift) picked+=(MessageFlowTests) ;;
-    Pondping/Features/Messages/AttachmentView.swift) picked+=(AttachmentTests) ;;
+    Pondping/Features/Messages/(AttachmentView|AttachmentTextView).swift) picked+=(AttachmentTests) ;;
     Pondping/Features/Messages/(MessageDeleter|UndoBanner).swift) picked+=(DeleteTests) ;;
     Pondping/Features/Messages/AllReadMarker.swift) picked+=(LastReadTests SidebarMarkAllReadTests) ;;
     Pondping/Features/Messages/(MessageListView|MessageListModel|RowFrameTracker|MessageOrder).swift)
