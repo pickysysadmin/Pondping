@@ -108,6 +108,7 @@ nonisolated enum Sample {
         at time: Date = TestDate.reference,
         title: String? = "Title",
         body: String = "Body",
+        tags: [String] = [],
         event: NtfyEvent = .message,
         attachment: NtfyAttachment? = nil
     ) -> NtfyMessage {
@@ -118,6 +119,7 @@ nonisolated enum Sample {
             topic: "alerts",
             title: title,
             message: body,
+            tags: tags,
             attachment: attachment
         )
     }

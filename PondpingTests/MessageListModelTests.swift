@@ -158,6 +158,37 @@ struct MessageSearchStoreTests {
         #expect(found.map(\.ntfyID) == ["needle"])
     }
 
+    /// The reader sees ⚠️ for `warning` and the word for `db-01`, and may
+    /// type either, or the name ntfy's docs give the emoji (#146).
+    @Test("A search finds tags, shown as words or as emoji, by name or by the emoji (#146)", arguments: [
+        ("db-01", ["both"]), ("DB-", ["both"]), ("warning", ["both", "emoji"]), ("Warn", ["both", "emoji"]),
+        ("⚠️", ["both", "emoji"]), ("⚠", ["both", "emoji"]), ("cafe", ["accent"]), ("🎉", []), ("tag", []),
+    ])
+    func tags(search: String, expected: [String]) async throws {
+        let (store, subscription) = try await makeStoreWithSubscription()
+        try await store.upsert([
+            Sample.message("none"),
+            Sample.message("emoji", tags: ["Warning"]),
+            Sample.message("both", tags: ["warning", "db-01"]),
+            Sample.message("accent", tags: ["café"]),
+        ], subscriptionID: subscription.id, advancesSyncMarker: true)
+        let found = try await store.messages(matching: MessageQuery(searchText: search))
+        #expect(Set(found.map(\.ntfyID)) == Set(expected))
+    }
+
+    @Test("Tag matches join title and body ones, newest first, and the limit still applies after (#146)")
+    func tagsWithTitleAndBody() async throws {
+        let (store, subscription) = try await makeStoreWithSubscription()
+        let start = TestDate.reference
+        try await store.upsert([
+            Sample.message("body", at: start, body: "The pump stopped"),
+            Sample.message("title", at: start + 60, title: "Pump"),
+            Sample.message("tag", at: start + 120, tags: ["pump", "pumphouse"]),
+        ] + Sample.messages(10, from: start + 180), subscriptionID: subscription.id, advancesSyncMarker: true)
+        #expect(try await store.messages(matching: MessageQuery(searchText: "pump")).map(\.ntfyID) == ["tag", "title", "body"])
+        #expect(try await store.messages(matching: MessageQuery(searchText: "pump", limit: 1)).map(\.ntfyID) == ["tag"])
+    }
+
     @Test("A blank search is no search")
     func blankSearch() async throws {
         let (store, subscription) = try await makeStoreWithSubscription()

@@ -465,6 +465,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         // time: two topics may share an ntfy id (#117).
         descriptor.sortBy.append(SortDescriptor(\.persistentModelID))
         descriptor.fetchLimit = Self.searchChunkSize
+        let aliases = EmojiTags.aliases(drawnAs: search)
         var matches: [MessageSnapshot] = []
         // A row already matched that an update has moved further down.
         var seen: Set<PersistentIdentifier> = []
@@ -475,7 +476,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
             try Task.checkCancellation()
             // In a function of its own, so a chunk's rows are released before
             // the search suspends: several can be waiting at once.
-            let next = try searchChunk(descriptor, for: search, limit: query.limit, seen: &seen, into: &matches)
+            let next = try searchChunk(descriptor, for: search, or: aliases, limit: query.limit, seen: &seen, into: &matches)
             chunks += 1
             searchChunksRun = chunks
             searchChunkRan?(chunks)
@@ -495,6 +496,7 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         // fetch-rule: the caller set fetchLimit to searchChunkSize
         _ descriptor: FetchDescriptor<Message>,
         for search: String,
+        or aliases: Set<String>,
         limit: Int,
         seen: inout Set<PersistentIdentifier>,
         into matches: inout [MessageSnapshot]
@@ -502,7 +504,10 @@ actor SwiftDataStore: SubscriptionStore, MessageStore {
         let chunk = try modelContext.fetch(descriptor)
         for message in chunk
         where message.body.localizedStandardContains(search)
-            || (message.title?.localizedStandardContains(search) ?? false) {
+            || (message.title?.localizedStandardContains(search) ?? false)
+            // As the publisher sent them, so `warning` finds a message that
+            // shows ⚠️, and by the emoji itself (#146).
+            || message.tags.contains(where: { $0.localizedStandardContains(search) || aliases.contains($0.lowercased()) }) {
             guard seen.insert(message.persistentModelID).inserted else { continue }
             matches.append(message.snapshot)
             if matches.count >= limit { return nil }

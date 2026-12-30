@@ -41,6 +41,21 @@ nonisolated enum EmojiTags {
         }
         return split
     }
+
+    /// The shortcodes drawn as `emoji`, for a search typed as the emoji the
+    /// reader sees (#146). Empty for anything else, without looking: the
+    /// table is all emoji, so ordinary words can't be in it.
+    ///
+    /// Compared without U+FE0F, which only asks for the colour form: ⚠ and ⚠️
+    /// look the same to the reader, and not every keyboard sends both.
+    static func aliases(drawnAs emoji: String, table: [String: String] = EmojiTags.table) -> Set<String> {
+        func plain(_ text: String) -> String {
+            String(String.UnicodeScalarView(text.unicodeScalars.filter { $0.value != 0xFE0F }))
+        }
+        guard emoji.unicodeScalars.contains(where: { !$0.isASCII }) else { return [] }
+        let wanted = plain(emoji)
+        return Set(table.filter { plain($0.value) == wanted }.keys)
+    }
 }
 
 /// Plain-text bodies (not `text/markdown`, #7) with their URLs made tappable.

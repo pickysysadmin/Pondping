@@ -157,8 +157,10 @@ columns land anywhere. `AlignedText` handles it:
 - **Search:** the bar's magnifying glass opens a field in the list header, as in
   Pondscroll. The issue said `.searchable`. Pondscroll is the model for layout, and
   `.searchable` would put a second search UI in the navigation bar on iOS and the
-  toolbar on the Mac. Matching ignores case and diacritics and covers the title and
-  body, within the selected scope. The store filters in memory after the scope and
+  toolbar on the Mac. Matching ignores case and diacritics and covers the title, the
+  body and the tags (#146), within the selected scope. A tag matches as the publisher sent it, so `warning`
+  finds a message that shows ⚠️. The emoji itself matches too (`EmojiTags.aliases`), since it's what the
+  reader sees; it has to be the whole search, not part of one. The store filters in memory after the scope and
   read predicate (an optional `title` in a `#Predicate` is something SwiftData has
   failed to translate at run time), and applies the limit after the search.
 - **Unread/All** is a segmented picker in the bar, not Pondscroll's two icon buttons,
