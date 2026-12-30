@@ -44,6 +44,15 @@ self-hosted,homelab,notifications,push,alerts,monitoring,markdown,topics,pubsub,
 
 The name and subtitle are already indexed, so "ntfy", "reader" and "server" are left out.
 
+## What's New, 1.0.1 (4000)
+
+```none
+• Long Markdown messages that arrive as a text file now open formatted, instead of showing their raw text.
+• Search now covers tags as well as titles and messages. You can search for a tag's emoji too.
+• A small icon marks a message's tags.
+• If your ntfy server needs you to accept its terms of service, Pondping now says so, instead of "Access refused".
+```
+
 ## Description (4000)
 
 ```none

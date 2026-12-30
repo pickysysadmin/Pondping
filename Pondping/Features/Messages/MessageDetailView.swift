@@ -139,9 +139,7 @@ struct MessageDetailView: View {
                     Text(tags.emoji).font(typography.detailTitle)
                 }
                 if !tags.words.isEmpty {
-                    Text(tags.words.joined(separator: " · "))
-                        .font(typography.messageTag)
-                        .foregroundStyle(Palette.tertiaryText)
+                    MessageTags(words: tags.words, font: typography.messageTag)
                 }
             }
 

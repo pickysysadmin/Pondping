@@ -506,9 +506,7 @@ struct MessageListView: View {
                     }
 
                     if !row.tagWords.isEmpty {
-                        Text(row.tagWords.joined(separator: " · "))
-                            .font(typography.messageTag)
-                            .foregroundStyle(Palette.tertiaryText)
+                        MessageTags(words: row.tagWords, font: typography.messageTag)
                             .lineLimit(1)
                     }
                 }
@@ -898,6 +896,27 @@ struct MessageListView: View {
     private func reload() async {
         await model.load()
         await environment.sidebar.load()
+    }
+}
+
+/// The tags that aren't emoji, after a tag icon that says what the words are.
+///
+/// A grey symbol, not 🏷️: ntfy draws some tags as emoji, so an emoji here
+/// would look like one of the message's own.
+struct MessageTags: View {
+
+    let words: [String]
+    let font: Font
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.tight) {
+            Image(systemName: "tag")
+                .accessibilityHidden(true)
+            Text(words.joined(separator: " · "))
+                .accessibilityLabel("Tags: \(words.joined(separator: ", "))")
+        }
+        .font(font)
+        .foregroundStyle(Palette.tertiaryText)
     }
 }
 

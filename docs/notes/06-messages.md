@@ -146,7 +146,8 @@ columns land anywhere. `AlignedText` handles it:
   sticky message.
 - **Rows:** the topic (Unread view only), the priority badge, the time, then the
   headline (emoji tags in front of the title), a two-line body preview and the other
-  tags. A message with no title uses its body as the headline, as ntfy's apps do.
+  tags, after a grey tag icon (`MessageTags`, 1.0.1; an SF Symbol and not 🏷️, which would look like one of
+  the message's own emoji tags). A message with no title uses its body as the headline, as ntfy's apps do.
   `MessageRow` works these out once per load, because a markdown preview means a
   parse, and a list redraws often.
 - **Priority:** a badge only for priorities other than the default 3. ‼ (red) for 5,

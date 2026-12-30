@@ -444,7 +444,7 @@ enum UITestFixture {
         case 1:
             fields.append(#""message":"\#(bodies[index % bodies.count])""#)
             fields.append(#""priority":5"#)
-            fields.append(#""tags":["warning","rotating_light"]"#)
+            fields.append(#""tags":["warning","rotating_light","sluice","north-dam"]"#)
         case 2:
             let lines = id == httpActionID ? actionLines : 0
             let tail = lines > 0 ? String(repeating: #"\n"#, count: lines) + "End." : ""
